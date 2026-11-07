@@ -1,0 +1,248 @@
+"""Simulated GPU pipeline running the dtvRelay stage: publisher, receiver and frame-clocked writer."""
+from __future__ import annotations
+
+import asyncio
+import random
+import time
+from dataclasses import dataclass, field
+from typing import Callable
+
+try:
+    from . import messages as msg
+except ImportError:
+    import messages as msg
+
+FRAME_SECONDS = 0.04194304
+
+
+@dataclass
+class Params:
+    d: int = 3  # deadline, frames after completion
+    k: int = 3  # frames without a decision before fast-fail
+    future: int = 24  # store horizon ahead of capture
+    r_ref: int = 24
+    r_exp: int = 72
+
+
+@dataclass
+class Node:
+    name: str
+    instrument: int
+    epoch: int
+    n_f: int
+    coarse_freq: tuple[int, ...]
+    relayed: int
+    bundle_hash: int
+    brokers: list
+    pilots: dict[int, Callable[[int], tuple[bool, bool]]] = field(default_factory=dict)
+    params: Params = field(default_factory=Params)
+    loss: float = 0.0
+    seed: int = 0
+    detector_seconds: float = 0.005
+
+    def __post_init__(self):
+        self.node = msg.node_id("sim", self.name)
+        self.rng = random.Random(self.seed)
+        self.session = self.rng.randrange(1, 2**32)
+        local = {msg.channel_of(self.instrument, k) for k in self.coarse_freq}
+        self.local = sorted(c for c in local if c is not None and self.relayed >> (c - 14) & 1)
+        self.published = msg.channel_mask(c for c in self.pilots if c in self.local)
+        self.s_cap = None
+        self.completed_at: dict[int, float] = {}
+        self.store: dict[tuple[int, int], tuple[bool, bool]] = {}
+        self.rejected: set[tuple[int, int]] = set()
+        self.last_rejected: dict[int, int] = {}
+        self.absent: dict[int, int] = {}
+        self.regs: dict[int, tuple[msg.Register, int]] = {}
+        self.retired: set[tuple[int, int]] = set()
+        self.fastfail: dict[int, int | None] = {c: None for c in self.local}
+        self.missed: dict[int, int] = {c: 0 for c in self.local}
+        self.resolved: dict[tuple[int, int], int] = {}
+        self.lag: list[float] = []
+        self.late = 0
+        self.frames_out: list[tuple[int, dict[int, int]]] = []
+        self.next_out = None
+        self.counters: dict[int, int] = {}
+        self.prev: dict[int, tuple[int, int]] = {}
+        self.publishing = True
+        self.transport = None
+
+    # network
+    def _send(self, raw: bytes):
+        for addr in self.brokers:
+            if self.rng.random() >= self.loss:
+                self.transport.sendto(raw, addr)
+
+    def connection_made(self, transport):
+        self.transport = transport
+
+    def error_received(self, exc):
+        pass
+
+    def connection_lost(self, exc):
+        pass
+
+    def register(self):
+        self._send(msg.encode(msg.Register(self.instrument, self.epoch, self.n_f, self.node, self.session,
+                                           self.relayed, self.published, self.bundle_hash, self.coarse_freq)))
+
+    def restart(self):
+        """New session, as after a process restart."""
+        self.session = self.rng.randrange(1, 2**32)
+        self.counters.clear()
+        self.prev.clear()
+        self.register()
+
+    def datagram_received(self, data, addr):
+        m = msg.decode(data)
+        if m is None or m.epoch != self.epoch or m.n_f != self.n_f:
+            return
+        if isinstance(m, msg.Register):
+            if m.relayed != self.relayed or m.bundle_hash != self.bundle_hash:
+                return
+            old = self.regs.get(m.node)
+            if (m.node, m.session) in self.retired:
+                return
+            if old and old[0].session != m.session:
+                self.retired.add((m.node, old[0].session))
+            self.regs[m.node] = (m, self.s_cap or 0)
+        elif isinstance(m, msg.Decision):
+            self._accept_decision(m, local=False)
+        elif isinstance(m, msg.Absent):
+            if m.channel in self.fastfail:
+                self.absent[m.channel] = m.s_from
+                self._enter_fastfail(m.channel, m.s_from)
+        self._release()
+
+    def _publisher_of(self, channel: int):
+        horizon = (self.s_cap or 0) - self.params.r_exp * self.n_f
+        claims = [(r.node, r.session) for r, seen in self.regs.values()
+                  if r.published >> (channel - 14) & 1 and seen >= horizon]
+        if self.published >> (channel - 14) & 1:
+            claims.append((self.node, self.session))
+        return claims[0] if len(claims) == 1 else None
+
+    def _accept_decision(self, d: msg.Decision, local: bool):
+        c = d.channel
+        if c not in self.fastfail or d.s % self.n_f:
+            return
+        cap = self.s_cap or 0
+        frames = [(d.s - d.m * self.n_f + i * self.n_f, d.prev_bits >> i & 1, d.prev_valid >> i & 1) for i in range(d.m)]
+        frames += [(d.s + i * self.n_f, d.bits >> i & 1, d.valid >> i & 1) for i in range(d.m)]
+        frames = [f for f in frames if cap - self.params.d * self.n_f < f[0] <= cap + self.params.future * self.n_f]
+        ok = (d.relayed == self.relayed and d.bundle_hash == self.bundle_hash
+              and (d.node, d.session) == self._publisher_of(c))
+        for s, bit, valid in frames:
+            key = (c, s)
+            if not ok:
+                self.rejected.add(key)
+                self.last_rejected[c] = max(self.last_rejected.get(c, s), s)
+                continue
+            if key in self.resolved:
+                if key not in self.store:
+                    self.late += 1
+                continue
+            if key not in self.store:
+                self.store[key] = (bool(bit), bool(valid))
+                if s in self.completed_at:
+                    self.lag.append(time.monotonic() - self.completed_at[s])
+        if ok:
+            self.absent.pop(c, None)
+            s_ff = self.fastfail[c]
+            if s_ff is not None and d.s + (d.m - 1) * self.n_f >= s_ff:
+                self.fastfail[c] = None
+                self.missed[c] = 0
+
+    def _enter_fastfail(self, c: int, s: int):
+        if self.fastfail[c] is None:
+            self.fastfail[c] = s
+
+    # capture clock
+    def tick(self, s: int):
+        self.s_cap = s
+        self.completed_at[s] = time.monotonic()
+        first = self.next_out is None
+        if first:
+            self.next_out = s
+        if first or (s // self.n_f) % self.params.r_ref == 0:
+            self.register()
+        self._release()
+
+    def publish(self, s: int):
+        """Detector output for frame s, copied and released, then sent."""
+        if not self.publishing:
+            return
+        for c in msg.channels_of(self.published):
+            reject, valid = self.pilots[c](s // self.n_f)
+            prev_bits, prev_valid = self.prev.get(c, (0, 0))
+            self.counters[c] = (self.counters.get(c, 0) + 1) % 2**32
+            d = msg.Decision(self.instrument, self.epoch, s, self.n_f, c, 1, int(reject), int(valid), prev_bits,
+                             prev_valid, self.bundle_hash, self.relayed, self.node, self.session, self.counters[c])
+            self.prev[c] = (int(reject), int(valid))
+            self._send(msg.encode(d))
+            self._accept_decision(d, local=True)
+        self._release()
+
+    # writer
+    def _resolve(self, c: int, s: int) -> int | None:
+        key = (c, s)
+        if key in self.resolved:
+            return self.resolved[key]
+        complete = self.s_cap is not None and s <= self.s_cap
+        if key in self.store:
+            code = msg.VALID if self.store[key][1] else msg.DETECTOR_INVALID
+            if code == msg.VALID and self.store[key][0]:
+                code |= msg.REJECT_BIT
+            self.missed[c] = 0
+        elif (self.fastfail[c] is not None and complete) or (complete and self.s_cap - s >= self.params.d * self.n_f):
+            if c in self.absent and s >= self.absent[c]:
+                code = msg.PILOT_ABSENT
+            elif key in self.rejected or self.last_rejected.get(c, -1) >= s - self.params.k * self.n_f:
+                # in fast-fail the rejected message for s arrives after s resolves, so recent ones count
+                code = msg.ID_MISMATCH
+            else:
+                code = msg.RELAY_MISSING
+            self.missed[c] += 1
+            if self.missed[c] >= self.params.k:
+                self._enter_fastfail(c, s + self.n_f)
+        else:
+            return None
+        self.resolved[key] = code
+        return code
+
+    def _release(self):
+        while self.next_out is not None and self.s_cap is not None and self.next_out <= self.s_cap:
+            s = self.next_out
+            codes = {}
+            for c in self.local:
+                code = self._resolve(c, s)
+                if code is None:
+                    return
+                codes[c] = code
+            self.frames_out.append((s, codes))
+            self.next_out = s + self.n_f
+            for c in self.local:
+                self.store.pop((c, s - self.params.d * self.n_f), None)
+
+
+async def run_cluster(nodes: list[Node], frames: int, events: dict[int, Callable[[], None]] | None = None,
+                      start_frame: int = 1000):
+    """Drive every node from one capture clock for a number of frames, with events keyed by frame index."""
+    loop = asyncio.get_running_loop()
+    for node in nodes:
+        await loop.create_datagram_endpoint(lambda node=node: node, local_addr=("127.0.0.1", 0))
+    events = events or {}
+    t0 = loop.time()
+    for i in range(frames):
+        await asyncio.sleep(max(0.0, t0 + (i + 1) * FRAME_SECONDS - loop.time()))
+        if i in events:
+            events[i]()
+        s = (start_frame + i) * nodes[0].n_f
+        for node in nodes:
+            node.tick(s)
+        await asyncio.sleep(nodes[0].detector_seconds)
+        for node in nodes:
+            node.publish(s)
+    await asyncio.sleep(FRAME_SECONDS * (nodes[0].params.d + 1))
+    for node in nodes:
+        node.transport.close()

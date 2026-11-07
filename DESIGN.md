@@ -1,0 +1,100 @@
+# DTV Mask Relay: Receiver Design
+
+This is the build plan for the relay that carries a pilot decision from the pipeline holding a digital television (DTV) pilot to every pipeline that holds bins of the same channel. The contract for identifiers, messages, acceptance and codes is the one in `docs/INTEGRATION_GUIDE.md` (2026-09-25), which we will refer to as the guide. This document records what we build and where it departs from the guide.
+
+The relay is receiver masking, and it is not part of PilotProxy. PilotProxy ends at the decision of each bound channel for each frame of 41.94 ms. Distributing that decision and applying it to the visibilities belong to the receiver.
+
+
+## Identical deployment
+
+Every pipeline receives the same configuration and the same runtime bundle. A pipeline learns its role from the metadata of its first frame, as the detector does when it binds its pilots. Thus, the relay adds one new site input, the two broker addresses.
+
+| Quantity | Guide | Here |
+|---|---|---|
+| Local channels | From the `coarse_freq` list | Same, from the first frame |
+| Published channels | Channels the detector binds | Same, from the binding at the first frame |
+| Relayed set | Deployment input | Bundle channels without the control channel 37 |
+| Bundle hash | Deployment input `relay_bundle_hash` | Hash of the installed bundle on each node |
+| Node ID | Assigned per pipeline | CRC-32 of host name and stage name, 0 read as 1 |
+
+A pipeline with no bound pilot publishes nothing, and it still registers and receives. A node with a different bundle carries a different hash, so its messages fail acceptance everywhere. The broker raises an alarm when live registrations carry more than one hash, or when two registrations share a node ID with different frequency lists.
+
+
+## Components
+
+| Component | Runs on | Job |
+|---|---|---|
+| `dtvRelay` stage | Each GPU pipeline | Publishes the pipeline's decisions, receives the others, and writes one decision frame per local frame |
+| Broker | Two virtual machines (VMs) | Forwards each `DECISION` to the pipelines that hold bins of its channel, passes `REGISTER` on, and sends `ABSENT` |
+| `N2Accumulate` DTV input | Each pipeline | Zeroes a frame at a bin unless its code is a `VALID` keep or `NOT_RELAYED` |
+
+### The dtvRelay stage
+
+The stage runs three threads. The publisher thread consumes `dtv_mask` and `dtv_fine_support`, copies the decision and validity of each bound pilot bin, and releases both frames at once. It sends one `DECISION` per bound channel per frame to both brokers and places the same decision in the local store, so the pilot's own bins are handled as on any sibling.
+
+The validity bit is taken from the fine support. A row of `(1, n)` is a valid test, and `(0, n)` or `(-1, -1)` clears the bit, which gives `DETECTOR_INVALID` at the receiver. The guide listed this per-frame validity output as missing, and the support product of PR 1874 fills it.
+
+The network thread receives on one UDP port, applies the acceptance checks of guide Section 3.4, and stores decisions by channel and frame. The writer thread is clocked by the metadata of the capture buffer, `host_voltage_buffer_N` on the Pathfinder, as `bufferBadInputs` is. For each local frame it waits until every relayed channel with local bins is resolved, then writes the codes of guide Section 3.7 as uint8 `[1, F]`. The wait for any frame ends at the deadline `D`.
+
+### The broker
+
+The broker is one Python 3 process with the standard library only, built on `asyncio` UDP. Its state is the registrations and the relay clock `S`, so a hot standby holds the same map. Every pipeline sends each message to both instances, both forward, and the receivers drop duplicates. Only the primary sends `ABSENT`.
+
+| VM requirement | Value |
+|---|---|
+| CPU and memory | 1 vCPU, 1 GB |
+| Network | Static address on the X-engine network, one UDP port open to every GPU node |
+| Placement | The two VMs on different physical hosts |
+| Hypervisor | No live migration or snapshots while the telescope observes |
+| Load at worst | About 16400 messages/s, 1.2 MB/s |
+
+
+## Timing
+
+The accumulator runs `D` frames behind capture, and a decision must arrive in that gap. With one decision per message and a repeat of the previous one, a single lost message is recovered when `D ≥ 2` and the lag `skew + L + J` stays under one frame.
+
+| Parameter | Value | Reason |
+|---|---|---|
+| `M`, frames per message | 1 | Lowest lag, and the repeat covers one loss |
+| `D`, deadline | 3 frames (126 ms) | Survives one loss with one frame spare |
+| `C`, accumulator input depth | 6 | `C ≥ D + 3` |
+| `K`, frames to fast-fail | 3 | Bounds an outage to the deadline |
+| `A`, silent frames before `ABSENT` | 3 | Reported before fast-fail would trigger |
+| `R_ref`, registration refresh | 24 frames (1 s) | Guide value |
+| `R_exp`, registration expiry | 72 frames | Three missed refreshes |
+
+The Pathfinder accumulator inputs are already 24 frames deep, so `C = 6` costs no memory there. On the CHIME upgrade they need their own depth parameter, with `gpu_buffer_depth` kept at 4. The measured lag sets the final `D`.
+
+
+## Prototype
+
+The prototype in `relay/` has the message encoding, the broker and a simulated pipeline that runs the receiver rules of guide Sections 3.4 to 3.6. The broker runs on a VM as `python3 broker.py --relay-id 1 --primary`, and the standby takes `--relay-id 2`. The tests in `relay/test_relay.py` run four Pathfinder pipelines with channels 18, 24 and 29 bound, at the real frame rate over loopback UDP.
+
+| Test | Result |
+|---|---|
+| Steady running, 80 frames | Every pipeline writes every decision, lag 6.1 ms median and 7.7 ms at the 99th percentile |
+| 10% of messages lost, one broker | 98.8% of frames resolved from a decision |
+| 10% of messages lost, two brokers | 99.96% of frames resolved from a decision |
+| Pilot stops publishing | Its channel reads `PILOT_ABSENT` on every sibling, and the writer keeps the frame rate |
+| Node with a different bundle | All of its frames read `ID_MISMATCH`, and the other pipelines are unaffected |
+| Primary broker stops | The standby carries every decision |
+| Publisher restarts with a new session | Decisions resolve again after four frames |
+
+The lag holds a simulated detector time of 5 ms, so the relay adds about 1 ms on one machine. A frame with no decision is written with its code and zeroed.
+
+Two rules were added to the guide's. A frame in fast-fail is coded `ID_MISMATCH` when a message for its channel was refused in the last `K` frames, because its own message arrives after the frame resolves. The broker starts its relay clock on the first decision, and registrations heard before it are dated to that frame.
+
+
+## Build order
+
+1. Prototype the broker and simulated pipelines on one machine (`relay/` in this folder).
+2. Measure on the Pathfinder. The `dtvRelay` stage runs with its decision frames logged and `N2Accumulate` unchanged, which gives the lag, its spread and the skew between nodes. This needs the two VMs and about an hour of telescope time, and it changes no data.
+3. Mask on the Pathfinder with the new `N2Accumulate` input, for a short run like the `dtv_apply_mask` check.
+4. Port to the CHIME upgrade with the depth parameter. Under `CHIMEv1` a reject of either frame of an even and odd pair drops the pair, unless CHIME moves to `EvenOddPosDef`, which is the CHIME team's decision.
+
+
+## Questions for the X-engine team
+
+- Which hosts can run the two VMs, and who owns them?
+- Is UDP open between every GPU node and those hosts?
+- Can `N2Accumulate` take an optional DTV input, with the zeroed samples counted in `n_dtv_fpga_ticks`?

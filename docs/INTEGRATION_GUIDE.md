@@ -3,7 +3,8 @@
 **An integration guide for the CHIME and CHORD system architects.** Draft of 2026-09-25, revised
 after two architecture reviews and a figure review.
 Code references are `file:line` in kotekan at commit `c1daaf73` (the pushed head of the PR 1677
-branch). Items marked *Inference* were read from code but not run; items marked *assumed* have no
+branch), from before the detector reached the Pathfinder X-engine. The status (Section 1) is revised
+against kotekan `develop` at `7d31da23` (2026-11-12). Items marked *Inference* were read from code but not run; items marked *assumed* have no
 source.
 
 ## Summary
@@ -11,7 +12,7 @@ source.
 **The problem.** The PilotProxy detector decides, once per 41.94 ms frame, whether a DTV
 channel's pilot is present, and it decides only the pilot bin. A DTV allocation is 15 or 16 CHIME
 bins or 30 or 31 Pathfinder bins, and the F-engine corner turn scatters them across X-engine nodes:
-on the Pathfinder every pilot has 15 siblings, on the CHIME upgrade 0 to 15. PR 1677 therefore
+on the Pathfinder every pilot has 15 siblings, on the CHIME upgrade 0 to 15. The detector therefore
 masks the pilot bin and leaves the rest of the allocation unmasked. Masking the whole allocation
 needs each decision relayed to the nodes that hold the other bins.
 
@@ -40,10 +41,9 @@ On the Pathfinder this needs no new memory. On the CHIME upgrade the accumulator
 their own depth parameter, deepened from 4 to 24 frames (about 5 GiB). Carry the messages through
 a broker over UDP with a hot standby, with `M = 1`.
 
-**Status.** Nothing in this guide is implemented. PR 1677 is open, not merged, and masks per local
-frequency only. The detector has no per-frame validity output yet, and there is no detector for the
-CHIME upgrade's frame geometry. The detector's readiness and method are demonstrated in the thesis;
-deployment is future work.
+**Status.** The relay is not implemented in kotekan; a prototype is in `relay/`. The detector runs in
+every Pathfinder X-engine node and masks the pilot bin only, with a per-frame validity output, and
+it runs detect only on the CHIME upgrade. Its first Pathfinder run was in November 2026.
 
 **What must be measured first** (Section 6). Each item needs the production X-engine at full load,
 which the collaborations operate:
@@ -63,35 +63,30 @@ across the X-engine nodes that hold them. It separates what the design fixes (Se
 contract) from what is left to the architects (Section 4), and states what must be measured
 before deployment.
 
-**What exists.** PR 1677 ("Add PilotProxy DTV detection and masking") adds
-`cudaPilotProxyDetector` and the `DtvRfiMask` adapter.
-- The detector decides only bound pilot bins: "Non-pilot channels emit zero mask/power products"
-  (`config/fengine/include/dtv_chord.j2:5`).
-- `DtvRfiMask` intersects the int8 decision (1 = reject) with the correlator's 1-bit RFI mask and
-  clears every time bit of a rejected *local* frequency (`lib/stages/DtvRfiMask.cpp:103-106`).
-- The stage is wired only in the test F-engine config (`config/fengine/chord.j2:26,34-36`). Neither
-  `config/chord_pathfinder.j2` nor `config/chime_upgrade_n2.j2` includes it.
+**What exists** on kotekan `develop`:
+- `cudaPilotProxyDetector` in every Pathfinder X-engine node (`config/chord/dtv.j2`, included by
+  `config/chord/pathfinder.j2`). It decides only bound pilot bins, and halves with no bound pilot
+  emit zero masks and powers.
+- `DtvRfiMask`, which folds the decision into the RFI mask that every correlator and `RfiMaskSum`
+  read, and clears every time bit of a rejected or invalid *local* frequency.
+- A per-frame validity output, `dtv_fine_support` = `(rank_valid, n_bulk)`, with `(-1, -1)` for
+  an unevaluated frame. It is the source of `DETECTOR_INVALID` (Section 3.7).
+- The binding a publisher needs: the `coarse_freq` attribute of the `dtv_fine_powers` product names
+  the bound channel of each row, and the startup log names each bound pilot.
+- A REST switch, `/dtv_mask_enabled`, applied from a given time, and `frac_dtv_mask_enabled` in
+  the visibility files, the share of each frame with the mask on.
+- The recv node writes the detector products, one file per NUMA half and window of about 43 s.
+- A detector for the CHIME upgrade geometry (`config/chime/dtv.j2`, 16384 samples, K = 128),
+  detect only, with no visibility or weight consumer.
 
 **What does not exist.**
-- The cross-node relay, and a DTV input to `N2Accumulate` (option (B)) or a validity path into
-  `DtvRfiMask` (option (A)).
-- A per-frame validity output from the detector. The detector writes 0 for unbound bins and for a
-  DISABLED node, with no validity flag, and stops with a fatal error on a CUDA error
-  (`lib/cuda/cudaPilotProxyDetector.cpp:666-677`). Until it has one, `DETECTOR_INVALID`
-  (Section 3.7) has no source, and no frame can honestly be marked `VALID`.
-- The binding a publisher needs: which local bin is the pilot of which `physical_channel`. The
-  detector's output is only int8 `[F]` (`dtv_chord.j2:14-22`). Either the detector exposes its
-  binding, or the publisher re-derives it with the detector's own rule, binding local bin `f` when a
-  bundle profile's `chord_channel_id` equals `coarse_freq[f]` (`cudaPilotProxyDetector.cpp:570-585`),
-  from the same bundle.
-- A detector for the CHIME upgrade geometry. The compiled core has 64-sample windows and a
-  128-window fine transform (`cudaPilotProxyDetector.cpp:515-527`). That fits the Pathfinder frame
-  (N = 8192) but not the CHIME upgrade's (N = 16384, K = 128). `DtvRfiMask` accepts only 8192
-  samples per frame (`DtvRfiMask.cpp:45-46,50-59`).
-- DTV and invalid-sample counts in the N2 frame metadata, the recv-node writer and the vis files
-  (Section 3.9), and a metric for Pathfinder packet drops when the capture has no prefetched frame
-  (a TODO at `lib/dpdk/crs16BoardCaptureWorker.hpp:363`).
-- Any deployment.
+- The cross-node relay, so the sibling bins of a pilot stay unmasked.
+- A count of the samples the DTV mask removed apart from other RFI in the N2 metadata and vis
+  files (Section 3.9). Only `n_rfi_fpga_ticks` of the combined mask is recorded.
+- A metric for Pathfinder packet drops when the capture has no prefetched frame (a TODO at
+  `lib/dpdk/crs16BoardCaptureWorker.hpp:406` on `develop`).
+- A masked deployment. The detector has run with the mask and recording switched on one Pathfinder
+  node, and calibrated thresholds await a 48 h recorded run.
 
 "Node" below means one GPU pipeline: its own capture, voltage ring, correlators, accumulator and
 decision frames. A Pathfinder host runs two, one per NUMA half, in one process; the CHIME upgrade
@@ -514,7 +509,7 @@ without the relay.
   masked one breaks "never counted as a detector mask" at the boundary where it matters. The
   recv-node writer and the archive belong to other teams, so the names and layout are theirs, but
   the counts must reach the file.
-- **Under (B), PR 1677's `dtv_apply_mask` path stays off.** The correlators read the SK mask
+- **Under (B), the `/dtv_mask_enabled` path stays off.** The correlators read the SK mask
   (`rfi_RFImask`), and `DtvRfiMask` is not wired. Otherwise the pilot bin is masked twice, at the
   correlator and at accumulation, and booked as RFI. The pilot node's own bins of `c`, the pilot bin
   included, get their decision through the local feed into the DTV input.
@@ -595,7 +590,7 @@ Section 3.9. Neither exists today.
   - any other code: the same zeroing, counted under the code (the default policy of Section 3.6).
 - **The existing frame mask is not a substitute.** It drops the whole *pair* of frames it
   accumulates together and books the loss as RFI (`N2Accumulate.cpp:645-683`).
-- **PR 1677's `dtv_apply_mask` stays off** (Section 3.9).
+- **`/dtv_mask_enabled` stays off** (Section 3.9).
 - **Depth.** The correlation buffer and every other `N2Accumulate` input must be `C` frames deep,
   the new DTV input included.
   - Pathfinder: already 24 (`chord_pathfinder.j2:482-485,505-508,524-527,544-552,573-578`); the

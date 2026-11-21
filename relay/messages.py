@@ -23,7 +23,7 @@ ABSENT_BODY = struct.Struct(">qQIHxxIIII")
 REGISTER_BODY = struct.Struct(">qIIIIIQH")
 
 # codes written per (frame, bin), guide Section 3.7
-NOT_RELAYED, VALID, UNTESTED, PILOT_ABSENT, ID_MISMATCH, RELAY_MISSING = 1, 2, 3, 4, 5, 6
+NOT_RELAYED, VALID, UNTESTED, PILOT_ABSENT, ID_MISMATCH, RELAY_MISSING, MASKED = 1, 2, 3, 4, 5, 6, 7
 REJECT_BIT = 0x80  # set when the keep bit g is 0, under any code but NOT_RELAYED
 
 UNTESTED_PAIR = (0, 2**64 - 1)  # the pair of a frame the detector did not test
@@ -37,18 +37,38 @@ def keep(n_peak: int, d_rho: int, word: int) -> int:
     return int(n_peak * 2**16 <= word * d_rho)
 
 
-def bundle_words(pilot_profiles: dict) -> dict[int, int]:
-    """Word of each relayed channel of a fine_decision_v3 bundle, by physical_channel.
+class Roles(NamedTuple):
+    """What a bundle and the relay's permanent list P make of each channel, the same on every node."""
+    words: dict[int, int]  # relayed channels, by physical_channel, and the word u of each
+    masked: frozenset[int]  # channels masked outright, because their pilot bin is in P
+    pilots: dict[int, int]  # receiver_channel_id of each pilot the detector binds where it is local
 
-    The word is the one N2 applies: power_limit_multiplier_q16 where calibration wrote one, and
-    cfar_multiplier_q16 otherwise, as in Kotekan's DtvRfiMask. The control channel and any channel
-    not calibrated are left out of the relayed set. A calibrated channel of an older decision
-    version is refused, since its detector publishes no pair.
+
+def bundle_roles(pilot_profiles: dict, permanent: frozenset[int] = frozenset()) -> Roles:
+    """Roles of the channels of a fine_decision_v3 bundle under the cluster-wide permanent list P.
+
+    A channel whose pilot bin is in P is masked outright: its detector is not evaluated, and every bin of
+    the channel is rejected on every node. Every other calibrated channel but the control is relayed, at
+    the word N2 applies: power_limit_multiplier_q16 where calibration wrote one, and cfar_multiplier_q16
+    otherwise, as in Kotekan's DtvRfiMask. The detector binds a pilot of status calibrated or control
+    whose receiver_channel_id is not in P, so the control is bound but not relayed. A channel pending
+    calibration must have its pilot in P, as the detector requires, and a calibrated channel of an older
+    decision version is refused, since its detector publishes no pair.
     """
-    words = {}
+    words, masked, pilots = {}, set(), {}
     for row in pilot_profiles.get("profiles", []):
         c, cal = int(row["physical_channel"]), row.get("fine_calibration", {})
-        if c == CONTROL_CHANNEL or cal.get("status") != "calibrated":
+        status, rid = cal.get("status"), row.get("receiver_channel_id")
+        if rid is not None and int(rid) in permanent:
+            if c != CONTROL_CHANNEL:
+                masked.add(c)
+            continue
+        if status not in ("calibrated", "control"):
+            raise ValueError(f"channel {c} is {status}: remove it from the bundle or put its pilot in P")
+        if rid is None:
+            raise ValueError(f"channel {c} has no receiver_channel_id, so no detector can bind it")
+        pilots[c] = int(rid)
+        if c == CONTROL_CHANNEL:
             continue
         if cal.get("decision_version") != "fine_decision_v3":
             raise ValueError(f"channel {c} is {cal.get('decision_version')}, and the relay needs fine_decision_v3")
@@ -56,12 +76,23 @@ def bundle_words(pilot_profiles: dict) -> dict[int, int]:
         if not 0 < word < 2**64:
             raise ValueError(f"channel {c} word must be in [1, 2**64 - 1]")
         words[c] = word
-    return words
+    return Roles(words, frozenset(masked), pilots)
 
 
-def read_bundle_words(path: str) -> dict[int, int]:
+def read_bundle_roles(path: str, permanent: frozenset[int] = frozenset()) -> Roles:
     with open(path) as f:
-        return bundle_words(json.load(f))
+        return bundle_roles(json.load(f), permanent)
+
+
+def bound_pilots(roles: Roles, coarse_freq) -> dict[int, int]:
+    """Local index of each pilot the detector binds on a node, by physical_channel: its dtv_stat row."""
+    index = {k: f for f, k in enumerate(coarse_freq)}
+    return {c: index[rid] for c, rid in roles.pilots.items() if rid in index}
+
+
+def detector_permanent(permanent: frozenset[int], coarse_freq) -> list[int]:
+    """The node's permanent_mask_freq_ids: P restricted to its own bins, since the detector refuses others."""
+    return sorted(set(permanent) & set(coarse_freq))
 
 
 class Decision(NamedTuple):

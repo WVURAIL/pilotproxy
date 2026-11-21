@@ -9,7 +9,7 @@ import asyncio
 import random
 import time
 from dataclasses import dataclass, field
-from typing import Callable
+from typing import Callable, Sequence
 
 try:
     from . import messages as msg
@@ -35,11 +35,11 @@ class Node:
     epoch: int
     n_f: int
     coarse_freq: tuple[int, ...]
-    words: dict[int, int]  # word u of each relayed channel, from the bundle (messages.bundle_words)
+    roles: msg.Roles  # from the bundle and P (messages.bundle_roles), the same on every node
     bundle_hash: int
     brokers: list
-    pilots: dict[int, Callable[[int], msg.Pair]] = field(default_factory=dict)  # dtv_stat row of each pilot
-    permanent: frozenset[int] = frozenset()  # coarse_freq IDs masked whatever the record
+    stat: Callable[[int], Sequence[msg.Pair]] | None = None  # dtv_stat rows of a frame, in local order
+    permanent: frozenset[int] = frozenset()  # P, cluster-wide coarse_freq IDs masked whatever the record
     keep_missing: bool = False  # k_Pi, the keep bit of a frame with no tested record
     params: Params = field(default_factory=Params)
     loss: float = 0.0
@@ -49,11 +49,13 @@ class Node:
     def __post_init__(self):
         self.node = msg.node_id("sim", self.name)
         self.rng = random.Random(self.seed)
+        self.words = self.roles.words
         self.relayed = msg.channel_mask(self.words)
+        self.bound = msg.bound_pilots(self.roles, self.coarse_freq)  # the detector's binding, by channel
         self.session = self.rng.randrange(1, 2**32)
         local = {msg.channel_of(self.instrument, k) for k in self.coarse_freq}
         self.local = sorted(c for c in local if c is not None and self.relayed >> (c - 14) & 1)
-        self.published = msg.channel_mask(c for c in self.pilots if c in self.local)
+        self.published = msg.channel_mask(c for c in self.bound if c in self.local)
         self.s_cap = None
         self.completed_at: dict[int, float] = {}
         self.store: dict[tuple[int, int], msg.Pair] = {}
@@ -179,8 +181,9 @@ class Node:
         """Detector output for frame s, copied and released, then sent."""
         if not self.publishing:
             return
+        rows = self.stat(s // self.n_f) if self.published else ()
         for c in msg.channels_of(self.published):
-            pairs = (tuple(self.pilots[c](s // self.n_f)),)
+            pairs = (tuple(rows[self.bound[c]]),)
             self.counters[c] = (self.counters.get(c, 0) + 1) % 2**32
             d = msg.Decision(self.instrument, self.epoch, s, self.n_f, c, 1, self.bundle_hash, self.relayed,
                              self.node, self.session, self.counters[c], pairs, self.prev.get(c, ()))
@@ -221,14 +224,17 @@ class Node:
         return code
 
     def decision_frame(self, codes: dict[int, int]) -> list[int]:
-        """The uint8 [1, F] row of a frame in local order, with the permanent list applied after the record."""
+        """The uint8 [1, F] row of a frame in local order.
+
+        A bin in P, or in a channel whose pilot is in P, is MASKED and rejected whatever the record.
+        """
         row = []
         for k in self.coarse_freq:
             c = msg.channel_of(self.instrument, k)
-            code = codes[c] if c in codes else msg.NOT_RELAYED
-            if c in codes and k in self.permanent:
-                code |= msg.REJECT_BIT
-            row.append(code)
+            if k in self.permanent or c in self.roles.masked:
+                row.append(msg.MASKED | msg.REJECT_BIT)
+            else:
+                row.append(codes.get(c, msg.NOT_RELAYED))
         return row
 
     def _release(self):

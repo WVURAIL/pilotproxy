@@ -173,6 +173,19 @@ forwarding, its map and `ABSENT`; under multicast the receivers take over `ABSEN
   is `NOT_RELAYED`: its bins keep the existing RFI mask and any static frequency excision,
   unchanged. A channel whose pilot is on no live node is left out of the set; it is never inferred
   from silence.
+- **Permanent list.** `P` is a deployment input, the same list of `coarse_freq` IDs on every node.
+  A bin in `P` is `MASKED` and rejected on every node, whatever its channel. A channel whose pilot
+  bin is in `P` is **masked outright**: the detector does not evaluate it, it is left out of the
+  relayed set, and every bin of it is `MASKED` and rejected at once, with no publisher expected and
+  no relay alarm. This is how operators mask a channel that has no certified word, and a channel
+  pending calibration must be handled this way, as the detector requires. The detector stops when
+  `permanent_mask_freq_ids` names a bin it does not hold (`cudaPilotProxyDetector.cpp:945-948` on
+  the #1924 branch), so each node's list is `P` restricted to its own bins, and the receiver
+  refuses to start when the two disagree.
+- **Pilot binding.** A node publishes channel `c` when the bundle profile of `c` has status
+  `calibrated`, its `receiver_channel_id` is one of the node's `coarse_freq` and is not in `P`, and
+  `c` is relayed. This is the detector's binding at its first frame (`:951-981`), so the publisher
+  reads the `dtv_stat` row at that local index. The control channel 37 is bound but not relayed.
 - **Publisher.** A deployment-assigned node ID, unique per pipeline and never 0 (`ABSENT` uses 0
   for "none"), plus a session: a nonzero random 32-bit value drawn when the process starts.
   Counters restart with each session, so a restart reads as a new session, not as a replay or a
@@ -373,7 +386,7 @@ rejected message, which is used only to choose `ID_MISMATCH` at resolution.
   `d_rho = 0` rejects. `u` is the word of channel `c` in the node's bundle, the N2 word:
   `power_limit_multiplier_q16` where calibration wrote one, else `cfar_multiplier_q16`, as
   `DtvRfiMask` takes it. The bundle hash (Section 3.1) makes `u` the same on every node. `id` is the
-  bin's `coarse_freq`, `P` the permanent list (`permanent_mask_freq_ids`) and `k_Pi` the
+  bin's `coarse_freq`, `P` the permanent list (Section 3.1) and `k_Pi` the
   missing-record policy, a deployment input that defaults to 0, which rejects. The untested pair
   counts as missing, since the pilot node did not test that frame. A bundle with a calibrated
   channel of fine decision v1 or v2 is refused at startup: its detector publishes no pair. This is
@@ -432,7 +445,8 @@ frame is still counted apart and is never a silent keep.
 ### 3.7 Codes
 
 `VALID` is the only code under which the word decides. Under every other relayed code the keep
-bit is `k_Pi`, and the permanent list applies under all of them (Section 3.5). Every code is
+bit is `k_Pi`. A bin in `P`, or in a channel masked outright, is coded `MASKED` instead (Section
+3.1). Every code is
 assigned by the receiver at resolution. No code may be encoded as a decision value: today any nonzero byte in
 `dtv_buf` masks (`DtvRfiMask.cpp:105`), and the 1-bit RFI mask cannot say "invalid".
 
@@ -445,6 +459,7 @@ assigned by the receiver at resolution. No code may be encoded as a decision val
 | `PILOT_ABSENT` | 4 | no decision, and `ABSENT` recorded for the frame |
 | `ID_MISMATCH` | 5 | no decision, no `ABSENT`, and a rejected message for the frame |
 | `RELAY_MISSING` | 6 | nothing for the frame |
+| `MASKED` | 7 | the bin is in `P`, or its channel's pilot bin is (assigned at once, always with the reject bit) |
 
 **Reference layout of the (B) DTV input element**, one uint8 per (sub-integration, local bin):
 bits 0 to 3 hold the code value above, and bit 7 is the reject decision, set when `g = 0` under

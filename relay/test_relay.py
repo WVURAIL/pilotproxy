@@ -10,7 +10,18 @@ from relay.node import FRAME_SECONDS, Node, run_cluster
 
 EPOCH, N_F, START = 1_700_000_000_000_000_000, 8192, 1000
 PILOT_BINS = {18: 2531, 24: 2715, 29: 2869}  # pilot coarse_freq of the bound channels
+CONTROL_BIN = 3115  # the control's pilot, channel 37
 WORDS = {18: 3 << 16, 24: 3 << 16, 29: 2 << 16}  # word u of each relayed channel
+OTHER_ROW = (2**63, 1)  # a dtv_stat row the publisher must not read
+
+
+def profile(c, rid, status="calibrated", **cal):
+    cal = dict(status=status, decision_version="fine_decision_v3", cfar_multiplier_q16=70000, **cal)
+    return dict(physical_channel=c, receiver_channel_id=rid, fine_calibration=cal)
+
+
+BUNDLE = dict(profiles=[profile(c, k, power_limit_multiplier_q16=WORDS[c]) for c, k in PILOT_BINS.items()]
+              + [profile(37, CONTROL_BIN, status="control")])
 HASH = 0x1234_5678_9ABC_DEF0
 PIPELINES = 4
 
@@ -38,22 +49,28 @@ async def start_brokers(n):
     return out
 
 
-def make_nodes(addrs, loss=0.0, bundle_hash=None, keep_missing=False):
+def dtv_stat(freqs):
+    """The detector's dtv_stat of a node: the pilot rows from detector(), and rows the relay must not read."""
+    pilots = {k: detector(c) for c, k in PILOT_BINS.items()}
+    return lambda frame: [pilots[k](frame) if k in pilots else OTHER_ROW for k in freqs]
+
+
+def make_nodes(addrs, loss=0.0, bundle_hash=None, keep_missing=False, permanent=frozenset()):
     nodes = []
+    roles = msg.bundle_roles(BUNDLE, permanent)
     for p in range(PIPELINES):
         freqs = tuple(k for k in range(2048, 4096) if k % PIPELINES == p)
-        pilots = {c: detector(c) for c, k in PILOT_BINS.items() if k % PIPELINES == p}
-        nodes.append(Node(f"gpu{p}", msg.PATHFINDER, EPOCH, N_F, freqs, WORDS,
-                          bundle_hash if (bundle_hash and p == 0) else HASH, addrs, pilots, loss=loss, seed=p + 1,
-                          keep_missing=keep_missing))
+        nodes.append(Node(f"gpu{p}", msg.PATHFINDER, EPOCH, N_F, freqs, roles,
+                          bundle_hash if (bundle_hash and p == 0) else HASH, addrs, dtv_stat(freqs), loss=loss,
+                          seed=p + 1, keep_missing=keep_missing, permanent=permanent))
     return nodes
 
 
-def run(frames, brokers=1, loss=0.0, events=None, bundle_hash=None, keep_missing=False):
+def run(frames, brokers=1, loss=0.0, events=None, bundle_hash=None, keep_missing=False, permanent=frozenset()):
     async def main():
         started = await start_brokers(brokers)
         addrs = [t.get_extra_info("sockname") for t, _ in started]
-        nodes = make_nodes(addrs, loss, bundle_hash, keep_missing)
+        nodes = make_nodes(addrs, loss, bundle_hash, keep_missing, permanent)
         bound = {i: (lambda fn=fn: fn(nodes, started)) for i, fn in (events or {}).items()}
         await run_cluster(nodes, frames, events=bound, start_frame=START)
         for t, _ in started:
@@ -149,11 +166,34 @@ def test_missing_policy_keeps_untested_and_missing_frames():
         assert late and late <= {msg.PILOT_ABSENT, msg.RELAY_MISSING}
 
 
-def test_decision_frame_applies_the_permanent_list_after_the_record():
-    freqs = (2531, 2532, 2715, 2048)  # channel 18 pilot and sister, channel 24, and channel 14, not relayed
-    node = Node("gpu0", msg.PATHFINDER, EPOCH, N_F, freqs, WORDS, HASH, [], permanent=frozenset({2532, 2048}))
-    row = node.decision_frame({18: msg.VALID, 24: msg.VALID | msg.REJECT_BIT})
-    assert row == [msg.VALID, msg.VALID | msg.REJECT_BIT, msg.VALID | msg.REJECT_BIT, msg.NOT_RELAYED]
+def test_pilots_are_bound_as_the_detector_binds_them():
+    roles = msg.bundle_roles(BUNDLE)
+    nodes = make_nodes([])
+    owners = {c: [n.name for n in nodes if c in n.bound] for c in (18, 24, 29, 37)}
+    assert owners == {c: [f"gpu{k % PIPELINES}"] for c, k in {**PILOT_BINS, 37: CONTROL_BIN}.items()}
+    for node in nodes:
+        assert all(node.coarse_freq[f] == roles.pilots[c] for c, f in node.bound.items())
+        assert not node.published >> (37 - 14) & 1  # the control is bound but not relayed
+
+
+def test_permanent_list_is_cluster_wide_and_masks_a_listed_pilot_s_channel():
+    sister = 2870  # a channel 29 bin
+    permanent = frozenset({PILOT_BINS[29], sister, 2049})  # 2049 is outside every DTV channel
+    nodes, _ = run(40, permanent=permanent)
+    assert not any(29 in n.bound for n in nodes)
+    for node in nodes:
+        assert node.local == [18, 24]
+        assert msg.detector_permanent(permanent, node.coarse_freq) == sorted(permanent & set(node.coarse_freq))
+        assert all(code == expected(c, s) for c, s, code in codes(node, first=3))
+        s, row = node.frames_out[-1]
+        for k, code in zip(node.coarse_freq, node.decision_frame(row)):
+            c = msg.channel_of(msg.PATHFINDER, k)
+            if k in permanent or c == 29:
+                assert code == msg.MASKED | msg.REJECT_BIT
+            elif c in (18, 24):
+                assert code == expected(c, s)
+            else:
+                assert code == msg.NOT_RELAYED
 
 
 def test_decision_round_trip():
@@ -177,14 +217,17 @@ def test_keep_is_pilotproxy_v3_keep():
     assert msg.keep(5, 0, top) == -1
 
 
-def test_bundle_words_take_the_power_limit_word():
-    def row(c, **cal):
-        return dict(physical_channel=c, fine_calibration=dict(status="calibrated", decision_version="fine_decision_v3",
-                                                               cfar_multiplier_q16=70000, **cal))
-    bundle = dict(profiles=[row(18), row(24, power_limit_multiplier_q16=90000), row(37),
-                            dict(physical_channel=29, fine_calibration=dict(status="uncalibrated"))])
-    assert msg.bundle_words(bundle) == {18: 70000, 24: 90000}
-    old = row(18)
+def test_bundle_roles():
+    bundle = dict(profiles=[profile(18, 2531), profile(24, 2715, power_limit_multiplier_q16=90000),
+                            profile(37, 3115, status="control"), profile(29, 2869, status="pending_campaign")])
+    roles = msg.bundle_roles(bundle, frozenset({2869}))
+    assert roles.words == {18: 70000, 24: 90000} and roles.masked == {29}
+    assert roles.pilots == {18: 2531, 24: 2715, 37: 3115}
+    with pytest.raises(ValueError, match="pending_campaign"):
+        msg.bundle_roles(bundle)
+    old = profile(18, 2531)
     old["fine_calibration"]["decision_version"] = "fine_decision_v2"
     with pytest.raises(ValueError, match="fine_decision_v3"):
-        msg.bundle_words(dict(profiles=[old]))
+        msg.bundle_roles(dict(profiles=[old]))
+    with pytest.raises(ValueError, match="receiver_channel_id"):
+        msg.bundle_roles(dict(profiles=[profile(18, None)]))

@@ -9,6 +9,7 @@ Design and prototype of the relay that carries the DTV pilot statistic of each f
 | `relay/messages.py` | Version 2 message encoding, the v3 keep test and the channel roles from the bundle |
 | `relay/broker.py` | Broker, one process per VM, standard library only |
 | `relay/node.py` | Simulated pipeline running the receiver rules |
+| `relay/preflight.py` | Check that every relayed channel has its pilot on some node |
 
 ```bash
 python3 -m pytest relay/test_relay.py -q -s

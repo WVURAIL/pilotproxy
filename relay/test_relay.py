@@ -1,11 +1,13 @@
 """Relay prototype on one machine: four Pathfinder pipelines, real frame timing over loopback UDP."""
 import asyncio
+import json
 
 import numpy as np
 import pytest
 
 from relay import messages as msg
 from relay.broker import Broker
+from relay import preflight
 from relay.node import FRAME_SECONDS, Node, run_cluster
 
 EPOCH, N_F, START = 1_700_000_000_000_000_000, 8192, 1000
@@ -55,9 +57,9 @@ def dtv_stat(freqs):
     return lambda frame: [pilots[k](frame) if k in pilots else OTHER_ROW for k in freqs]
 
 
-def make_nodes(addrs, loss=0.0, bundle_hash=None, keep_missing=False, permanent=frozenset()):
+def make_nodes(addrs, loss=0.0, bundle_hash=None, keep_missing=False, permanent=frozenset(), bundle=BUNDLE):
     nodes = []
-    roles = msg.bundle_roles(BUNDLE, permanent)
+    roles = msg.bundle_roles(bundle, permanent)
     for p in range(PIPELINES):
         freqs = tuple(k for k in range(2048, 4096) if k % PIPELINES == p)
         nodes.append(Node(f"gpu{p}", msg.PATHFINDER, EPOCH, N_F, freqs, roles,
@@ -66,11 +68,12 @@ def make_nodes(addrs, loss=0.0, bundle_hash=None, keep_missing=False, permanent=
     return nodes
 
 
-def run(frames, brokers=1, loss=0.0, events=None, bundle_hash=None, keep_missing=False, permanent=frozenset()):
+def run(frames, brokers=1, loss=0.0, events=None, bundle_hash=None, keep_missing=False, permanent=frozenset(),
+        bundle=BUNDLE):
     async def main():
         started = await start_brokers(brokers)
         addrs = [t.get_extra_info("sockname") for t, _ in started]
-        nodes = make_nodes(addrs, loss, bundle_hash, keep_missing, permanent)
+        nodes = make_nodes(addrs, loss, bundle_hash, keep_missing, permanent, bundle)
         bound = {i: (lambda fn=fn: fn(nodes, started)) for i, fn in (events or {}).items()}
         await run_cluster(nodes, frames, events=bound, start_frame=START)
         for t, _ in started:
@@ -187,10 +190,11 @@ def test_permanent_list_is_cluster_wide_and_masks_a_listed_pilot_s_channel():
         assert all(code == expected(c, s) for c, s, code in codes(node, first=3))
         s, row = node.frames_out[-1]
         for k, code in zip(node.coarse_freq, node.decision_frame(row)):
-            c = msg.channel_of(msg.PATHFINDER, k)
-            if k in permanent or c == 29:
+            channels = msg.bin_channels(msg.PATHFINDER, k)
+            if k in permanent or 29 in channels:
                 assert code == msg.MASKED | msg.REJECT_BIT
-            elif c in (18, 24):
+            elif {18, 24} & set(channels):
+                (c,) = {18, 24} & set(channels)
                 assert code == expected(c, s)
             else:
                 assert code == msg.NOT_RELAYED
@@ -231,3 +235,44 @@ def test_bundle_roles():
         msg.bundle_roles(dict(profiles=[old]))
     with pytest.raises(ValueError, match="receiver_channel_id"):
         msg.bundle_roles(dict(profiles=[profile(18, None)]))
+
+
+def test_bin_channels_are_exact():
+    pathfinder = {k: msg.bin_channels(msg.PATHFINDER, k) for k in range(4096)}
+    straddling = [k for k, cs in pathfinder.items() if len(cs) == 2]
+    assert len(straddling) == 23 and straddling[0] == 2437 and pathfinder[2437] == (14, 15)
+    assert all(msg.channel_of(msg.PATHFINDER, k) in cs for k, cs in pathfinder.items()
+               if msg.channel_of(msg.PATHFINDER, k) is not None)
+    assert msg.bin_channels(msg.CHIME_UPGRADE, 768) == (18, 19)  # its center is the 500 MHz edge
+    assert sum(len(msg.bin_channels(msg.CHIME_UPGRADE, f)) == 2 for f in range(1024)) == 23
+    assert all(len(msg.bin_channels(msg.PATHFINDER, k)) == 1 for k in PILOT_BINS.values())
+
+
+def test_straddling_bin_keeps_only_when_both_channels_keep():
+    roles_bundle = dict(profiles=[profile(14, 2408), profile(15, 2439)])
+    roles = msg.bundle_roles(roles_bundle)
+    node = Node("gpu0", msg.PATHFINDER, EPOCH, N_F, (2437, 2440), roles, HASH, [])
+    assert node.local == [14, 15]
+    keep14, reject15 = msg.VALID, msg.RELAY_MISSING | msg.REJECT_BIT
+    assert node.decision_frame({14: keep14, 15: msg.VALID}) == [msg.VALID, msg.VALID]
+    assert node.decision_frame({14: keep14, 15: reject15}) == [reject15, reject15]
+    p = frozenset({2439})  # channel 15's pilot, so channel 15 is masked outright
+    masked = Node("gpu0", msg.PATHFINDER, EPOCH, N_F, (2437, 2440), msg.bundle_roles(roles_bundle, p), HASH, [],
+                  permanent=p)
+    assert masked.decision_frame({14: keep14}) == [msg.MASKED | msg.REJECT_BIT] * 2
+
+
+def test_channel_with_its_pilot_on_no_node_is_found_before_and_during_the_run(tmp_path):
+    bundle = dict(profiles=BUNDLE["profiles"] + [profile(33, 5000, power_limit_multiplier_q16=1 << 16)])
+    lists = [[k for k in range(2048, 4096) if k % PIPELINES == p] for p in range(PIPELINES)]
+    assert msg.unpiloted(msg.bundle_roles(bundle), lists) == [33]
+    assert msg.unpiloted(msg.bundle_roles(BUNDLE), lists) == []
+    (tmp_path / "b.json").write_text(json.dumps(bundle))
+    (tmp_path / "f.json").write_text(json.dumps(lists))
+    assert preflight.main([str(tmp_path / "b.json"), str(tmp_path / "f.json")]) == 1
+    assert preflight.main([str(tmp_path / "b.json"), str(tmp_path / "f.json"), "--permanent", "5000"]) == 0
+    nodes, brokers = run(90, bundle=bundle)
+    assert brokers[0].unpublished == msg.channel_mask([33])
+    for node in nodes:
+        assert all(code == expected(c, s) for c, s, code in codes(node, first=3, channels={18, 24, 29}))
+        assert {code for _, _, code in codes(node, first=3, channels={33})} <= {msg.RELAY_MISSING | msg.REJECT_BIT}

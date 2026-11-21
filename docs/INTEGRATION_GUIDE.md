@@ -162,17 +162,25 @@ forwarding, its map and `ABSENT`; under multicast the receivers take over `ABSEN
 - **Channel.** `c = physical_channel`, the ATSC channel number, 14 to 36
   (`cudaPilotProxyDetector.cpp:174-176`). It is **not** `chord_channel_id`, which is the pilot bin's
   `coarse_freq` ID (`:184-186,577`, "Match the chordMetadata coarse_freq namespace").
-- **Membership.** A bin whose center is `nu` belongs to channel `c` when
-  `lo_c ≤ nu < lo_c + 6 MHz`, with `lo_c = 470 + 6(c - 14) MHz`. The interval is half-open: freq_id
-  768 (500.000 MHz, the channel 18/19 edge) belongs to channel 19. Centers: `nu = 800 - 0.390625 f`
-  MHz for CHIME freq_id `f` (0 to 1023); `nu = 0.1953125 k` MHz for Pathfinder `coarse_freq` `k`.
-  Each receiver computes membership from its own `coarse_freq` list; the relay layer uses the same
-  rule on the registered lists.
+- **Membership.** A bin spans its spacing `w` about its center `nu`, and it belongs to every
+  channel `c` whose interval `[lo_c, lo_c + 6 MHz)` overlaps `(nu - w/2, nu + w/2)`, with
+  `lo_c = 470 + 6(c - 14) MHz`. Centers: `nu = 800 - 0.390625 f` MHz for CHIME freq_id `f` (0 to
+  1023), with `w = 0.390625` MHz; `nu = 0.1953125 k` MHz for Pathfinder `coarse_freq` `k`, with
+  `w = 0.1953125` MHz. A bin that straddles an edge belongs to both channels: 23 bins on each
+  instrument, one per edge between channels 14 and 37, among them CHIME freq_id 768, whose center is
+  the 500 MHz edge of channels 18 and 19. No channel edge falls on a bin edge on either instrument,
+  so the rule is exact in rational arithmetic. A pilot bin lies 0.31 MHz above its channel's lower
+  edge and never straddles. Each receiver computes membership from its own `coarse_freq` list; the
+  relay layer uses the same rule on the registered lists.
 - **Relayed set.** The channels that are relayed are an explicit deployment input, the same on
   every node, and every `DECISION` and `REGISTER` carries it as a bitmask. A channel outside the set
   is `NOT_RELAYED`: its bins keep the existing RFI mask and any static frequency excision,
-  unchanged. A channel whose pilot is on no live node is left out of the set; it is never inferred
-  from silence.
+  unchanged. A channel whose pilot is on no node is left out of the set; it is never inferred
+  from silence. Before a run, a preflight check of the bundle and `P` against every node's
+  `coarse_freq` list names each relayed channel whose pilot bin no node holds, and the operators
+  take it out of the bundle (`NOT_RELAYED`) or put its pilot in `P` (`MASKED`). During a run the
+  relay layer alarms on a relayed channel that no live registration publishes, without changing
+  any code.
 - **Permanent list.** `P` is a deployment input, the same list of `coarse_freq` IDs on every node.
   A bin in `P` is `MASKED` and rejected on every node, whatever its channel. A channel whose pilot
   bin is in `P` is **masked outright**: the detector does not evaluate it, it is left out of the
@@ -390,7 +398,9 @@ rejected message, which is used only to choose `ID_MISMATCH` at resolution.
   missing-record policy, a deployment input that defaults to 0, which rejects. The untested pair
   counts as missing, since the pilot node did not test that frame. A bundle with a calibrated
   channel of fine decision v1 or v2 is refused at startup: its detector publishes no pair. This is
-  the receiver of Appendix G of the dissertation.
+  the receiver of Appendix G of the dissertation. A bin that straddles two channels takes the
+  records of both, and its keep bit is the AND of the two, each with its own policy. Its code is that
+  of the first channel that rejects it, or of the lower channel when both keep.
 - **Release.** Frame `s`'s decision frame is emitted when every relayed channel with local bins is
   resolved for `s`. Bins outside the relayed set are `NOT_RELAYED` at once.
 - **Fast-fail.** Each channel is either holding or in fast-fail.

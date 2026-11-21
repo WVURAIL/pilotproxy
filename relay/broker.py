@@ -18,8 +18,7 @@ log = logging.getLogger("dtv-relay-broker")
 class Registration:
     def __init__(self, reg: msg.Register, addr, raw: bytes, s_now: int):
         self.reg, self.addr, self.raw, self.refreshed = reg, addr, raw, s_now
-        self.local = msg.channel_mask(c for c in (msg.channel_of(reg.instrument, k) for k in reg.coarse_freq)
-                                    if c is not None)
+        self.local = msg.channel_mask(c for k in reg.coarse_freq for c in msg.bin_channels(reg.instrument, k))
         self.last_heard = s_now
         self.last_batch_end: dict[int, int] = {}
 
@@ -33,6 +32,8 @@ class Broker(asyncio.DatagramProtocol):
         self.n_f = None
         self.counter = 0
         self.absent_sent: dict[int, int] = {}
+        self.s_start = None  # the first relay clock value
+        self.unpublished = 0  # relayed channels no live registration publishes, once every node has refreshed
         self.stats = dict(decision=0, forwarded=0, register=0, absent=0, refused=0)
         self.transport = None
 
@@ -83,6 +84,7 @@ class Broker(asyncio.DatagramProtocol):
             return
         if self.s is None:
             # registrations heard before the first decision start the relay clock with it
+            self.s_start = d.s
             for reg in self.regs.values():
                 reg.refreshed = reg.last_heard = d.s
         if self.s is None or d.s > self.s:
@@ -98,6 +100,7 @@ class Broker(asyncio.DatagramProtocol):
                 self.stats["forwarded"] += 1
 
     def _tick(self):
+        self._check_published()
         for node, reg in list(self.regs.items()):
             if self._frames(self.s, reg.refreshed) > self.expiry_frames:
                 log.warning("registration of node %08x expired", node)
@@ -110,6 +113,23 @@ class Broker(asyncio.DatagramProtocol):
                 if last is None or self._frames(self.s, last) >= 1:
                     self.absent_sent[node] = self.s
                     self._send_absent(reg)
+
+    def _check_published(self):
+        """Alarm on a relayed channel that no live registration publishes, such as one whose pilot no node holds.
+
+        Only an alarm: the receivers code its frames from what arrives, and the remedy is a new bundle or P.
+        """
+        if self._frames(self.s, self.s_start) < self.expiry_frames:
+            return  # until every live node has refreshed its registration
+        relayed = published = 0
+        for reg in self.regs.values():
+            relayed |= reg.reg.relayed
+            published |= reg.reg.published
+        unpublished = relayed & ~published
+        if unpublished != self.unpublished:
+            if unpublished:
+                log.warning("relayed channels %s have no publisher", msg.channels_of(unpublished))
+            self.unpublished = unpublished
 
     def _send_absent(self, reg: Registration):
         for channel in msg.channels_of(reg.reg.published):
@@ -130,7 +150,8 @@ async def serve(host: str, port: int, relay_id: int, primary: bool, report_secon
     try:
         while True:
             await asyncio.sleep(report_seconds)
-            log.info(json.dumps(dict(time=time.time(), registrations=len(broker.regs), s=broker.s, **broker.stats)))
+            log.info(json.dumps(dict(time=time.time(), registrations=len(broker.regs), s=broker.s,
+                                     unpublished=msg.channels_of(broker.unpublished), **broker.stats)))
     finally:
         transport.close()
 

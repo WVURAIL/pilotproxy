@@ -8,6 +8,8 @@ from __future__ import annotations
 import json
 import struct
 import zlib
+from fractions import Fraction
+from functools import lru_cache
 from typing import NamedTuple
 
 MAGIC, VERSION = 0x4D52, 2
@@ -93,6 +95,16 @@ def bound_pilots(roles: Roles, coarse_freq) -> dict[int, int]:
 def detector_permanent(permanent: frozenset[int], coarse_freq) -> list[int]:
     """The node's permanent_mask_freq_ids: P restricted to its own bins, since the detector refuses others."""
     return sorted(set(permanent) & set(coarse_freq))
+
+
+def unpiloted(roles: Roles, frequency_lists) -> list[int]:
+    """Relayed channels whose pilot bin is in none of the cluster's coarse_freq lists.
+
+    Such a channel would never be published, and its sister bins would resolve as relay faults for the
+    whole run. Before the run, take it out of the bundle (NOT_RELAYED) or put its pilot in P (MASKED).
+    """
+    held = set().union(*map(set, frequency_lists))
+    return sorted(c for c in roles.words if roles.pilots[c] not in held)
 
 
 class Decision(NamedTuple):
@@ -194,7 +206,24 @@ def chime_channel(freq_id: int) -> int | None:
 
 
 def channel_of(instrument: int, coarse_freq: int) -> int | None:
+    """The channel holding the bin's center, which is the pilot's channel for a pilot bin."""
     return (pathfinder_channel if instrument == PATHFINDER else chime_channel)(coarse_freq)
+
+
+BIN_WIDTH = {PATHFINDER: Fraction(25, 128), CHIME_UPGRADE: Fraction(25, 64)}  # MHz, the bin spacing
+
+
+@lru_cache(maxsize=None)
+def bin_channels(instrument: int, coarse_freq: int) -> tuple[int, ...]:
+    """Every channel 14 to 37 whose 6 MHz interval overlaps the bin, in exact arithmetic.
+
+    A bin spans its spacing about its center. Of the 24 channels, a bin overlaps one, or two when it
+    straddles an edge. No channel edge falls on a bin edge on either instrument, so the overlap is strict.
+    """
+    w = BIN_WIDTH[instrument]
+    center = w * coarse_freq if instrument == PATHFINDER else 800 - w * coarse_freq
+    lo, hi = center - w / 2, center + w / 2
+    return tuple(c for c in range(14, CONTROL_CHANNEL + 1) if 470 + 6 * (c - 14) < hi and lo < 470 + 6 * (c - 13))
 
 
 def channel_mask(channels) -> int:

@@ -53,8 +53,8 @@ class Node:
         self.relayed = msg.channel_mask(self.words)
         self.bound = msg.bound_pilots(self.roles, self.coarse_freq)  # the detector's binding, by channel
         self.session = self.rng.randrange(1, 2**32)
-        local = {msg.channel_of(self.instrument, k) for k in self.coarse_freq}
-        self.local = sorted(c for c in local if c is not None and self.relayed >> (c - 14) & 1)
+        self.bins = [msg.bin_channels(self.instrument, k) for k in self.coarse_freq]
+        self.local = sorted(c for c in set().union(*self.bins) if self.relayed >> (c - 14) & 1)
         self.published = msg.channel_mask(c for c in self.bound if c in self.local)
         self.s_cap = None
         self.completed_at: dict[int, float] = {}
@@ -226,15 +226,18 @@ class Node:
     def decision_frame(self, codes: dict[int, int]) -> list[int]:
         """The uint8 [1, F] row of a frame in local order.
 
-        A bin in P, or in a channel whose pilot is in P, is MASKED and rejected whatever the record.
+        A bin in P, or in a channel whose pilot is in P, is MASKED and rejected whatever the record. A bin
+        that straddles an edge takes the records of both channels and keeps only when both keep. It
+        carries the code of the first channel that rejects it, or of the lower channel when both keep.
         """
         row = []
-        for k in self.coarse_freq:
-            c = msg.channel_of(self.instrument, k)
-            if k in self.permanent or c in self.roles.masked:
+        for k, channels in zip(self.coarse_freq, self.bins):
+            if k in self.permanent or any(c in self.roles.masked for c in channels):
                 row.append(msg.MASKED | msg.REJECT_BIT)
-            else:
-                row.append(codes.get(c, msg.NOT_RELAYED))
+                continue
+            mine = [codes[c] for c in channels if c in codes]
+            rejects = [code for code in mine if code & msg.REJECT_BIT]
+            row.append(rejects[0] if rejects else mine[0] if mine else msg.NOT_RELAYED)
         return row
 
     def _release(self):

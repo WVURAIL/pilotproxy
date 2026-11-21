@@ -11,7 +11,7 @@ Every pipeline receives the same configuration and the same runtime bundle. A pi
 
 | Quantity | Guide | Here |
 |---|---|---|
-| Local channels | From the `coarse_freq` list | Same, from the first frame |
+| Local channels | From the `coarse_freq` list | Same, from the first frame, with a bin that straddles an edge in both channels |
 | Published channels | Channels the detector binds | Same rule as the detector's binding, applied to the bundle and the first frame: a profile of status `calibrated` whose `receiver_channel_id` is a local `coarse_freq` and is not in `P` |
 | Relayed set | Deployment input | Calibrated bundle channels without the control channel 37 and without the masked channels |
 | Masked channels | None | Bundle channels whose pilot bin is in `P` |
@@ -24,6 +24,8 @@ Every pipeline receives the same configuration and the same runtime bundle. A pi
 The detector stops when `permanent_mask_freq_ids` names a bin it does not hold, so `P` cannot be passed to it whole. The stage checks at startup that the detector's list equals `P` restricted to the local bins, and refuses to start otherwise.
 
 A channel whose pilot bin is in `P` is masked outright, the operators' choice for a channel with no certified word (the acceptance test of the dissertation). The detector does not evaluate it, nobody publishes it, and every node codes every bin of it `MASKED` with the reject bit at once, without waiting for a record and without a relay alarm. A bundle channel pending calibration must have its pilot in `P`, as the detector requires. Since the masked channels leave the relayed set, which every message carries, a node with another `P` for a pilot bin fails acceptance.
+
+A relayed channel whose pilot bin no node holds would never be published, and its sister bins would resolve as relay faults for the whole run. `relay/preflight.py` checks the bundle and `P` against every node's `coarse_freq` list before a run and names each such channel, which the operators take out of the bundle or mask through `P`. During a run the broker logs an alarm when a relayed channel has no publisher among the live registrations, once every node has had time to refresh; it changes no code, so the relay never infers a role from silence. The Pathfinder needs no such step, since every channel reaches every pipeline, but the CHIME upgrade takes its frequency map from coco at run time.
 
 A pipeline with no bound pilot publishes nothing, and it still registers and receives. A node with a different bundle carries a different hash, so its messages fail acceptance everywhere. The broker raises an alarm when live registrations carry more than one hash, or when two registrations share a node ID with different frequency lists.
 
@@ -92,6 +94,8 @@ The prototype in `relay/` has the message encoding, the broker and a simulated p
 | Primary broker stops | The standby carries every decision |
 | Publisher restarts with a new session | Decisions resolve again after four frames |
 | `k_Pi = 1` | Untested and missing frames are kept, and tested frames are decided at their channel's word |
+| A bin straddling channels 14 and 15 | Kept only when both channels keep, and `MASKED` when either is masked |
+| A relayed channel whose pilot is on no node | The preflight check names it, the broker alarms after 72 frames, and the other channels are unaffected |
 | Pilot bin of channel 29, one of its sisters and a bin outside every channel in `P` | Channel 29 is bound nowhere and every bin of it is `MASKED`, the listed bins are `MASKED`, and channels 18 and 24 are unaffected |
 
 The lag holds a simulated detector time of 5 ms, so the relay adds about 1 ms on one machine. Under the default `k_Pi = 0` a frame with no tested record is written with its code and zeroed. The simulated detector's pairs fall on both sides of each word, on it exactly, at `d_rho = 0` and at the untested pair.

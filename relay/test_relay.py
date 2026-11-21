@@ -276,3 +276,13 @@ def test_channel_with_its_pilot_on_no_node_is_found_before_and_during_the_run(tm
     for node in nodes:
         assert all(code == expected(c, s) for c, s, code in codes(node, first=3, channels={18, 24, 29}))
         assert {code for _, _, code in codes(node, first=3, channels={33})} <= {msg.RELAY_MISSING | msg.REJECT_BIT}
+
+
+def test_detector_list_must_be_p_on_the_node_s_bins():
+    freqs = (2531, 2532, 2715)
+    permanent = frozenset({2532, 2049})  # 2049 is on another node
+    roles = msg.bundle_roles(BUNDLE, permanent)
+    Node("gpu0", msg.PATHFINDER, EPOCH, N_F, freqs, roles, HASH, [], permanent=permanent, detector_list=(2532,))
+    for wrong in ((), (2532, 2049), (2531, 2532)):
+        with pytest.raises(ValueError, match="permanent_mask_freq_ids"):
+            Node("gpu0", msg.PATHFINDER, EPOCH, N_F, freqs, roles, HASH, [], permanent=permanent, detector_list=wrong)

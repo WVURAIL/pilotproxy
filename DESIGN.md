@@ -95,6 +95,7 @@ The prototype in `relay/` has the message encoding, the broker and a simulated p
 | Publisher restarts with a new session | Decisions resolve again after four frames |
 | `k_Pi = 1` | Untested and missing frames are kept, and tested frames are decided at their channel's word |
 | A bin straddling channels 14 and 15 | Kept only when both channels keep, and `MASKED` when either is masked |
+| Detector list that is not `P` on the node's bins | The pipeline refuses to start |
 | A relayed channel whose pilot is on no node | The preflight check names it, the broker alarms after 72 frames, and the other channels are unaffected |
 | Pilot bin of channel 29, one of its sisters and a bin outside every channel in `P` | Channel 29 is bound nowhere and every bin of it is `MASKED`, the listed bins are `MASKED`, and channels 18 and 24 are unaffected |
 

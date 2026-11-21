@@ -41,6 +41,7 @@ class Node:
     stat: Callable[[int], Sequence[msg.Pair]] | None = None  # dtv_stat rows of a frame, in local order
     permanent: frozenset[int] = frozenset()  # P, cluster-wide coarse_freq IDs masked whatever the record
     keep_missing: bool = False  # k_Pi, the keep bit of a frame with no tested record
+    detector_list: tuple[int, ...] | None = None  # the detector's permanent_mask_freq_ids, checked at start
     params: Params = field(default_factory=Params)
     loss: float = 0.0
     seed: int = 0
@@ -49,6 +50,8 @@ class Node:
     def __post_init__(self):
         self.node = msg.node_id("sim", self.name)
         self.rng = random.Random(self.seed)
+        if self.detector_list is not None:
+            msg.check_detector_permanent(self.permanent, self.coarse_freq, self.detector_list)
         self.words = self.roles.words
         self.relayed = msg.channel_mask(self.words)
         self.bound = msg.bound_pilots(self.roles, self.coarse_freq)  # the detector's binding, by channel

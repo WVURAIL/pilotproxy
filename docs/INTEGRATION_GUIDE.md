@@ -12,8 +12,8 @@ source.
 ## Summary
 
 **The problem.** The PilotProxy detector decides, once per 41.94 ms frame, whether a DTV
-channel's pilot is present, and it decides only the pilot bin. A DTV allocation is 15 or 16 CHIME
-bins or 30 or 31 Pathfinder bins, and the F-engine corner turn scatters them across X-engine nodes:
+channel's pilot is present, and it decides only the pilot bin. A DTV allocation touches 16 or 17 CHIME
+bins or 31 or 32 Pathfinder bins, and the F-engine corner turn scatters them across X-engine nodes:
 on the Pathfinder every pilot has 15 siblings, on the CHIME upgrade 0 to 15. The detector therefore
 masks the pilot bin and leaves the rest of the allocation unmasked. Masking the whole allocation
 needs each decision relayed to the nodes that hold the other bins.
@@ -107,7 +107,8 @@ sibling for most channels.
 ## 2. The problem
 
 A DTV allocation is 6 MHz: 15 or 16 CHIME bins at 390.625 kHz, 30 or 31 Pathfinder bins at
-195.3125 kHz (membership rule in Section 3.1). The F-engine corner turn scatters an allocation's
+195.3125 kHz, counted by bin center. With the bin at each edge, which straddles two channels, it touches
+16 or 17 and 31 or 32 (membership rule in Section 3.1). The F-engine corner turn scatters an allocation's
 bins over many nodes, and only one node holds the pilot.
 
 - **CHORD Pathfinder.** 8 hosts, 2 pipelines each, 384 local frequencies per pipeline
@@ -115,9 +116,9 @@ bins over many nodes, and only one node holds the pilot.
   (`lib/utils/CHORDTelescope.cpp:627-636`). The capture writes local bin `stream_id/16 + 8*bin`
   (`crs16BoardCaptureWorker.hpp:459`) and keeps one receipt bit per `stream_id/16` (`:434`), so
   each pipeline holds one stream from every block of 16 consecutive stream IDs. Checked for
-  channels 14 to 36 with `min_science_freq_id` 1536: every channel, including the seven 30-bin
-  channels (15, 18, 22, 26, 29, 33, 36), contains a full aligned block of 16 stream IDs, so every
-  channel reaches all 16 pipelines. **A pilot has 15 siblings**, one of them the other NUMA half
+  channels 14 to 36 with `min_science_freq_id` 1536: every channel, including the seven with 30
+  bins by center (15, 18, 22, 26, 29, 33, 36), contains a full aligned block of 16 stream IDs, so
+  every channel reaches all 16 pipelines. **A pilot has 15 siblings**, one of them the other NUMA half
   of its own host. Every pipeline holds bins of every bound channel (up to 23).
 - **CHIME upgraded X-engine** (the engine the 41.94 ms detector frame targets). 16 local
   frequencies per pipeline, 1024 global (`chime_upgrade_n2.j2:33-37`), one GPU used
@@ -766,7 +767,7 @@ frame-clocked writer, as the single producer of that pipeline's decision frame.
 | | CHIME upgrade | Pathfinder |
 |---|---|---|
 | frame | 16384 x 2.56 us = 41.94304 ms | 8192 x 5.12 us = 41.94304 ms |
-| bins per DTV channel | 15 or 16 | 30 or 31 |
+| bins per DTV channel, by center (touched) | 15 or 16 (16 or 17) | 30 or 31 (31 or 32) |
 | pipelines per channel | 1 or 2 (contiguous map) to 16 (strided) | all 16 |
 | siblings of a pilot | 0 to 15 | 15 |
 | GPU voltage ring | 4 slots | 4 slots |

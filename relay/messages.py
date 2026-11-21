@@ -97,6 +97,17 @@ def detector_permanent(permanent: frozenset[int], coarse_freq) -> list[int]:
     return sorted(set(permanent) & set(coarse_freq))
 
 
+def check_detector_permanent(permanent: frozenset[int], coarse_freq, detector_list) -> None:
+    """Refuse to start unless the detector's permanent_mask_freq_ids is P restricted to the node's bins.
+
+    A detector list that differs would leave a pilot bound on one node that P masks everywhere else, or the
+    reverse, and the relay could not tell which.
+    """
+    want, got = detector_permanent(permanent, coarse_freq), sorted(set(detector_list))
+    if got != want:
+        raise ValueError(f"detector permanent_mask_freq_ids {got} differ from P on this node's bins {want}")
+
+
 def unpiloted(roles: Roles, frequency_lists) -> list[int]:
     """Relayed channels whose pilot bin is in none of the cluster's coarse_freq lists.
 

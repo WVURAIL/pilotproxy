@@ -1,4 +1,8 @@
-"""Simulated GPU pipeline running the dtvRelay stage: publisher, receiver and frame-clocked writer."""
+"""Simulated GPU pipeline running the dtvRelay stage: publisher, receiver and frame-clocked writer.
+
+The publisher sends the fine decision v3 pair [n_peak, d_rho] of each bound pilot from dtv_stat, and
+the receiver decides each frame with the word of its channel (Appendix G, Equation rx-keep).
+"""
 from __future__ import annotations
 
 import asyncio
@@ -31,10 +35,12 @@ class Node:
     epoch: int
     n_f: int
     coarse_freq: tuple[int, ...]
-    relayed: int
+    words: dict[int, int]  # word u of each relayed channel, from the bundle (messages.bundle_words)
     bundle_hash: int
     brokers: list
-    pilots: dict[int, Callable[[int], tuple[bool, bool]]] = field(default_factory=dict)
+    pilots: dict[int, Callable[[int], msg.Pair]] = field(default_factory=dict)  # dtv_stat row of each pilot
+    permanent: frozenset[int] = frozenset()  # coarse_freq IDs masked whatever the record
+    keep_missing: bool = False  # k_Pi, the keep bit of a frame with no tested record
     params: Params = field(default_factory=Params)
     loss: float = 0.0
     seed: int = 0
@@ -43,13 +49,14 @@ class Node:
     def __post_init__(self):
         self.node = msg.node_id("sim", self.name)
         self.rng = random.Random(self.seed)
+        self.relayed = msg.channel_mask(self.words)
         self.session = self.rng.randrange(1, 2**32)
         local = {msg.channel_of(self.instrument, k) for k in self.coarse_freq}
         self.local = sorted(c for c in local if c is not None and self.relayed >> (c - 14) & 1)
         self.published = msg.channel_mask(c for c in self.pilots if c in self.local)
         self.s_cap = None
         self.completed_at: dict[int, float] = {}
-        self.store: dict[tuple[int, int], tuple[bool, bool]] = {}
+        self.store: dict[tuple[int, int], msg.Pair] = {}
         self.rejected: set[tuple[int, int]] = set()
         self.last_rejected: dict[int, int] = {}
         self.absent: dict[int, int] = {}
@@ -63,7 +70,7 @@ class Node:
         self.frames_out: list[tuple[int, dict[int, int]]] = []
         self.next_out = None
         self.counters: dict[int, int] = {}
-        self.prev: dict[int, tuple[int, int]] = {}
+        self.prev: dict[int, tuple[msg.Pair, ...]] = {}
         self.publishing = True
         self.transport = None
 
@@ -127,12 +134,12 @@ class Node:
         if c not in self.fastfail or d.s % self.n_f:
             return
         cap = self.s_cap or 0
-        frames = [(d.s - d.m * self.n_f + i * self.n_f, d.prev_bits >> i & 1, d.prev_valid >> i & 1) for i in range(d.m)]
-        frames += [(d.s + i * self.n_f, d.bits >> i & 1, d.valid >> i & 1) for i in range(d.m)]
+        frames = [(d.s - d.m * self.n_f + i * self.n_f, pair) for i, pair in enumerate(d.prev_pairs)]
+        frames += [(d.s + i * self.n_f, pair) for i, pair in enumerate(d.pairs)]
         frames = [f for f in frames if cap - self.params.d * self.n_f < f[0] <= cap + self.params.future * self.n_f]
         ok = (d.relayed == self.relayed and d.bundle_hash == self.bundle_hash
               and (d.node, d.session) == self._publisher_of(c))
-        for s, bit, valid in frames:
+        for s, pair in frames:
             key = (c, s)
             if not ok:
                 self.rejected.add(key)
@@ -143,7 +150,7 @@ class Node:
                     self.late += 1
                 continue
             if key not in self.store:
-                self.store[key] = (bool(bit), bool(valid))
+                self.store[key] = pair
                 if s in self.completed_at:
                     self.lag.append(time.monotonic() - self.completed_at[s])
         if ok:
@@ -173,12 +180,11 @@ class Node:
         if not self.publishing:
             return
         for c in msg.channels_of(self.published):
-            reject, valid = self.pilots[c](s // self.n_f)
-            prev_bits, prev_valid = self.prev.get(c, (0, 0))
+            pairs = (tuple(self.pilots[c](s // self.n_f)),)
             self.counters[c] = (self.counters.get(c, 0) + 1) % 2**32
-            d = msg.Decision(self.instrument, self.epoch, s, self.n_f, c, 1, int(reject), int(valid), prev_bits,
-                             prev_valid, self.bundle_hash, self.relayed, self.node, self.session, self.counters[c])
-            self.prev[c] = (int(reject), int(valid))
+            d = msg.Decision(self.instrument, self.epoch, s, self.n_f, c, 1, self.bundle_hash, self.relayed,
+                             self.node, self.session, self.counters[c], pairs, self.prev.get(c, ()))
+            self.prev[c] = pairs
             self._send(msg.encode(d))
             self._accept_decision(d, local=True)
         self._release()
@@ -189,10 +195,13 @@ class Node:
         if key in self.resolved:
             return self.resolved[key]
         complete = self.s_cap is not None and s <= self.s_cap
+        g = self.keep_missing
         if key in self.store:
-            code = msg.VALID if self.store[key][1] else msg.DETECTOR_INVALID
-            if code == msg.VALID and self.store[key][0]:
-                code |= msg.REJECT_BIT
+            pair = self.store[key]
+            if pair == msg.UNTESTED_PAIR:
+                code = msg.UNTESTED
+            else:
+                code, g = msg.VALID, msg.keep(*pair, self.words[c]) == 1  # d_rho = 0 rejects
             self.missed[c] = 0
         elif (self.fastfail[c] is not None and complete) or (complete and self.s_cap - s >= self.params.d * self.n_f):
             if c in self.absent and s >= self.absent[c]:
@@ -207,8 +216,20 @@ class Node:
                 self._enter_fastfail(c, s + self.n_f)
         else:
             return None
+        code |= 0 if g else msg.REJECT_BIT
         self.resolved[key] = code
         return code
+
+    def decision_frame(self, codes: dict[int, int]) -> list[int]:
+        """The uint8 [1, F] row of a frame in local order, with the permanent list applied after the record."""
+        row = []
+        for k in self.coarse_freq:
+            c = msg.channel_of(self.instrument, k)
+            code = codes[c] if c in codes else msg.NOT_RELAYED
+            if c in codes and k in self.permanent:
+                code |= msg.REJECT_BIT
+            row.append(code)
+        return row
 
     def _release(self):
         while self.next_out is not None and self.s_cap is not None and self.next_out <= self.s_cap:

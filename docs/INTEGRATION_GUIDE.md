@@ -4,7 +4,9 @@
 after two architecture reviews and a figure review.
 Code references are `file:line` in kotekan at commit `c1daaf73` (the pushed head of the PR 1677
 branch), from before the detector reached the Pathfinder X-engine. The status (Section 1) is revised
-against kotekan `develop` at `7d31da23` (2026-11-12). Items marked *Inference* were read from code but not run; items marked *assumed* have no
+against kotekan `develop` at `7d31da23` (2026-11-12). On 2026-11-21 the messages, codes and
+receiver decision were revised for PilotProxy fine decision v3 (kotekan#1924): the relay carries the
+detector's statistic `[n_peak, d_rho]`, and each receiver decides it at its own word. Items marked *Inference* were read from code but not run; items marked *assumed* have no
 source.
 
 ## Summary
@@ -20,8 +22,9 @@ needs each decision relayed to the nodes that hold the other bins.
 - **Identity.** A decision names its frame by the FPGA sequence of the frame's first sample,
   qualified by the F-engine epoch, and its channel by `physical_channel`. It applies to that one
   frame on every node and never to another.
-- **Messages.** Each pilot publishes one `DECISION` every `M` frames with `M` decision bits, `M`
-  validity bits and a repeat of the previous batch, so the next message recovers one lost message.
+- **Messages.** Each pilot publishes one `DECISION` every `M` frames with the `M` pairs
+  `[n_peak, d_rho]` of its detector and a repeat of the previous batch, so the next message
+  recovers one lost message.
   The message is also the pilot's liveness signal. Every node registers its frequency list, and a
   pilot that falls silent is reported with `ABSENT`.
 - **Clocking.** On every node one receiver, clocked by that node's capture and never by message
@@ -30,9 +33,10 @@ needs each decision relayed to the nodes that hold the other bins.
 - **Deadline.** A frame with no decision `D` frames after it completes is invalid for that
   channel, with a reason code and an event. A missing decision never becomes a silent keep or mask,
   and invalid samples are counted apart from RFI and DTV in the data product itself.
-- **Mask.** A valid reject removes every sample of every local bin of the channel for that frame.
-  A keep leaves the existing RFI mask as it is. Channels outside the declared relayed set are
-  untouched.
+- **Mask.** Each receiver decides a tested pair at the word of its channel, from the bundle. A
+  reject removes every sample of every local bin of the channel for that frame, and a keep leaves
+  the existing RFI mask as it is. A frame with no tested record is rejected by default. Channels
+  outside the declared relayed set are untouched.
 
 **Recommendation** (Section 4). Apply the mask at accumulation, option (B): a new DTV input to
 `N2Accumulate`, on both instruments, with `D = 20` frames (0.84 s) and a correlation buffer
@@ -42,8 +46,8 @@ their own depth parameter, deepened from 4 to 24 frames (about 5 GiB). Carry the
 a broker over UDP with a hot standby, with `M = 1`.
 
 **Status.** The relay is not implemented in kotekan; a prototype is in `relay/`. The detector runs in
-every Pathfinder X-engine node and masks the pilot bin only, with a per-frame validity output, and
-it runs detect only on the CHIME upgrade. Its first Pathfinder run was in November 2026.
+every Pathfinder X-engine node and masks the pilot bin only, and under fine decision v3 it publishes
+the statistic that the relay carries (Section 1). It runs detect only on the CHIME upgrade. Its first Pathfinder run was in November 2026.
 
 **What must be measured first** (Section 6). Each item needs the production X-engine at full load,
 which the collaborations operate:
@@ -70,7 +74,13 @@ before deployment.
 - `DtvRfiMask`, which folds the decision into the RFI mask that every correlator and `RfiMaskSum`
   read, and clears every time bit of a rejected or invalid *local* frequency.
 - A per-frame validity output, `dtv_fine_support` = `(rank_valid, n_bulk)`, with `(-1, -1)` for
-  an unevaluated frame. It is the source of `DETECTOR_INVALID` (Section 3.7).
+  an unevaluated frame, under fine decisions v1 and v2.
+- Under fine decision v3 (kotekan#1924, open on 2026-11-21), the statistic `dtv_stat`, uint64
+  `[1, F, 2]`, one row `[n_peak, d_rho]` per local frequency and frame, with `(0, 2^64 - 1)` for a
+  row the detector did not test. The detector then makes no decision: it leaves `dtv_mask` at 0
+  and `dtv_fine_support` at `(-1, -1)`, and each consumer applies its own word with
+  `pilotproxy_v3_keep` (PilotProxy `cuda/pilotproxy_decision.h`). `dtv_stat` is the relay's only
+  input (Section 3.2), and its untested row is the source of `UNTESTED` (Section 3.7).
 - The binding a publisher needs: the `coarse_freq` attribute of the `dtv_fine_powers` product names
   the bound channel of each row, and the startup log names each bound pilot.
 - A REST switch, `/dtv_mask_enabled`, applied from a given time, and `frac_dtv_mask_enabled` in
@@ -181,15 +191,17 @@ forwarding, its map and `ABSENT`; under multicast the receivers take over `ABSEN
 ### 3.2 Messages and the reference encoding
 
 Three message types. The `DECISION` message is also the publisher's liveness signal: a pilot node
-sends one every `M` frames for each channel it decides, whatever the decisions, even when every
-validity bit is 0. There is no separate heartbeat.
+sends one every `M` frames for each channel it binds, whatever the pairs, even when every pair is
+untested. There is no separate heartbeat.
 
-**Reference encoding, version 1.**
+**Reference encoding, version 2.** Version 1 carried decision and validity bits from `dtv_mask`
+and `dtv_fine_support`, which fine decision v3 no longer fills, and is withdrawn.
 - Integers are big-endian (network byte order). Types are as listed; every counter is unsigned and
   wraps modulo 2^32.
-- In every bit field, bit `i` (value `2^i`) refers to frame `s + i N_f` (for the previous batch,
-  `s - M N_f + i N_f`). Bits at `i ≥ M` are 0, and reserved bytes are 0.
-- In the first `DECISION` of a session, the previous-batch fields are 0, which claims nothing.
+- A pair is the detector's `dtv_stat` row `[n_peak, d_rho]`, two uint64, copied unchanged. Pair
+  `i` refers to frame `s + i N_f` (for the previous batch, `s - M N_f + i N_f`). An untested frame
+  carries `(0, 2^64 - 1)`. Reserved bytes are 0.
+- In the first `DECISION` of a session, `P = 0` and no previous pairs follow, which claims nothing.
 - One message per UDP datagram. The relay layer forwards each message verbatim: it never
   re-encodes, merges or splits them.
 - The architects may replace this encoding, but only with one published, versioned schema per
@@ -200,12 +212,12 @@ Header, every type (8 B):
 | offset | size | field |
 |---|---|---|
 | 0 | 2 | magic `0x4D52` |
-| 2 | 1 | version = 1 |
+| 2 | 1 | version = 2 |
 | 3 | 1 | type: 1 `DECISION`, 2 `ABSENT`, 3 `REGISTER` |
 | 4 | 2 | instrument: 1 CHIME upgrade, 2 CHORD Pathfinder |
 | 6 | 2 | length of the whole message in bytes, uint16 |
 
-`DECISION`, pilot to relay layer to siblings (72 B):
+`DECISION`, pilot to relay layer to siblings (56 + 16(M + P) B; 88 B at `M = 1`):
 
 | offset | size | field |
 |---|---|---|
@@ -214,16 +226,14 @@ Header, every type (8 B):
 | 24 | 4 | `N_f`, uint32 |
 | 28 | 2 | `c` (`physical_channel`), uint16 |
 | 30 | 1 | `M`, uint8, 1 to 32 |
-| 31 | 1 | reserved |
-| 32 | 4 | decision bits, 1 = reject |
-| 36 | 4 | validity bits, 1 = the detector's own per-frame validity output was valid |
-| 40 | 4 | previous batch's decision bits |
-| 44 | 4 | previous batch's validity bits |
-| 48 | 8 | bundle hash |
-| 56 | 4 | relayed set, bit `c - 14` |
-| 60 | 4 | publisher node ID, uint32, nonzero |
-| 64 | 4 | session, uint32, nonzero |
-| 68 | 4 | counter, uint32, per (node, session, `c`), +1 per message |
+| 31 | 1 | `P`, uint8, the number of previous-batch pairs: 0 or `M` |
+| 32 | 8 | bundle hash |
+| 40 | 4 | relayed set, bit `c - 14` |
+| 44 | 4 | publisher node ID, uint32, nonzero |
+| 48 | 4 | session, uint32, nonzero |
+| 52 | 4 | counter, uint32, per (node, session, `c`), +1 per message |
+| 56 | 16 M | the batch's pairs, `n_peak` then `d_rho`, uint64 each |
+| 56 + 16 M | 16 P | the previous batch's pairs |
 
 `ABSENT`, relay layer to siblings (48 B): no decision for `c` covers the frames from `s_from` on.
 
@@ -332,8 +342,8 @@ rejected message, which is used only to choose `ID_MISMATCH` at resolution.
   (`lib/stages/N2Accumulate.cpp:435-521`) and the frames are consecutive (`:531-536`). Under (A),
   it is `DtvRfiMask`'s `dtv_buf`, which stops on any gap or change (`DtvRfiMask.cpp:96-97`).
 - **Copy and release.** The publisher and the local feed copy each detector output frame into the
-  store and release it at once. Nothing may hold a `host_dtv_mask_buffer` frame, which is only
-  `buffer_depth` = 4 frames deep (`dtv_chord.j2:14-16`), while it waits on the network. Otherwise a
+  store and release it at once. Nothing may hold a `host_dtv_stat_buffer` frame, which is only
+  `buffer_depth` = 4 frames deep (`dtv_chord.j2:49-51` on the #1924 branch), while it waits on the network. Otherwise a
   detector can block on another node's pilot, and a two-node cycle closes.
 - **No deadlock** (*Inference*, not yet run). With copy and release, the detector sits upstream of
   the hold under both options, and under (B) so do the capture and the correlators. So the oldest
@@ -348,13 +358,26 @@ rejected message, which is used only to choose `ID_MISMATCH` at resolution.
   - `D` frames after `s` completes.
 
   Its code is assigned then, from what the store holds, in this order:
-  1. an accepted decision (`VALID` or `DETECTOR_INVALID`);
+  1. an accepted decision (`VALID`, or `UNTESTED` for the untested pair);
   2. `ABSENT` recorded for the frame (`PILOT_ABSENT`);
   3. a rejected message for the frame (`ID_MISMATCH`);
   4. nothing (`RELAY_MISSING`).
 
   Only one decision per `(c, s)` is used: the first accepted. A resolved `(c, s)` is final, and a
   later message for it is logged as late and discarded.
+- **Decision.** At resolution the receiver sets the keep bit of each local bin of `c`,
+
+  `g = not(id in P) and (K if the code is VALID, else k_Pi)`,
+
+  where `K = 1` when `pilotproxy_v3_keep(n_peak, d_rho, u)` returns 1, and 0 otherwise, so
+  `d_rho = 0` rejects. `u` is the word of channel `c` in the node's bundle, the N2 word:
+  `power_limit_multiplier_q16` where calibration wrote one, else `cfar_multiplier_q16`, as
+  `DtvRfiMask` takes it. The bundle hash (Section 3.1) makes `u` the same on every node. `id` is the
+  bin's `coarse_freq`, `P` the permanent list (`permanent_mask_freq_ids`) and `k_Pi` the
+  missing-record policy, a deployment input that defaults to 0, which rejects. The untested pair
+  counts as missing, since the pilot node did not test that frame. A bundle with a calibrated
+  channel of fine decision v1 or v2 is refused at startup: its detector publishes no pair. This is
+  the receiver of Appendix G of the dissertation.
 - **Release.** Frame `s`'s decision frame is emitted when every relayed channel with local bins is
   resolved for `s`. Bins outside the relayed set are `NOT_RELAYED` at once.
 - **Fast-fail.** Each channel is either holding or in fast-fail.
@@ -402,27 +425,30 @@ the deadline to `D` frames for bins that wait on another node's pilot.
 Whether invalid data are retained, quarantined or stop the run is downstream policy. The design's
 default, and the policy fixed for the tests of Section 7, is to exclude them: the frame's
 visibility and counts at the bin are removed, as for a mask, and the samples are counted under
-their own code, separately from both RFI and DTV (Section 3.9).
+their own code, separately from both RFI and DTV (Section 3.9). The policy bit `k_Pi` of Section
+3.5 sets it on each node: 0 excludes them, and 1 retains them under their code, so a kept invalid
+frame is still counted apart and is never a silent keep.
 
 ### 3.7 Codes
 
-`VALID` is the only code under which the decision bit is read. Every code is assigned by the
-receiver at resolution. No code may be encoded as a decision value: today any nonzero byte in
+`VALID` is the only code under which the word decides. Under every other relayed code the keep
+bit is `k_Pi`, and the permanent list applies under all of them (Section 3.5). Every code is
+assigned by the receiver at resolution. No code may be encoded as a decision value: today any nonzero byte in
 `dtv_buf` masks (`DtvRfiMask.cpp:105`), and the 1-bit RFI mask cannot say "invalid".
 
 | code | value | assigned when, at resolution |
 |---|---|---|
 | (never written) | 0 | reserved; the consumer stops with a fatal error if it reads 0 |
 | `NOT_RELAYED` | 1 | the bin is in no channel of the relayed set (assigned at once) |
-| `VALID` | 2 | an accepted decision with its validity bit set |
-| `DETECTOR_INVALID` | 3 | an accepted decision with its validity bit clear (needs the detector validity output of Section 1) |
+| `VALID` | 2 | an accepted decision with a tested pair |
+| `UNTESTED` | 3 | an accepted decision with the untested pair `(0, 2^64 - 1)` |
 | `PILOT_ABSENT` | 4 | no decision, and `ABSENT` recorded for the frame |
 | `ID_MISMATCH` | 5 | no decision, no `ABSENT`, and a rejected message for the frame |
 | `RELAY_MISSING` | 6 | nothing for the frame |
 
 **Reference layout of the (B) DTV input element**, one uint8 per (sub-integration, local bin):
-bits 0 to 3 hold the code value above, and bit 7 is the reject decision, set only with `VALID`.
-Bits 4 to 6 are 0. `N2Accumulate` stops with a fatal error on any other value. The architects may
+bits 0 to 3 hold the code value above, and bit 7 is the reject decision, set when `g = 0` under
+any code but `NOT_RELAYED`. Bits 4 to 6 are 0. The consumer zeroes the bin when bit 7 is set. `N2Accumulate` stops with a fatal error on any other value. The architects may
 choose other values, within the rule that no code is a decision value.
 
 ### 3.8 Failure modes and declared responses
@@ -433,7 +459,7 @@ choose other values, within the rule that no code is a decision value.
 | relay failover | at most one relay instance sends `ABSENT` at a time; receivers deduplicate by `(c, s)`; the standby holds the map because every node registers with every instance (Section 4.1) |
 | pilot node down | the relay layer sends `ABSENT(c, s_from)` once no message from `c`'s publisher has arrived while `S` advanced `A` frames, and repeats it every `M` frames; receivers enter fast-fail. If no other publisher is live, `S` stops and no `ABSENT` comes; the receivers enter fast-fail after `K` frames resolved at `D` |
 | pilot alive but running behind | no `ABSENT`, since it still sends. With a lag under `D`, its frames resolve `VALID` after a longer hold (under (B), off the GPU path). With a lag beyond `D`, frames resolve `RELAY_MISSING` at `D` and the channel enters fast-fail after `K`. Its decisions then fall outside the store horizon and are events only. Holding resumes on the first accepted decision with `s ≥ s_ff` once the lag is back under `D` |
-| pilot detector invalid | `DECISION` with the validity bit clear: `DETECTOR_INVALID`; needs the validity output of Section 1 |
+| pilot did not test a frame | `DECISION` with the untested pair: `UNTESTED`, decided by `k_Pi` |
 | one lost message | the per-(node, session, `c`) counter shows the gap; the repeat in the next message recovers it |
 | two consecutive lost messages | the frame they both carried is lost. At `M = 1`, losing the messages for `s` and `s + N_f` leaves `s` with no decision (message `s + 2N_f` repeats only `s + N_f`), so `s` resolves `RELAY_MISSING` at `D`; nothing resends. Slack up to `D` absorbs a delayed message, not a lost one |
 | duplicate message | idempotent: the first accepted decision for `(c, s)` is used |
@@ -726,8 +752,8 @@ frame-clocked writer, as the single producer of that pipeline's decision frame.
 
 **Message rate.**
 - `DECISION`: 23.8 messages/s per channel at `M = 1`. After fan-out to at most 15 siblings, the
-  whole band is at most 23 x 15 x 23.8, about 8,200 messages/s. At 72 B per message plus about
-  42 B of UDP, IP and Ethernet headers, that is about 0.9 MB/s. Dual publish doubles both.
+  whole band is at most 23 x 15 x 23.8, about 8,200 messages/s. At 88 B per message plus about
+  42 B of UDP, IP and Ethernet headers, that is about 1.1 MB/s. Dual publish doubles both.
 - `REGISTER`, passed on to every node about once a second from each publishing node: at most
   16 x 16 = 256 messages/s (0.22 MB/s) on the Pathfinder, and about 23 x 64, or 1,500 messages/s
   (0.18 MB/s), on the CHIME upgrade.
@@ -802,8 +828,8 @@ Run a clean pass, then repeat with each of these:
    expires.
 10. **A rolling change** of the relayed set or the bundle hash on one node. Frames between
     mismatched nodes are `ID_MISMATCH`, never `VALID`, with an alarm.
-11. **`DETECTOR_INVALID`.** Validity bits clear, injected until the detector has a validity output:
-    the frames are excluded under their own code and not counted as DTV.
+11. **`UNTESTED`.** The untested pair, injected: the frames are excluded under their own code at
+    `k_Pi = 0` and kept at `k_Pi = 1`, and never counted as DTV.
 12. **`NOT_RELAYED`.** A channel left out of the relayed set has its bins bit-identical to a run
     without the relay.
 13. **The network thread hung, and the relay layer stopped.** `RELAY_MISSING` at `D`, then

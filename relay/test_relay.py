@@ -10,13 +10,22 @@ from relay.node import FRAME_SECONDS, Node, run_cluster
 
 EPOCH, N_F, START = 1_700_000_000_000_000_000, 8192, 1000
 PILOT_BINS = {18: 2531, 24: 2715, 29: 2869}  # pilot coarse_freq of the bound channels
-RELAYED = msg.channel_mask(PILOT_BINS)
+WORDS = {18: 3 << 16, 24: 3 << 16, 29: 2 << 16}  # word u of each relayed channel
 HASH = 0x1234_5678_9ABC_DEF0
 PIPELINES = 4
 
 
 def detector(c):
-    return lambda frame: ((frame * 7 + c) % 5 == 0, not (c == 24 and frame % 11 == 0))
+    """dtv_stat pair [n_peak, d_rho] of channel c's pilot: keeps, rejects, the boundary, d_rho = 0 and untested."""
+    def pair(frame):
+        if c == 24 and frame % 11 == 0:
+            return msg.UNTESTED_PAIR
+        if c == 18 and frame % 13 == 0:
+            return (5, 0)
+        d = 2**40 + frame
+        u = WORDS[c] >> 16
+        return [(u * d + 1, d), (u * d, d), (2 * u * d, d), (d // 2, d), (u * d - 1, d)][(frame * 7 + c) % 5]
+    return pair
 
 
 async def start_brokers(n):
@@ -29,21 +38,22 @@ async def start_brokers(n):
     return out
 
 
-def make_nodes(addrs, loss=0.0, bundle_hash=None):
+def make_nodes(addrs, loss=0.0, bundle_hash=None, keep_missing=False):
     nodes = []
     for p in range(PIPELINES):
         freqs = tuple(k for k in range(2048, 4096) if k % PIPELINES == p)
         pilots = {c: detector(c) for c, k in PILOT_BINS.items() if k % PIPELINES == p}
-        nodes.append(Node(f"gpu{p}", msg.PATHFINDER, EPOCH, N_F, freqs, RELAYED,
-                          bundle_hash if (bundle_hash and p == 0) else HASH, addrs, pilots, loss=loss, seed=p + 1))
+        nodes.append(Node(f"gpu{p}", msg.PATHFINDER, EPOCH, N_F, freqs, WORDS,
+                          bundle_hash if (bundle_hash and p == 0) else HASH, addrs, pilots, loss=loss, seed=p + 1,
+                          keep_missing=keep_missing))
     return nodes
 
 
-def run(frames, brokers=1, loss=0.0, events=None, bundle_hash=None):
+def run(frames, brokers=1, loss=0.0, events=None, bundle_hash=None, keep_missing=False):
     async def main():
         started = await start_brokers(brokers)
         addrs = [t.get_extra_info("sockname") for t, _ in started]
-        nodes = make_nodes(addrs, loss, bundle_hash)
+        nodes = make_nodes(addrs, loss, bundle_hash, keep_missing)
         bound = {i: (lambda fn=fn: fn(nodes, started)) for i, fn in (events or {}).items()}
         await run_cluster(nodes, frames, events=bound, start_frame=START)
         for t, _ in started:
@@ -52,9 +62,11 @@ def run(frames, brokers=1, loss=0.0, events=None, bundle_hash=None):
     return asyncio.run(main())
 
 
-def expected(c, s):
-    reject, valid = detector(c)(s // N_F)
-    return (msg.VALID | (msg.REJECT_BIT if reject else 0)) if valid else msg.DETECTOR_INVALID
+def expected(c, s, keep_missing=False):
+    n, d = detector(c)(s // N_F)
+    if (n, d) == msg.UNTESTED_PAIR:
+        return msg.UNTESTED | (0 if keep_missing else msg.REJECT_BIT)
+    return msg.VALID | (msg.REJECT_BIT if d == 0 or n * 2**16 > WORDS[c] * d else 0)
 
 
 def codes(node, first=0, channels=None):
@@ -84,12 +96,12 @@ def test_one_lost_message_is_recovered():
         assert len(node.frames_out) == 120
         for c, s, code in codes(node, first=3):
             total += 1
-            if code & 0x0F in (msg.VALID, msg.DETECTOR_INVALID):
+            if code & 0x0F in (msg.VALID, msg.UNTESTED):
                 assert code == expected(c, s)
                 good += 1
             else:
                 # three frames of silence at 10% loss can also read as an absent pilot
-                assert code in (msg.RELAY_MISSING, msg.PILOT_ABSENT)
+                assert code in (msg.RELAY_MISSING | msg.REJECT_BIT, msg.PILOT_ABSENT | msg.REJECT_BIT)
     assert good / total > 0.95
 
 
@@ -100,13 +112,14 @@ def test_silent_pilot_is_reported_absent_and_never_holds_the_writer():
     for node in nodes:
         assert len(node.frames_out) == 90
         late = [code for c, s, code in codes(node, first=45, channels={18, 24})]
-        assert late and all(code in (msg.PILOT_ABSENT, msg.RELAY_MISSING) for code in late)
+        assert late and all(code in (msg.PILOT_ABSENT | msg.REJECT_BIT, msg.RELAY_MISSING | msg.REJECT_BIT)
+                            for code in late)
         assert all(code == expected(c, s) for c, s, code in codes(node, first=3, channels={29}))
 
 
 def test_wrong_bundle_is_refused():
     nodes, _ = run(40, bundle_hash=0xBAD)
-    assert all(code == msg.ID_MISMATCH for _, _, code in codes(nodes[0], first=3))
+    assert all(code == msg.ID_MISMATCH | msg.REJECT_BIT for _, _, code in codes(nodes[0], first=3))
     for node in nodes[1:]:
         assert all(code == expected(c, s) for c, s, code in codes(node, first=3))
 
@@ -122,3 +135,56 @@ def test_restarted_publisher_is_bound_again():
     nodes, _ = run(80, events={40: lambda nodes, _: nodes[owner].restart()})
     for node in nodes:
         assert all(code == expected(c, s) for c, s, code in codes(node, first=44))
+
+
+def test_missing_policy_keeps_untested_and_missing_frames():
+    owner = PILOT_BINS[18] % PIPELINES
+    nodes, _ = run(70, keep_missing=True, events={40: lambda nodes, _: setattr(nodes[owner], "publishing", False)})
+    for node in nodes:
+        # channels 18 and 24 share the stopped pilot node, and 24 carries the untested pair before it stops
+        before = [(c, s, code) for c, s, code in codes(node, first=3) if c == 29 or s // N_F - START < 40]
+        assert any(code == msg.UNTESTED for _, _, code in before)
+        assert all(code == expected(c, s, keep_missing=True) for c, s, code in before)
+        late = {code for _, _, code in codes(node, first=45, channels={18, 24})}
+        assert late and late <= {msg.PILOT_ABSENT, msg.RELAY_MISSING}
+
+
+def test_decision_frame_applies_the_permanent_list_after_the_record():
+    freqs = (2531, 2532, 2715, 2048)  # channel 18 pilot and sister, channel 24, and channel 14, not relayed
+    node = Node("gpu0", msg.PATHFINDER, EPOCH, N_F, freqs, WORDS, HASH, [], permanent=frozenset({2532, 2048}))
+    row = node.decision_frame({18: msg.VALID, 24: msg.VALID | msg.REJECT_BIT})
+    assert row == [msg.VALID, msg.VALID | msg.REJECT_BIT, msg.VALID | msg.REJECT_BIT, msg.NOT_RELAYED]
+
+
+def test_decision_round_trip():
+    pairs, prev = ((2**64 - 2, 2**63 + 1),), (msg.UNTESTED_PAIR,)
+    d = msg.Decision(msg.PATHFINDER, EPOCH, 1000 * N_F, N_F, 18, 1, HASH, msg.channel_mask(WORDS), 7, 9, 3, pairs, prev)
+    raw = msg.encode(d)
+    assert len(raw) == 88 and msg.decode(raw) == d
+    first = d._replace(prev_pairs=())
+    assert len(msg.encode(first)) == 72 and msg.decode(msg.encode(first)) == first
+    assert msg.decode(raw[:-16]) is None  # length disagrees with M + P
+    bad = bytearray(raw)
+    bad[31] = 2  # P, at offset 31, must be 0 or M
+    assert msg.decode(bytes(bad)) is None
+
+
+def test_keep_is_pilotproxy_v3_keep():
+    top = 2**64 - 1
+    assert msg.keep(3, 1, 3 << 16) == 1 and msg.keep(3 * 2**16 + 1, 2**16, 3 << 16) == 0
+    assert msg.keep(top, top, 1 << 16) == 1 and msg.keep(top, top - 1, 1 << 16) == 0
+    assert msg.keep(top, 1, top) == 0 and msg.keep(0, 1, 1) == 1
+    assert msg.keep(5, 0, top) == -1
+
+
+def test_bundle_words_take_the_power_limit_word():
+    def row(c, **cal):
+        return dict(physical_channel=c, fine_calibration=dict(status="calibrated", decision_version="fine_decision_v3",
+                                                               cfar_multiplier_q16=70000, **cal))
+    bundle = dict(profiles=[row(18), row(24, power_limit_multiplier_q16=90000), row(37),
+                            dict(physical_channel=29, fine_calibration=dict(status="uncalibrated"))])
+    assert msg.bundle_words(bundle) == {18: 70000, 24: 90000}
+    old = row(18)
+    old["fine_calibration"]["decision_version"] = "fine_decision_v2"
+    with pytest.raises(ValueError, match="fine_decision_v3"):
+        msg.bundle_words(dict(profiles=[old]))

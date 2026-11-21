@@ -1,23 +1,67 @@
-"""Version 1 reference encoding of the DTV mask relay messages (guide Section 3.2)."""
+"""Version 2 reference encoding of the DTV mask relay messages (guide Section 3.2).
+
+A DECISION carries the fine decision v3 pair [n_peak, d_rho] of each frame, and each receiver
+applies its own word with keep() below.
+"""
 from __future__ import annotations
 
+import json
 import struct
 import zlib
 from typing import NamedTuple
 
-MAGIC, VERSION = 0x4D52, 1
+MAGIC, VERSION = 0x4D52, 2
 DECISION, ABSENT, REGISTER = 1, 2, 3
 CHIME_UPGRADE, PATHFINDER = 1, 2
 CONTROL_CHANNEL = 37
 
 HEADER = struct.Struct(">HBBHH")
-DECISION_BODY = struct.Struct(">qQIHBxIIIIQIIII")
+DECISION_BODY = struct.Struct(">qQIHBBQIIII")  # followed by M + P pairs
+PAIR = struct.Struct(">QQ")
+MAX_M = 32
 ABSENT_BODY = struct.Struct(">qQIHxxIIII")
 REGISTER_BODY = struct.Struct(">qIIIIIQH")
 
 # codes written per (frame, bin), guide Section 3.7
-NOT_RELAYED, VALID, DETECTOR_INVALID, PILOT_ABSENT, ID_MISMATCH, RELAY_MISSING = 1, 2, 3, 4, 5, 6
-REJECT_BIT = 0x80
+NOT_RELAYED, VALID, UNTESTED, PILOT_ABSENT, ID_MISMATCH, RELAY_MISSING = 1, 2, 3, 4, 5, 6
+REJECT_BIT = 0x80  # set when the keep bit g is 0, under any code but NOT_RELAYED
+
+UNTESTED_PAIR = (0, 2**64 - 1)  # the pair of a frame the detector did not test
+Pair = tuple[int, int]
+
+
+def keep(n_peak: int, d_rho: int, word: int) -> int:
+    """pilotproxy_v3_keep of cuda/pilotproxy_decision.h: 1 keeps, 0 flags, -1 when d_rho = 0."""
+    if d_rho == 0:
+        return -1
+    return int(n_peak * 2**16 <= word * d_rho)
+
+
+def bundle_words(pilot_profiles: dict) -> dict[int, int]:
+    """Word of each relayed channel of a fine_decision_v3 bundle, by physical_channel.
+
+    The word is the one N2 applies: power_limit_multiplier_q16 where calibration wrote one, and
+    cfar_multiplier_q16 otherwise, as in Kotekan's DtvRfiMask. The control channel and any channel
+    not calibrated are left out of the relayed set. A calibrated channel of an older decision
+    version is refused, since its detector publishes no pair.
+    """
+    words = {}
+    for row in pilot_profiles.get("profiles", []):
+        c, cal = int(row["physical_channel"]), row.get("fine_calibration", {})
+        if c == CONTROL_CHANNEL or cal.get("status") != "calibrated":
+            continue
+        if cal.get("decision_version") != "fine_decision_v3":
+            raise ValueError(f"channel {c} is {cal.get('decision_version')}, and the relay needs fine_decision_v3")
+        word = int(cal.get("power_limit_multiplier_q16", cal["cfar_multiplier_q16"]))
+        if not 0 < word < 2**64:
+            raise ValueError(f"channel {c} word must be in [1, 2**64 - 1]")
+        words[c] = word
+    return words
+
+
+def read_bundle_words(path: str) -> dict[int, int]:
+    with open(path) as f:
+        return bundle_words(json.load(f))
 
 
 class Decision(NamedTuple):
@@ -27,15 +71,13 @@ class Decision(NamedTuple):
     n_f: int
     channel: int
     m: int
-    bits: int
-    valid: int
-    prev_bits: int
-    prev_valid: int
     bundle_hash: int
     relayed: int
     node: int
     session: int
     counter: int
+    pairs: tuple[Pair, ...]  # frames s + i N_f, i < M
+    prev_pairs: tuple[Pair, ...] = ()  # frames s - M N_f + i N_f, empty in a session's first message
 
 
 class Absent(NamedTuple):
@@ -68,7 +110,12 @@ def _header(kind: int, instrument: int, length: int) -> bytes:
 
 def encode(message: Decision | Absent | Register) -> bytes:
     if isinstance(message, Decision):
-        body = DECISION_BODY.pack(*message[1:])
+        d = message
+        if len(d.pairs) != d.m or len(d.prev_pairs) not in (0, d.m):
+            raise ValueError("a DECISION carries M pairs and 0 or M previous pairs")
+        body = DECISION_BODY.pack(d.epoch, d.s, d.n_f, d.channel, d.m, len(d.prev_pairs), d.bundle_hash,
+                                  d.relayed, d.node, d.session, d.counter)
+        body += b"".join(PAIR.pack(*p) for p in d.pairs + d.prev_pairs)
         return _header(DECISION, message.instrument, HEADER.size + len(body)) + body
     if isinstance(message, Absent):
         body = ABSENT_BODY.pack(*message[1:])
@@ -85,8 +132,12 @@ def decode(data: bytes) -> Decision | Absent | Register | None:
     magic, version, kind, instrument, length = HEADER.unpack_from(data)
     if magic != MAGIC or version != VERSION or length != len(data) or instrument not in (CHIME_UPGRADE, PATHFINDER):
         return None
-    if kind == DECISION and length == HEADER.size + DECISION_BODY.size:
-        return Decision(instrument, *DECISION_BODY.unpack_from(data, HEADER.size))
+    if kind == DECISION and length >= HEADER.size + DECISION_BODY.size:
+        epoch, s, n_f, c, m, p, *rest = DECISION_BODY.unpack_from(data, HEADER.size)
+        if not 1 <= m <= MAX_M or p not in (0, m) or length != HEADER.size + DECISION_BODY.size + PAIR.size * (m + p):
+            return None
+        pairs = [PAIR.unpack_from(data, HEADER.size + DECISION_BODY.size + PAIR.size * i) for i in range(m + p)]
+        return Decision(instrument, epoch, s, n_f, c, m, *rest, tuple(pairs[:m]), tuple(pairs[m:]))
     if kind == ABSENT and length == HEADER.size + ABSENT_BODY.size:
         return Absent(instrument, *ABSENT_BODY.unpack_from(data, HEADER.size))
     if kind == REGISTER and length >= HEADER.size + REGISTER_BODY.size:

@@ -1,12 +1,12 @@
 # DTV mask relay
 
-Design and prototype of the relay that carries a DTV pilot decision from the pipeline holding the pilot to every pipeline holding bins of the same channel. The relay is receiver masking and is not part of PilotProxy. When the X-engine team agrees to the design, the `dtvRelay` stage, the `N2Accumulate` input and the broker move to Kotekan.
+Design and prototype of the relay that carries the DTV pilot statistic of each frame from the pipeline holding the pilot to every pipeline holding bins of the same channel. The relay is receiver masking and is not part of PilotProxy. When the X-engine team agrees to the design, the `dtvRelay` stage, the `N2Accumulate` input and the broker move to Kotekan.
 
 | Path | Content |
 |---|---|
 | `DESIGN.md` | Build plan, timing and test results |
 | `docs/INTEGRATION_GUIDE.md` | Message contract, acceptance and codes (2026-09-25) |
-| `relay/messages.py` | Version 1 message encoding |
+| `relay/messages.py` | Version 2 message encoding, the v3 keep test and the bundle words |
 | `relay/broker.py` | Broker, one process per VM, standard library only |
 | `relay/node.py` | Simulated pipeline running the receiver rules |
 

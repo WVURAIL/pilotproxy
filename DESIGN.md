@@ -1,19 +1,22 @@
 # DTV Mask Relay: Receiver Design
 
-This is the build plan for the relay that carries a pilot decision from the pipeline holding a digital television (DTV) pilot to every pipeline that holds bins of the same channel. The contract for identifiers, messages, acceptance and codes is the one in `docs/INTEGRATION_GUIDE.md` (2026-09-25), which we will refer to as the guide. This document records what we build and where it departs from the guide.
+This is the build plan for the relay that carries the pilot statistic of each frame from the pipeline holding a digital television (DTV) pilot to every pipeline that holds bins of the same channel. The contract for identifiers, messages, acceptance and codes is the one in `docs/INTEGRATION_GUIDE.md` (2026-09-25), which we will refer to as the guide. This document records what we build and where it departs from the guide.
 
-The relay is receiver masking, and it is not part of PilotProxy. PilotProxy ends at the decision of each bound channel for each frame of 41.94 ms. Distributing that decision and applying it to the visibilities belong to the receiver.
+The relay is receiver masking, and it is not part of PilotProxy. PilotProxy ends at the statistic `[n_peak, d_rho]` of each bound channel for each frame of 41.94 ms. Distributing that statistic, deciding it and applying the decision to the visibilities belong to the receiver.
 
 
 ## Identical deployment
 
-Every pipeline receives the same configuration and the same runtime bundle. A pipeline learns its role from the metadata of its first frame, as the detector does when it binds its pilots. Thus, the relay adds one new site input, the two broker addresses.
+Every pipeline receives the same configuration and the same runtime bundle. A pipeline learns its role from the metadata of its first frame, as the detector does when it binds its pilots. Thus, the relay adds two new site inputs, the two broker addresses and the policy bit `k_Pi`.
 
 | Quantity | Guide | Here |
 |---|---|---|
 | Local channels | From the `coarse_freq` list | Same, from the first frame |
 | Published channels | Channels the detector binds | Same, from the binding at the first frame |
-| Relayed set | Deployment input | Bundle channels without the control channel 37 |
+| Relayed set | Deployment input | Calibrated bundle channels without the control channel 37 |
+| Word `u` of each channel | None, the decision was relayed | From the bundle: `power_limit_multiplier_q16` if present, else `cfar_multiplier_q16` |
+| Missing-record policy `k_Pi` | None | Site input, default 0 (reject) |
+| Permanent list | None | `permanent_mask_freq_ids`, as the detector takes it |
 | Bundle hash | Deployment input `relay_bundle_hash` | Hash of the installed bundle on each node |
 | Node ID | Assigned per pipeline | CRC-32 of host name and stage name, 0 read as 1 |
 
@@ -26,15 +29,19 @@ A pipeline with no bound pilot publishes nothing, and it still registers and rec
 |---|---|---|
 | `dtvRelay` stage | Each GPU pipeline | Publishes the pipeline's decisions, receives the others, and writes one decision frame per local frame |
 | Broker | Two virtual machines (VMs) | Forwards each `DECISION` to the pipelines that hold bins of its channel, passes `REGISTER` on, and sends `ABSENT` |
-| `N2Accumulate` DTV input | Each pipeline | Zeroes a frame at a bin unless its code is a `VALID` keep or `NOT_RELAYED` |
+| `N2Accumulate` DTV input | Each pipeline | Zeroes a frame at a bin when the reject bit of its code is set |
 
 ### The dtvRelay stage
 
-The stage runs three threads. The publisher thread consumes `dtv_mask` and `dtv_fine_support`, copies the decision and validity of each bound pilot bin, and releases both frames at once. It sends one `DECISION` per bound channel per frame to both brokers and places the same decision in the local store, so the pilot's own bins are handled as on any sibling.
+The stage runs three threads. The publisher thread consumes `dtv_stat`, copies the row `[n_peak, d_rho]` of each bound pilot bin, and releases the frame at once. It sends one `DECISION` per bound channel per frame to both brokers and places the same record in the local store, so the pilot's own bins are handled as on any sibling.
 
-The validity bit is taken from the fine support. A row of `(1, n)` is a valid test, and `(0, n)` or `(-1, -1)` clears the bit, which gives `DETECTOR_INVALID` at the receiver. The guide listed this per-frame validity output as missing, and the support product of PR 1874 fills it.
+Under fine decision v3 (kotekan#1924, PilotProxy core 4.2.0) the detector makes no decision. It publishes the pair in `dtv_stat`, leaves `dtv_mask` at 0 and `dtv_fine_support` at `(-1, -1)`, and each consumer applies its own word. The relay therefore carries the pair, and the record of frame `j` of channel `c` is `(c, seq_j, n_j, d_j)`. The receiver decides each bin with the word `u` of its channel, read from its own bundle, which the bundle hash makes the same on every node. The keep bit is
 
-The network thread receives on one UDP port, applies the acceptance checks of guide Section 3.4, and stores decisions by channel and frame. The writer thread is clocked by the metadata of the capture buffer, `host_voltage_buffer_N` on the Pathfinder, as `bufferBadInputs` is. For each local frame it waits until every relayed channel with local bins is resolved, then writes the codes of guide Section 3.7 as uint8 `[1, F]`. The wait for any frame ends at the deadline `D`.
+    g_j = not(id in P) and (K_j if a tested record matched, else k_Pi)
+
+where `K_j = pilotproxy_v3_keep(n_j, d_j, u) == 1` (`cuda/pilotproxy_decision.h`, an exact 128-bit comparison), so `d_j = 0` rejects. `id` is the bin's `coarse_freq`, `P` the permanent list and `k_Pi` the missing-record policy. A record with the untested pair `(0, 2^64 - 1)` counts as missing and is coded `UNTESTED`. This is the receiver of Appendix G of the dissertation. A bundle with a calibrated channel of decision version v1 or v2 is refused, since its detector publishes no pair. The relay is deployed nowhere, so no bundle needs the v2 path.
+
+The network thread receives on one UDP port, applies the acceptance checks of guide Section 3.4, and stores decisions by channel and frame. The writer thread is clocked by the metadata of the capture buffer, `host_voltage_buffer_N` on the Pathfinder, as `bufferBadInputs` is. For each local frame it waits until every relayed channel with local bins is resolved, then writes the codes of guide Section 3.7 as uint8 `[1, F]`, with bit 7 set where `g_j = 0`. The wait for any frame ends at the deadline `D`.
 
 ### The broker
 
@@ -46,7 +53,7 @@ The broker is one Python 3 process with the standard library only, built on `asy
 | Network | Static address on the X-engine network, one UDP port open to every GPU node |
 | Placement | The two VMs on different physical hosts |
 | Hypervisor | No live migration or snapshots while the telescope observes |
-| Load at worst | About 16400 messages/s, 1.2 MB/s |
+| Load at worst | About 16400 messages/s, 1.4 MB/s |
 
 
 ## Timing
@@ -79,10 +86,11 @@ The prototype in `relay/` has the message encoding, the broker and a simulated p
 | Node with a different bundle | All of its frames read `ID_MISMATCH`, and the other pipelines are unaffected |
 | Primary broker stops | The standby carries every decision |
 | Publisher restarts with a new session | Decisions resolve again after four frames |
+| `k_Pi = 1` | Untested and missing frames are kept, and tested frames are decided at their channel's word |
 
-The lag holds a simulated detector time of 5 ms, so the relay adds about 1 ms on one machine. A frame with no decision is written with its code and zeroed.
+The lag holds a simulated detector time of 5 ms, so the relay adds about 1 ms on one machine. Under the default `k_Pi = 0` a frame with no tested record is written with its code and zeroed. The simulated detector's pairs fall on both sides of each word, on it exactly, at `d_rho = 0` and at the untested pair.
 
-Two rules were added to the guide's. A frame in fast-fail is coded `ID_MISMATCH` when a message for its channel was refused in the last `K` frames, because its own message arrives after the frame resolves. The broker starts its relay clock on the first decision, and registrations heard before it are dated to that frame.
+The prototype departs from the guide in the following rules. The receiver decides each frame from the relayed pair at its own word, under `k_Pi` and the permanent list, and the `DECISION` of encoding version 2 carries the pairs (guide Section 3.2). A frame in fast-fail is coded `ID_MISMATCH` when a message for its channel was refused in the last `K` frames, because its own message arrives after the frame resolves. The broker starts its relay clock on the first decision, and registrations heard before it are dated to that frame.
 
 
 ## Build order

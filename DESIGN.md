@@ -70,14 +70,14 @@ The accumulator runs `D` frames behind capture, and a decision must arrive in th
 | Parameter | Value | Reason |
 |---|---|---|
 | `M`, frames per message | 1 | Lowest lag, and the repeat covers one loss |
-| `D`, deadline | 3 frames (126 ms) | Survives one loss with one frame spare |
-| `C`, accumulator input depth | 6 | `C ≥ D + 3` |
-| `K`, frames to fast-fail | 3 | Bounds an outage to the deadline |
-| `A`, silent frames before `ABSENT` | 3 | Reported before fast-fail would trigger |
+| `D`, deadline | 5 frames (210 ms) | Survives one loss, and meets `A ≤ D - 2` (guide Section 3.10) |
+| `C`, accumulator input depth | 8 | `C ≥ D + 3` |
+| `K`, frames to fast-fail | 3 | Bounds an outage to three held frames |
+| `A`, silent frames before `ABSENT` | 3 | `2M < A`, so one lost message never reads as silence, and `ABSENT` arrives before the deadline |
 | `R_ref`, registration refresh | 24 frames (1 s) | Guide value |
 | `R_exp`, registration expiry | 72 frames | Three missed refreshes |
 
-The Pathfinder accumulator inputs are already 24 frames deep, so `C = 6` costs no memory there. On the CHIME upgrade they need their own depth parameter, with `gpu_buffer_depth` kept at 4. The measured lag sets the final `D`.
+These are the smallest values that meet the guide's constraints; the guide recommends `D = 20` and `A = 10` for production, and the measured lag sets the final `D`. The hold sits after the GPU, so a longer `D` costs only buffer depth. The Pathfinder accumulator inputs are already 24 frames deep, so `C = 8` costs no memory there. On the CHIME upgrade they need their own depth parameter, with `gpu_buffer_depth` kept at 4.
 
 
 ## Prototype
@@ -101,7 +101,7 @@ The prototype in `relay/` has the message encoding, the broker and a simulated p
 
 The lag holds a simulated detector time of 5 ms, so the relay adds about 1 ms on one machine. Under the default `k_Pi = 0` a frame with no tested record is written with its code and zeroed. The simulated detector's pairs fall on both sides of each word, on it exactly, at `d_rho = 0` and at the untested pair.
 
-The prototype departs from the guide in the following rules. Its timing is tighter than the guide's (Section 3.10): `D = 3` and `A = 3` against the recommended 20 and 10, for the lowest lag, which breaks the guide's `A ≤ D - 2`, so `ABSENT` can arrive at the deadline rather than before it. On loopback the siblings still read `PILOT_ABSENT`, with about one frame to spare; the measured lag sets the final `D` and `A`. A frame in fast-fail is coded `ID_MISMATCH` when a message for its channel was refused in the last `K` frames, because its own message arrives after the frame resolves. The broker starts its relay clock on the first decision, and registrations heard before it are dated to that frame.
+The prototype departs from the guide in the following rules. A frame in fast-fail is coded `ID_MISMATCH` when a message for its channel was refused in the last `K` frames, because its own message arrives after the frame resolves. The broker starts its relay clock on the first decision, and registrations heard before it are dated to that frame.
 
 
 ## Build order

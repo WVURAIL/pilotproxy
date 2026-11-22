@@ -18,7 +18,7 @@ FRAME_SECONDS = 0.04194304
 
 @dataclass
 class Params:
-    d: int = 3  # deadline, frames after completion
+    d: int = 5  # deadline, frames after completion: A = 3 <= D - 2 (guide Section 3.10)
     k: int = 3  # frames without a decision before fast-fail
     future: int = 24  # store horizon ahead of capture
     r_ref: int = 24

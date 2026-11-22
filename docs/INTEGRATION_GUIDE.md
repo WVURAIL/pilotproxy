@@ -11,12 +11,13 @@ source.
 
 ## Summary
 
-**The problem.** The PilotProxy detector decides, once per 41.94 ms frame, whether a DTV
-channel's pilot is present, and it decides only the pilot bin. A DTV allocation touches 16 or 17 CHIME
-bins or 31 or 32 Pathfinder bins, and the F-engine corner turn scatters them across X-engine nodes:
-on the Pathfinder every pilot has 15 siblings, on the CHIME upgrade 0 to 15. The detector therefore
-masks the pilot bin and leaves the rest of the allocation unmasked. Masking the whole allocation
-needs each decision relayed to the nodes that hold the other bins.
+**The problem.** Once per 41.94 ms frame, the PilotProxy detector measures the statistic
+`[n_peak, d_rho]` of a DTV channel's pilot bin, and a consumer decides from it whether the pilot is
+present. A DTV allocation touches 16 or 17 CHIME bins or 31 or 32 Pathfinder bins, and the F-engine
+corner turn scatters them across X-engine nodes: on the Pathfinder every pilot has 15 siblings, on the
+CHIME upgrade 0 to 15. Only the node holding the pilot can decide, so today the pilot bin is masked and
+the rest of the allocation is not. Masking the whole allocation needs each statistic relayed to the
+nodes that hold the other bins.
 
 **The contract in five points** (Section 3).
 - **Identity.** A decision names its frame by the FPGA sequence of the frame's first sample,
@@ -46,8 +47,8 @@ their own depth parameter, deepened from 4 to 24 frames (about 5 GiB). Carry the
 a broker over UDP with a hot standby, with `M = 1`.
 
 **Status.** The relay is not implemented in kotekan; a prototype is in `relay/`. The detector runs in
-every Pathfinder X-engine node and masks the pilot bin only, and under fine decision v3 it publishes
-the statistic that the relay carries (Section 1). It runs detect only on the CHIME upgrade. Its first Pathfinder run was in November 2026.
+every Pathfinder X-engine node, where only the pilot bin is masked. Under fine decision v3 it makes no
+decision itself and publishes the statistic that the relay carries (Section 1). It runs detect only on the CHIME upgrade. Its first Pathfinder run was in November 2026.
 
 **What must be measured first** (Section 6). Each item needs the production X-engine at full load,
 which the collaborations operate:
@@ -57,8 +58,6 @@ which the collaborations operate:
   that does not exist yet.
 
 `D` is then set from a soak test.
-
-![Mask relay under option (B): architecture and timeline](tikz/mask_relay.png)
 
 ## 1. Purpose and status
 
@@ -188,8 +187,8 @@ forwarding, its map and `ABSENT`; under multicast the receivers take over `ABSEN
   relayed set, and every bin of it is `MASKED` and rejected at once, with no publisher expected and
   no relay alarm. This is how operators mask a channel that has no certified word, and a channel
   pending calibration must be handled this way, as the detector requires. The detector stops when
-  `permanent_mask_freq_ids` names a bin it does not hold (`cudaPilotProxyDetector.cpp:945-948` on
-  the #1924 branch), so each node's list is `P` restricted to its own bins, and the receiver
+  `permanent_mask_freq_ids` names a bin it does not hold (`cudaPilotProxyDetector.cpp:953-956` at
+  the #1924 head cbe3e5144), so each node's list is `P` restricted to its own bins, and the receiver
   refuses to start when the two disagree.
 - **Pilot binding.** A node publishes channel `c` when the bundle profile of `c` has status
   `calibrated`, its `receiver_channel_id` is one of the node's `coarse_freq` and is not in `P`, and
@@ -365,7 +364,7 @@ rejected message, which is used only to choose `ID_MISMATCH` at resolution.
   it is `DtvRfiMask`'s `dtv_buf`, which stops on any gap or change (`DtvRfiMask.cpp:96-97`).
 - **Copy and release.** The publisher and the local feed copy each detector output frame into the
   store and release it at once. Nothing may hold a `host_dtv_stat_buffer` frame, which is only
-  `buffer_depth` = 4 frames deep (`dtv_chord.j2:49-51` on the #1924 branch), while it waits on the network. Otherwise a
+  `buffer_depth` = 4 frames deep (`dtv_chord.j2:49-51` at the #1924 head cbe3e5144), while it waits on the network. Otherwise a
   detector can block on another node's pilot, and a two-node cycle closes.
 - **No deadlock** (*Inference*, not yet run). With copy and release, the detector sits upstream of
   the hold under both options, and under (B) so do the capture and the correlators. So the oldest
@@ -635,11 +634,12 @@ Section 3.9. Neither exists today.
 - **Metadata.** `fpga_seq_num`, `coarse_freq` and `time_downsampling_fpga` equal those of the
   correlation frame, and the period equals `sub_integration_ntime`. These are checked like the
   other five streams (`:435-521`), and frames must be consecutive (`:531-536`).
-- **Action** per (frame, `f`):
-  - `VALID` keep and `NOT_RELAYED`: no change;
-  - `VALID` reject: zero that frame's visibility and counts at `f`, and add its would-be-valid
-    count to `n_dtv_fpga_ticks`;
-  - any other code: the same zeroing, counted under the code (the default policy of Section 3.6).
+- **Action** per (frame, `f`), from bit 7 of the code (Section 3.7):
+  - bit 7 clear (a kept `VALID`, `NOT_RELAYED`, and under `k_Pi = 1` the other relayed codes): no
+    change;
+  - bit 7 set: zero that frame's visibility and counts at `f`, add its would-be-valid count to
+    `n_dtv_fpga_ticks`, and count it under its code. Under the default `k_Pi = 0` (Section 3.6)
+    every code but a kept `VALID` and `NOT_RELAYED` sets it.
 - **The existing frame mask is not a substitute.** It drops the whole *pair* of frames it
   accumulates together and books the loss as RFI (`N2Accumulate.cpp:645-683`).
 - **`/dtv_mask_enabled` stays off** (Section 3.9).

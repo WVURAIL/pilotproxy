@@ -1,8 +1,8 @@
 """Relay prototype on one machine: four Pathfinder pipelines, real frame timing over loopback UDP."""
 import asyncio
 import json
+import statistics
 
-import numpy as np
 import pytest
 
 from relay import messages as msg
@@ -104,13 +104,15 @@ def test_every_pipeline_gets_every_decision():
         assert sorted(node.local) == [18, 24, 29]
         for c, s, code in codes(node, first=3):
             assert code == expected(c, s), (node.name, c, s, code)
-    lag = np.concatenate([n.lag for n in nodes])
-    print(f"lag p50 {1e3 * np.median(lag):.2f} ms, p99 {1e3 * np.quantile(lag, 0.99):.2f} ms")
-    assert np.quantile(lag, 0.99) < FRAME_SECONDS
+    lag = [x for n in nodes for x in n.lag]
+    p99 = statistics.quantiles(lag, n=100, method="inclusive")[98]
+    print(f"lag p50 {1e3 * statistics.median(lag):.2f} ms, p99 {1e3 * p99:.2f} ms")
+    assert p99 < FRAME_SECONDS
 
 
-def test_one_lost_message_is_recovered():
-    nodes, _ = run(120, loss=0.1)
+@pytest.mark.parametrize("brokers, floor", [(1, 0.95), (2, 0.99)])
+def test_one_lost_message_is_recovered(brokers, floor):
+    nodes, _ = run(120, brokers=brokers, loss=0.1)
     total = good = 0
     for node in nodes:
         assert len(node.frames_out) == 120
@@ -122,7 +124,8 @@ def test_one_lost_message_is_recovered():
             else:
                 # three frames of silence at 10% loss can also read as an absent pilot
                 assert code in (msg.RELAY_MISSING | msg.REJECT_BIT, msg.PILOT_ABSENT | msg.REJECT_BIT)
-    assert good / total > 0.95
+    print(f"{brokers} broker(s), 10% loss: {100 * good / total:.2f}% of frames resolved from a decision")
+    assert good / total > floor
 
 
 def test_silent_pilot_is_reported_absent_and_never_holds_the_writer():
@@ -241,8 +244,6 @@ def test_bin_channels_are_exact():
     pathfinder = {k: msg.bin_channels(msg.PATHFINDER, k) for k in range(4096)}
     straddling = [k for k, cs in pathfinder.items() if len(cs) == 2]
     assert len(straddling) == 23 and straddling[0] == 2437 and pathfinder[2437] == (14, 15)
-    assert all(msg.channel_of(msg.PATHFINDER, k) in cs for k, cs in pathfinder.items()
-               if msg.channel_of(msg.PATHFINDER, k) is not None)
     assert msg.bin_channels(msg.CHIME_UPGRADE, 768) == (18, 19)  # its center is the 500 MHz edge
     assert sum(len(msg.bin_channels(msg.CHIME_UPGRADE, f)) == 2 for f in range(1024)) == 23
     assert all(len(msg.bin_channels(msg.PATHFINDER, k)) == 1 for k in PILOT_BINS.values())

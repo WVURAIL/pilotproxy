@@ -1,6 +1,6 @@
 # DTV Mask Relay: Receiver Design
 
-This is the build plan for the relay that carries the pilot statistic of each frame from the pipeline holding a digital television (DTV) pilot to every pipeline that holds bins of the same channel. The contract for identifiers, messages, acceptance and codes is the one in `docs/INTEGRATION_GUIDE.md` (2026-09-25), which we will refer to as the guide. This document records what we build and where it departs from the guide.
+This is the build plan for the relay that carries the pilot statistic of each frame from the pipeline holding a digital television (DTV) pilot to every pipeline that holds bins of the same channel. The contract for identifiers, messages, acceptance and codes is the one in `docs/INTEGRATION_GUIDE.md` (2026-09-25, revised 2026-11-21), which we will refer to as the guide. This document records what we build and where it departs from the guide.
 
 The relay is receiver masking, and it is not part of PilotProxy. PilotProxy ends at the statistic `[n_peak, d_rho]` of each bound channel for each frame of 41.94 ms. Distributing that statistic, deciding it and applying the decision to the visibilities belong to the receiver.
 
@@ -86,9 +86,9 @@ The prototype in `relay/` has the message encoding, the broker and a simulated p
 
 | Test | Result |
 |---|---|
-| Steady running, 80 frames | Every pipeline writes every decision, lag 6.1 ms median and 7.7 ms at the 99th percentile |
-| 10% of messages lost, one broker | 98.8% of frames resolved from a decision |
-| 10% of messages lost, two brokers | 99.96% of frames resolved from a decision |
+| Steady running, 80 frames | Every pipeline writes every decision, lag 5.8 ms median and 6.9 to 7.8 ms at the 99th percentile |
+| 10% of messages lost, one broker | 99.29% of frames resolved from a decision |
+| 10% of messages lost, two brokers | 99.93% of frames resolved from a decision |
 | Pilot stops publishing | Its channel reads `PILOT_ABSENT` on every sibling, and the writer keeps the frame rate |
 | Node with a different bundle | All of its frames read `ID_MISMATCH`, and the other pipelines are unaffected |
 | Primary broker stops | The standby carries every decision |
@@ -101,7 +101,7 @@ The prototype in `relay/` has the message encoding, the broker and a simulated p
 
 The lag holds a simulated detector time of 5 ms, so the relay adds about 1 ms on one machine. Under the default `k_Pi = 0` a frame with no tested record is written with its code and zeroed. The simulated detector's pairs fall on both sides of each word, on it exactly, at `d_rho = 0` and at the untested pair.
 
-The prototype departs from the guide in the following rules. The receiver decides each frame from the relayed pair at its own word, under `k_Pi` and the permanent list, and the `DECISION` of encoding version 2 carries the pairs (guide Section 3.2). A frame in fast-fail is coded `ID_MISMATCH` when a message for its channel was refused in the last `K` frames, because its own message arrives after the frame resolves. The broker starts its relay clock on the first decision, and registrations heard before it are dated to that frame.
+The prototype departs from the guide in the following rules. Its timing is tighter than the guide's (Section 3.10): `D = 3` and `A = 3` against the recommended 20 and 10, for the lowest lag, which breaks the guide's `A ≤ D - 2`, so `ABSENT` can arrive at the deadline rather than before it. On loopback the siblings still read `PILOT_ABSENT`, with about one frame to spare; the measured lag sets the final `D` and `A`. A frame in fast-fail is coded `ID_MISMATCH` when a message for its channel was refused in the last `K` frames, because its own message arrives after the frame resolves. The broker starts its relay clock on the first decision, and registrations heard before it are dated to that frame.
 
 
 ## Build order

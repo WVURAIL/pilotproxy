@@ -202,25 +202,6 @@ def decode(data: bytes) -> Decision | Absent | Register | None:
     return None
 
 
-def pathfinder_channel(coarse_freq: int) -> int | None:
-    """ATSC channel 14 to 37 of a Pathfinder coarse_freq, from its center 0.1953125 k MHz."""
-    nu = 0.1953125 * coarse_freq
-    channel = int((nu - 470.0) // 6.0) + 14
-    return channel if 14 <= channel <= CONTROL_CHANNEL else None
-
-
-def chime_channel(freq_id: int) -> int | None:
-    """ATSC channel 14 to 37 of a CHIME freq_id, from its center 800 - 0.390625 f MHz."""
-    nu = 800.0 - 0.390625 * freq_id
-    channel = int((nu - 470.0) // 6.0) + 14
-    return channel if 14 <= channel <= CONTROL_CHANNEL else None
-
-
-def channel_of(instrument: int, coarse_freq: int) -> int | None:
-    """The channel holding the bin's center, which is the pilot's channel for a pilot bin."""
-    return (pathfinder_channel if instrument == PATHFINDER else chime_channel)(coarse_freq)
-
-
 BIN_WIDTH = {PATHFINDER: Fraction(25, 128), CHIME_UPGRADE: Fraction(25, 64)}  # MHz, the bin spacing
 
 

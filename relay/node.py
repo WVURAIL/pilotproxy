@@ -11,10 +11,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Callable, Sequence
 
-try:
-    from . import messages as msg
-except ImportError:
-    import messages as msg
+from . import messages as msg
 
 FRAME_SECONDS = 0.04194304
 
@@ -71,7 +68,6 @@ class Node:
         self.missed: dict[int, int] = {c: 0 for c in self.local}
         self.resolved: dict[tuple[int, int], int] = {}
         self.lag: list[float] = []
-        self.late = 0
         self.frames_out: list[tuple[int, dict[int, int]]] = []
         self.next_out = None
         self.counters: dict[int, int] = {}
@@ -119,7 +115,7 @@ class Node:
                 self.retired.add((m.node, old[0].session))
             self.regs[m.node] = (m, self.s_cap or 0)
         elif isinstance(m, msg.Decision):
-            self._accept_decision(m, local=False)
+            self._accept_decision(m)
         elif isinstance(m, msg.Absent):
             if m.channel in self.fastfail:
                 self.absent[m.channel] = m.s_from
@@ -134,7 +130,7 @@ class Node:
             claims.append((self.node, self.session))
         return claims[0] if len(claims) == 1 else None
 
-    def _accept_decision(self, d: msg.Decision, local: bool):
+    def _accept_decision(self, d: msg.Decision):
         c = d.channel
         if c not in self.fastfail or d.s % self.n_f:
             return
@@ -151,9 +147,7 @@ class Node:
                 self.last_rejected[c] = max(self.last_rejected.get(c, s), s)
                 continue
             if key in self.resolved:
-                if key not in self.store:
-                    self.late += 1
-                continue
+                continue  # a late decision changes nothing (guide Section 3.5)
             if key not in self.store:
                 self.store[key] = pair
                 if s in self.completed_at:
@@ -192,7 +186,7 @@ class Node:
                              self.node, self.session, self.counters[c], pairs, self.prev.get(c, ()))
             self.prev[c] = pairs
             self._send(msg.encode(d))
-            self._accept_decision(d, local=True)
+            self._accept_decision(d)
         self._release()
 
     # writer

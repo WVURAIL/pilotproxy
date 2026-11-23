@@ -159,7 +159,7 @@ forwarding, its map and `ABSENT`; under multicast the receivers take over `ABSEN
   from the same controller, so no agreement step is needed. The relay requires `require_gps: true`
   on every node; the CHORD default is false (`CHORDTelescope.cpp:241`). An F-engine resync changes
   the epoch and is handled as a restart of every node (Section 3.8).
-- **Channel.** `c = physical_channel`, the ATSC channel number, 14 to 36
+- **Channel.** `c = physical_channel`, the ATSC channel number, 14 to 37, with 37 the control
   (`cudaPilotProxyDetector.cpp:174-176`). It is **not** `chord_channel_id`, which is the pilot bin's
   `coarse_freq` ID (`:184-186,577`, "Match the chordMetadata coarse_freq namespace").
 - **Membership.** A bin spans its spacing `w` about its center `nu`, and it belongs to every
@@ -169,9 +169,12 @@ forwarding, its map and `ABSENT`; under multicast the receivers take over `ABSEN
   `w = 0.1953125` MHz. A bin that straddles an edge belongs to both channels: 23 bins on each
   instrument, one per edge between channels 14 and 37, among them CHIME freq_id 768, whose center is
   the 500 MHz edge of channels 18 and 19. No channel edge falls on a bin edge on either instrument,
-  so the rule is exact in rational arithmetic. A pilot bin lies 0.31 MHz above its channel's lower
-  edge and never straddles. Each receiver computes membership from its own `coarse_freq` list; the
-  relay layer uses the same rule on the registered lists.
+  so the rule is exact in rational arithmetic. A pilot lies 0.31 MHz above its channel's lower edge.
+  On the Pathfinder its bin never straddles. On CHIME, whose bins are twice as wide, the pilot bins of
+  channels 15, 18, 26, 29 and 32 (freq_id 829, 783, 660, 614 and 568) also overlap the channel below,
+  so each belongs to both channels and is kept only if both keep it. Each receiver computes
+  membership from its own `coarse_freq` list; the relay layer uses the same rule on the registered
+  lists.
 - **Relayed set.** The channels that are relayed are an explicit deployment input, the same on
   every node, and every `DECISION` and `REGISTER` carries it as a bitmask. A channel outside the set
   is `NOT_RELAYED`: its bins keep the existing RFI mask and any static frequency excision,

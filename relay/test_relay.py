@@ -251,6 +251,11 @@ def test_bin_channels_are_exact():
     assert msg.bin_channels(msg.CHIME_UPGRADE, 768) == (18, 19)  # its center is the 500 MHz edge
     assert sum(len(msg.bin_channels(msg.CHIME_UPGRADE, f)) == 2 for f in range(1024)) == 23
     assert all(len(msg.bin_channels(msg.PATHFINDER, k)) == 1 for k in PILOT_BINS.values())
+    # CHIME bins are twice as wide, and five pilot bins also overlap the channel below (guide Section 3.1)
+    chime_pilots = {c: round((800 - (470 + 6 * (c - 14) + 0.309441)) / 0.390625) for c in range(14, 38)}
+    assert {c: f for c, f in chime_pilots.items() if len(msg.bin_channels(msg.CHIME_UPGRADE, f)) == 2} == {
+        15: 829, 18: 783, 26: 660, 29: 614, 32: 568}
+    assert all(c in msg.bin_channels(msg.CHIME_UPGRADE, f) for c, f in chime_pilots.items())
 
 
 def test_straddling_bin_keeps_only_when_both_channels_keep():

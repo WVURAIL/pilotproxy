@@ -22,7 +22,11 @@ python3 -m pytest relay -q -s
 The broker runs on a VM as:
 
 ```bash
-python3 relay/broker.py --relay-id 1 --primary --port 31000
+python3 relay/broker.py --host <address> --relay-id 1 --primary --port 31000
 ```
+
+`--host` is the VM's address on the X-engine network. The relay assumes that network is closed: no message is authenticated.
+
+The broker keeps the epoch of the first message it hears. On an F-engine resync, stop every node of the old epoch, restart each relay instance, then start the nodes in the new epoch. A relay instance that hears an old-epoch or misconfigured message first refuses the new cluster and must be restarted.
 
 It also takes the parameters of guide Section 3.10, `--m` to `--q` (see `--help`), which must match the nodes' values.

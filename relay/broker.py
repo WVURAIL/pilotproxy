@@ -38,7 +38,7 @@ class Broker(asyncio.DatagramProtocol):
         self.absent_sent: dict[int, int] = {}
         self.s_start = None  # the first relay clock value
         self.unpublished = 0  # relayed channels no live registration publishes, once every node has refreshed
-        self.stats = dict(decision=0, forwarded=0, register=0, absent=0, refused=0)
+        self.stats = dict(decision=0, forwarded=0, register=0, absent=0, refused=0, epoch=0)  # epoch: refused at check 2
         self.alarms: list[str] = []
         self.transport = None
 
@@ -74,22 +74,18 @@ class Broker(asyncio.DatagramProtocol):
             self._decision(message, data)
 
     def _same_epoch(self, m) -> bool:
-        """Follow the epoch: a later one, as after an F-engine resync, restarts the relay clock.
+        """Keep the epoch of the first message, and refuse any other until the broker restarts.
 
-        S is defined per epoch, so the clock, the frame period and the registrations of the old epoch end with it.
-        A message of an earlier epoch, or of another period in this one, is refused.
+        An F-engine resync restarts every node and relay instance (guide Section 3.8), so a later epoch is a
+        misconfigured node or a stale process, and following it would cut off the whole cluster. The period is
+        the instrument's frame length, so a node with another one cannot set it either.
         """
-        if self.epoch is None or m.epoch > self.epoch:
-            if self.epoch is not None:
-                log.warning("epoch %d replaces %d: the relay clock restarts", m.epoch, self.epoch)
-            self.epoch, self.n_f, self.s, self.s_start = m.epoch, m.n_f, None, None
-            self.regs.clear()
-            self.retired.clear()
-            self.conflicts.clear()
-            self.absent_sent.clear()
-            self.unpublished = 0
+        if self.epoch is None and m.n_f == msg.FRAME_LENGTH[m.instrument]:
+            self.epoch, self.n_f = m.epoch, m.n_f
+        if m.epoch == self.epoch and m.n_f == self.n_f:
             return True
-        return m.epoch == self.epoch and m.n_f == self.n_f
+        self.stats["epoch"] += 1
+        return False
 
     def _register(self, reg: msg.Register, addr, raw: bytes):
         self.stats["register"] += 1
@@ -126,7 +122,8 @@ class Broker(asyncio.DatagramProtocol):
     def _decision(self, d: msg.Decision, raw: bytes):
         self.stats["decision"] += 1
         sender = self.regs.get(d.node)
-        if sender is None or sender.reg.session != d.session or not (sender.reg.published >> (d.channel - 14) & 1):
+        if (sender is None or sender.reg.session != d.session or not (sender.reg.published >> (d.channel - 14) & 1)
+                or d.s % self.n_f):  # check 6, the frame boundary
             self.stats["refused"] += 1
             return
         if self.s is None:
@@ -244,7 +241,7 @@ async def serve(host: str, port: int, relay_id: int, primary: bool, report_secon
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--host", default="0.0.0.0")
+    parser.add_argument("--host", required=True, help="the VM's address on the closed X-engine network")
     parser.add_argument("--port", type=int, default=31000)
     parser.add_argument("--relay-id", type=int, required=True)
     parser.add_argument("--primary", action="store_true", help="only the primary sends ABSENT")

@@ -400,63 +400,6 @@ def test_absent_is_taken_only_from_the_allowed_relay():
     assert 29 not in unset.absent
 
 
-class Sink:
-    def __init__(self):
-        self.sent = []
-
-    def sendto(self, raw, addr):
-        self.sent.append((msg.decode(raw), addr))
-
-
-def test_broker_restarts_its_clock_on_a_new_epoch():
-    pub = pipeline(PILOT_BINS[29] % PIPELINES)
-    rx = pipeline((PILOT_BINS[29] + 1) % PIPELINES)
-    broker = Broker(1, primary=True)  # A = 3
-    broker.transport = Sink()
-    for node, addr in ((pub, "pub"), (rx, "rx")):
-        node.register()
-        broker.datagram_received(node.sent[-1], addr)
-    for i in range(40):
-        pub.tick(frame(i))
-        pub.publish(frame(i))
-        for raw in [r for r in pub.sent if isinstance(msg.decode(r), msg.Decision)][-3:]:
-            broker.datagram_received(raw, "pub")
-        pub.sent.clear()
-    assert broker.epoch == EPOCH and broker.s == frame(39)
-    # after a resync every node runs in a later epoch, with frames that start again from a low s
-    resync = EPOCH + 10**9
-    for node in (pub, rx):
-        node.epoch = resync
-        node.restart()
-        broker.datagram_received(node.sent[-1], node.name)
-    assert broker.epoch == resync and broker.s is None and len(broker.regs) == 2
-    pub.publishing = True
-    for i in range(3):
-        pub.tick(frame(i))
-        pub.publish(frame(i))
-        for raw in [r for r in pub.sent if isinstance(msg.decode(r), msg.Decision)]:
-            broker.datagram_received(raw, "pub")
-        pub.sent.clear()
-    assert broker.s == frame(2)  # the new epoch advances the clock again
-    # the publisher falls silent, and the clock of the new epoch still reports it
-    other = pipeline(PILOT_BINS[18] % PIPELINES)
-    other.epoch = resync
-    other.register()
-    broker.datagram_received(other.sent[-1], "other")
-    for i in range(3, 12):
-        other.tick(frame(i))
-        other.publish(frame(i))
-        for raw in [r for r in other.sent if isinstance(msg.decode(r), msg.Decision)]:
-            broker.datagram_received(raw, "other")
-        other.sent.clear()
-    assert any(isinstance(m, msg.Absent) and m.channel == 29 and m.epoch == resync for m, _ in broker.transport.sent)
-    # a message of the old epoch is refused
-    refused = broker.stats["refused"]
-    old = msg.encode(msg.Register(msg.PATHFINDER, EPOCH, N_F, 7, 7, rx.relayed, 0, HASH, (2048,)))
-    broker.datagram_received(old, "late")
-    assert broker.stats["refused"] == refused + 1 and broker.epoch == resync
-
-
 def test_a_channel_outside_14_to_37_fails_the_format_check():
     d = msg.Decision(msg.PATHFINDER, EPOCH, frame(0), N_F, 29, 1, HASH, 0, 1, 1, 1, ((1, 2),))
     assert msg.decode(msg.encode(d)) == d

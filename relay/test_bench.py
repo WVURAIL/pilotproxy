@@ -23,7 +23,7 @@ names the guide section it checks. The table maps the tests to the replay cases 
 | 13, network thread hung, relay failover | test_hung_network_thread_fails_fast_after_k, test_standby_broker_carries_every_decision |
 | 15, mutual dependency | not simulated: no stage here blocks on a buffer, so no deadlock can occur. test_hung_network_thread_fails_fast_after_k, with the stall on a pilot node, shows only that a stall on one node leaves the others unaffected |
 | 16, the (B) budget | test_messages_delayed_d_minus_1_are_all_valid |
-| 17, epoch change | test_epoch_change |
+| 17, epoch change | test_epoch_change, test_broker_restarted_before_the_old_nodes_stop_keeps_the_old_epoch |
 
 Case 14, the writer watchdog, has no counterpart: the prototype has no watchdog. The resolution order,
 the deadline, fast-fail, registration expiry and the parameter checks have tests of their own.
@@ -270,14 +270,32 @@ def test_refused_register_is_alarmed_by_every_receiver_and_the_broker():
     good = msg.decode(registration(pub))
     regs = {n: r.reg for n, r in broker.regs.items()}
     broker.datagram_received(msg.encode(good)[:-1], "injected")
-    broker.datagram_received(msg.encode(good._replace(epoch=EPOCH - 1)), "injected")  # a later one is a resync
+    broker.datagram_received(msg.encode(good._replace(epoch=EPOCH - 1)), "injected")
+    broker.datagram_received(msg.encode(good._replace(epoch=EPOCH + 1)), "injected")
     broker.datagram_received(msg.encode(good._replace(n_f=2 * N_F)), "injected")
-    assert {n: r.reg for n, r in broker.regs.items()} == regs
+    assert {n: r.reg for n, r in broker.regs.items()} == regs and broker.stats["epoch"] == 3
     broker.datagram_received(msg.encode(good._replace(coarse_freq=good.coarse_freq[:-1])), "gpu1")
     assert broker.alarms == ["malformed REGISTER from injected refused",
                              f"REGISTER of node {pub.node:08x} for epoch {EPOCH - 1} and N_f {N_F} refused",
+                             f"REGISTER of node {pub.node:08x} for epoch {EPOCH + 1} and N_f {N_F} refused",
                              f"REGISTER of node {pub.node:08x} for epoch {EPOCH} and N_f {2 * N_F} refused",
                              f"node ID {pub.node:08x} registered twice with different frequency lists"]
+
+
+def test_broker_takes_n_f_from_the_instrument_and_refuses_s_off_a_frame_boundary():
+    """Guide Sections 3.1 and 3.4, checks 2 and 6: a first message with another N_f, or none, sets nothing at the
+    broker, and a DECISION off a frame boundary is not forwarded and does not move S."""
+    bench = Bench()
+    broker, pub = bench.brokers[0], bench.nodes[PILOT[29]]
+    for n_f in (0, 2 * N_F):
+        broker.datagram_received(msg.encode(msg.decode(registration(pub))._replace(n_f=n_f)), "gpu9")
+        broker.datagram_received(decision(pub, 29, 0, n_f=n_f), "gpu9")
+    assert broker.epoch is None and broker.stats["epoch"] == 4
+    bench.run(20)
+    assert broker.n_f == N_F and all(not wrong(node) for node in bench.nodes)
+    forwarded, s = broker.stats["forwarded"], broker.s
+    broker.datagram_received(decision(pub, 29, 20, s=bench.s(20) + N_F // 2), "gpu1")
+    assert broker.stats["forwarded"] == forwarded and broker.s == s
 
 
 def test_channel_with_no_local_bins_is_dropped_without_an_event():
@@ -919,20 +937,27 @@ def test_broker_alarms_on_a_shared_node_id():
 def test_epoch_change():
     """Guide Section 3.8, F-engine resync; Section 7 case 17.
 
-    Every node restarts in a later epoch, with frames from a low s again. Decisions of the old epoch that
-    arrive after the restart are events and never mark a frame, though their s lies inside the new store
-    horizon. The broker follows the epoch.
+    The broker keeps the epoch it started in, so one node restarted early in a later epoch changes nothing for
+    the others. Then every node and the broker restart in the later epoch, with frames from a low s again.
+    Decisions of the old epoch that arrive after the restart are events and never mark a frame, though their s
+    lies inside the new store horizon.
     """
     bench = Bench()
     bench.net.rule = lambda src, dst, m: 3 if src == "broker1" and isinstance(m, msg.Decision) and bench.i >= 18 else 0
     bench.run(20)
     resync = EPOCH + 10**9
+    early = bench.replace("gpu0", epoch=resync)  # holds no pilot
+    bench.run(10)
+    broker = bench.brokers[0]
+    assert broker.epoch == EPOCH and broker.stats["epoch"] >= 1 and broker.regs[early.node].reg.session != early.session
+    assert all(not wrong(node) and len(node.frames_out) == 27 for node in bench.nodes[1:])  # 3 frames of delay
     bench.net.rule = lambda src, dst, m: 0
     bench.first = START - bench.i
+    broker = bench.brokers[0] = Broker(1, primary=True, params=bench.params)
+    bench.net.attach("broker1", broker)
     for name in [n.name for n in bench.nodes]:
         bench.replace(name, epoch=resync)
     bench.run(30)
-    broker = bench.brokers[0]
     assert broker.epoch == resync and broker.s == bench.s(bench.i - 1)
     for node in bench.nodes:
         assert node.epoch == resync and not wrong(node) and len(node.frames_out) == 30
@@ -940,6 +965,23 @@ def test_epoch_change():
         assert stale and all(e[3] == EPOCH and e[2] > node.frames_out[0][0] for e in stale)
         assert node.rejected == set()
         assert all(e[0] == "epoch" for e in events(node))
+
+
+def test_broker_restarted_before_the_old_nodes_stop_keeps_the_old_epoch():
+    """Guide Section 3.8: the limit of the resync order. A broker restarted while an old node still sends keeps
+    the old epoch, so it refuses the whole new cluster until it restarts again, and every frame fails safe."""
+    bench = Bench().run(20)
+    broker = bench.brokers[0] = Broker(1, primary=True, params=bench.params)
+    bench.net.attach("broker1", broker)
+    bench.run(1)  # the old nodes have not stopped
+    bench.first = START - bench.i
+    for name in [n.name for n in bench.nodes]:
+        bench.replace(name, epoch=EPOCH + 10**9)
+    epoch_refusals = broker.stats["epoch"]
+    bench.run(30)
+    assert broker.epoch == EPOCH and broker.stats["epoch"] > epoch_refusals and broker.stats["forwarded"] == 0
+    for node in bench.nodes:
+        assert len(node.frames_out) == 30 and set(wrong(node).values()) == {RM}
 
 
 @pytest.mark.parametrize("keep_missing", [False, True])
@@ -1010,8 +1052,8 @@ def test_parameters_meet_section_3_10(change, rule, tmp_path):
     assert preflight.main([str(tmp_path / "b.json"), str(tmp_path / "f.json")]) == 0
     assert preflight.main([str(tmp_path / "b.json"), str(tmp_path / "f.json"), *options]) == 1
     broker = Path(__file__).with_name("broker.py")
-    run = subprocess.run([sys.executable, str(broker), "--relay-id", "1", *options], capture_output=True, text=True,
-                         timeout=30)
+    run = subprocess.run([sys.executable, str(broker), "--host", "127.0.0.1", "--relay-id", "1", *options],
+                         capture_output=True, text=True, timeout=30)
     assert run.returncode == 2 and rule in run.stderr
 
 

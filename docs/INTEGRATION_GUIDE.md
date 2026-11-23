@@ -223,6 +223,8 @@ and `dtv_fine_support`, which fine decision v3 no longer fills, and is withdrawn
   `i` refers to frame `s + i N_f` (for the previous batch, `s - M N_f + i N_f`). An untested frame
   carries `(0, 2^64 - 1)`. Reserved bytes are 0.
 - In the first `DECISION` of a session, `P = 0` and no previous pairs follow, which claims nothing.
+  A publisher sends the previous batch only when it sent the batch just before, `s - M N_f`, in the
+  same session; after a gap in its publishing, `P = 0`, so a pair never reaches another frame.
 - One message per UDP datagram. The relay layer forwards each message verbatim: it never
   re-encodes, merges or splits them.
 - The architects may replace this encoding, but only with one published, versioned schema per

@@ -28,8 +28,9 @@ class Broker(asyncio.DatagramProtocol):
         self.relay_id, self.primary = relay_id, primary
         self.silent_frames, self.expiry_frames = silent_frames, expiry_frames
         self.regs: dict[int, Registration] = {}
-        self.s = None  # relay clock S, the largest accepted s
+        self.s = None  # relay clock S, the largest accepted s of the current epoch (guide Section 3.3)
         self.n_f = None
+        self.epoch = None
         self.counter = 0
         self.absent_sent: dict[int, int] = {}
         self.s_start = None  # the first relay clock value
@@ -48,15 +49,32 @@ class Broker(asyncio.DatagramProtocol):
         if message is None:
             self.stats["refused"] += 1
             return
+        if not self._same_epoch(message):
+            self.stats["refused"] += 1
+            return
         if isinstance(message, msg.Register):
             self._register(message, addr, data)
         elif isinstance(message, msg.Decision):
             self._decision(message, data)
 
+    def _same_epoch(self, m) -> bool:
+        """Follow the epoch: a later one, as after an F-engine resync, restarts the relay clock.
+
+        S is defined per epoch, so the clock, the frame period and the registrations of the old epoch end with it.
+        A message of an earlier epoch, or of another period in this one, is refused.
+        """
+        if self.epoch is None or m.epoch > self.epoch:
+            if self.epoch is not None:
+                log.warning("epoch %d replaces %d: the relay clock restarts", m.epoch, self.epoch)
+            self.epoch, self.n_f, self.s, self.s_start = m.epoch, m.n_f, None, None
+            self.regs.clear()
+            self.absent_sent.clear()
+            self.unpublished = 0
+            return True
+        return m.epoch == self.epoch and m.n_f == self.n_f
+
     def _register(self, reg: msg.Register, addr, raw: bytes):
         self.stats["register"] += 1
-        if self.n_f is None:
-            self.n_f = reg.n_f
         hashes = {r.reg.bundle_hash for r in self.regs.values() if r.reg.node != reg.node}
         if hashes and reg.bundle_hash not in hashes:
             log.warning("node %08x registers bundle hash %016x, others carry %s", reg.node, reg.bundle_hash,

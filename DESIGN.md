@@ -101,7 +101,7 @@ The prototype in `relay/` has the message encoding, the broker and a simulated p
 
 The lag holds a simulated detector time of 5 ms, so the relay adds about 1 ms on one machine. Under the default `k_Pi = 0` a frame with no tested record is written with its code and zeroed. The simulated detector's pairs fall on both sides of each word, on it exactly, at `d_rho = 0` and at the untested pair.
 
-The prototype departs from the guide in the following rules. A frame in fast-fail is coded `ID_MISMATCH` when a message for its channel was refused in the last `K` frames, because its own message arrives after the frame resolves. The broker starts its relay clock on the first decision, and registrations heard before it are dated to that frame.
+The prototype departs from the guide in the following rules. A frame in fast-fail is coded `ID_MISMATCH` when a message for its channel was refused in the last `K` frames, because its own message arrives after the frame resolves. The broker starts its relay clock on the first decision, and registrations heard before it are dated to that frame. It follows the epoch: a message of a later epoch, as after an F-engine resync, restarts `S`, `N_f` and the registrations, and a message of an earlier epoch is refused. Each pipeline takes the ID of the relay instance allowed to send `ABSENT` (`relay_id`, the primary's), and refuses `ABSENT` from any other instance, the standby included; with no ID set it takes none, and fast-fail through `K` alone ends a hold.
 
 
 ## Build order

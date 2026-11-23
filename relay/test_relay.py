@@ -64,7 +64,7 @@ def make_nodes(addrs, loss=0.0, bundle_hash=None, keep_missing=False, permanent=
         freqs = tuple(k for k in range(2048, 4096) if k % PIPELINES == p)
         nodes.append(Node(f"gpu{p}", msg.PATHFINDER, EPOCH, N_F, freqs, roles,
                           bundle_hash if (bundle_hash and p == 0) else HASH, addrs, dtv_stat(freqs), loss=loss,
-                          seed=p + 1, keep_missing=keep_missing, permanent=permanent))
+                          seed=p + 1, keep_missing=keep_missing, permanent=permanent, relay_id=1))
     return nodes
 
 
@@ -287,3 +287,163 @@ def test_detector_list_must_be_p_on_the_node_s_bins():
     for wrong in ((), (2532, 2049), (2531, 2532)):
         with pytest.raises(ValueError, match="permanent_mask_freq_ids"):
             Node("gpu0", msg.PATHFINDER, EPOCH, N_F, freqs, roles, HASH, [], permanent=permanent, detector_list=wrong)
+
+
+# deterministic receiver tests: no brokers, messages handed to datagram_received
+
+def pipeline(p, **extra):
+    freqs = tuple(k for k in range(2048, 4096) if k % PIPELINES == p)
+    node = Node(f"gpu{p}", msg.PATHFINDER, EPOCH, N_F, freqs, msg.bundle_roles(BUNDLE), HASH, [], dtv_stat(freqs),
+                seed=p + 1, **extra)
+    node.sent = []
+    node._send = lambda raw, node=node: node.sent.append(raw)
+    return node
+
+
+def frame(i):
+    return (START + i) * N_F
+
+
+def test_publisher_sends_previous_pairs_only_after_the_batch_before():
+    pub = pipeline(PILOT_BINS[29] % PIPELINES)
+    for i in range(5):
+        pub.publishing = i not in (2, 3)  # a pause of two frames
+        pub.tick(frame(i))
+        pub.publish(frame(i))
+    sent = [m for m in map(msg.decode, pub.sent) if isinstance(m, msg.Decision) and m.channel == 29]
+    assert [m.s for m in sent] == [frame(0), frame(1), frame(4)]
+    assert [m.prev_pairs for m in sent] == [(), (tuple(detector(29)(START)),), ()]
+
+
+def test_paused_publisher_never_lends_a_pair_to_another_frame():
+    owner = PILOT_BINS[29] % PIPELINES
+    nodes, _ = run(60, events={40: lambda nodes, _: setattr(nodes[owner], "publishing", False),
+                               42: lambda nodes, _: setattr(nodes[owner], "publishing", True)})
+    for node in nodes:
+        for c, s, code in codes(node, first=3, channels={29}):
+            if code & 0x0F == msg.VALID:
+                assert code == expected(c, s), (node.name, s // N_F - START)
+
+
+def receiver_and_publisher():
+    pub, rx = pipeline(PILOT_BINS[29] % PIPELINES), pipeline((PILOT_BINS[29] + 1) % PIPELINES, relay_id=1)
+    rx.tick(frame(0))  # a registration is dated by the receiver's capture clock
+    pub.register()
+    rx.datagram_received(pub.sent[-1], None)
+    return pub, rx
+
+
+def deliver(pub, rx, i):
+    """Publish frame i on the pilot node and hand its channel-29 decision to the receiver."""
+    pub.tick(frame(i))
+    pub.publish(frame(i))
+    raw = next(r for r in reversed(pub.sent) if isinstance(msg.decode(r), msg.Decision) and msg.decode(r).channel == 29)
+    rx.datagram_received(raw, None)
+    return msg.decode(raw)
+
+
+def absent(c, s_from, relay):
+    return msg.encode(msg.Absent(msg.PATHFINDER, EPOCH, s_from, N_F, c, 0, 0, relay, 1))
+
+
+def test_absent_and_fast_fail_end_only_at_or_after_their_first_frame():
+    pub, rx = receiver_and_publisher()
+    rx.tick(frame(0))
+    deliver(pub, rx, 0)
+    for i in (1, 2, 3):
+        rx.tick(frame(i))
+    rx.datagram_received(absent(29, frame(3), relay=1), None)
+    assert rx.absent[29] == frame(3) and rx.fastfail[29] == frame(3)
+    # a decision of the same session for an earlier frame ends neither
+    d = deliver(pub, rx, 1)
+    assert d.s < frame(3) and rx.absent[29] == frame(3) and rx.fastfail[29] == frame(3)
+    # nor does one outside the store horizon (check 6)
+    far = msg.encode(d._replace(s=frame(3) + (rx.params.future + 1) * N_F, prev_pairs=()))
+    rx.datagram_received(far, None)
+    assert rx.absent[29] == frame(3) and rx.fastfail[29] == frame(3)
+    assert (29, frame(3) + (rx.params.future + 1) * N_F) not in rx.store
+    deliver(pub, rx, 3)
+    assert 29 not in rx.absent and rx.fastfail[29] is None
+
+
+def test_a_new_session_ends_absent_and_fast_fail():
+    pub, rx = receiver_and_publisher()
+    rx.tick(frame(0))
+    deliver(pub, rx, 0)
+    rx.tick(frame(1))
+    rx.datagram_received(absent(29, frame(5), relay=1), None)
+    pub.restart()
+    rx.datagram_received(pub.sent[-1], None)  # the new registration
+    deliver(pub, rx, 1)
+    assert 29 not in rx.absent and rx.fastfail[29] is None
+
+
+def test_absent_is_taken_only_from_the_allowed_relay():
+    pub, rx = receiver_and_publisher()
+    rx.tick(frame(0))
+    rx.datagram_received(absent(29, frame(1), relay=2), None)  # the standby
+    assert 29 not in rx.absent and rx.fastfail[29] is None
+    rx.datagram_received(absent(29, frame(1), relay=1), None)
+    assert rx.absent[29] == frame(1)
+    unset = pipeline(1)
+    unset.tick(frame(0))
+    unset.datagram_received(absent(29, frame(1), relay=1), None)
+    assert 29 not in unset.absent
+
+
+class Sink:
+    def __init__(self):
+        self.sent = []
+
+    def sendto(self, raw, addr):
+        self.sent.append((msg.decode(raw), addr))
+
+
+def test_broker_restarts_its_clock_on_a_new_epoch():
+    pub = pipeline(PILOT_BINS[29] % PIPELINES)
+    rx = pipeline((PILOT_BINS[29] + 1) % PIPELINES)
+    broker = Broker(1, primary=True, silent_frames=3)
+    broker.transport = Sink()
+    for node, addr in ((pub, "pub"), (rx, "rx")):
+        node.register()
+        broker.datagram_received(node.sent[-1], addr)
+    for i in range(40):
+        pub.tick(frame(i))
+        pub.publish(frame(i))
+        for raw in [r for r in pub.sent if isinstance(msg.decode(r), msg.Decision)][-3:]:
+            broker.datagram_received(raw, "pub")
+        pub.sent.clear()
+    assert broker.epoch == EPOCH and broker.s == frame(39)
+    # after a resync every node runs in a later epoch, with frames that start again from a low s
+    resync = EPOCH + 10**9
+    for node in (pub, rx):
+        node.epoch = resync
+        node.restart()
+        broker.datagram_received(node.sent[-1], node.name)
+    assert broker.epoch == resync and broker.s is None and len(broker.regs) == 2
+    pub.publishing = True
+    for i in range(3):
+        pub.tick(frame(i))
+        pub.publish(frame(i))
+        for raw in [r for r in pub.sent if isinstance(msg.decode(r), msg.Decision)]:
+            broker.datagram_received(raw, "pub")
+        pub.sent.clear()
+    assert broker.s == frame(2)  # the new epoch advances the clock again
+    # the publisher falls silent, and the clock of the new epoch still reports it
+    other = pipeline(PILOT_BINS[18] % PIPELINES)
+    other.epoch = resync
+    other.register()
+    broker.datagram_received(other.sent[-1], "other")
+    for i in range(3, 12):
+        other.tick(frame(i))
+        other.publish(frame(i))
+        for raw in [r for r in other.sent if isinstance(msg.decode(r), msg.Decision)]:
+            broker.datagram_received(raw, "other")
+        other.sent.clear()
+    assert any(isinstance(m, msg.Absent) and m.channel == 29 and m.epoch == resync for m, _ in broker.transport.sent)
+    # a message of the old epoch is refused
+    refused = broker.stats["refused"]
+    old = msg.encode(msg.Register(msg.PATHFINDER, EPOCH, N_F, 7, 7, rx.relayed, 0, HASH, (2048,)))
+    broker.datagram_received(old, "late")
+    assert broker.stats["refused"] == refused + 1 and broker.epoch == resync
+

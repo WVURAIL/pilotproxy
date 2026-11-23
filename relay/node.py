@@ -39,6 +39,7 @@ class Node:
     permanent: frozenset[int] = frozenset()  # P, cluster-wide coarse_freq IDs masked whatever the record
     keep_missing: bool = False  # k_Pi, the keep bit of a frame with no tested record
     detector_list: tuple[int, ...] | None = None  # the detector's permanent_mask_freq_ids, checked at start
+    relay_id: int | None = None  # the relay instance allowed to send ABSENT (check 5); None accepts none
     params: Params = field(default_factory=Params)
     loss: float = 0.0
     seed: int = 0
@@ -71,7 +72,8 @@ class Node:
         self.frames_out: list[tuple[int, dict[int, int]]] = []
         self.next_out = None
         self.counters: dict[int, int] = {}
-        self.prev: dict[int, tuple[msg.Pair, ...]] = {}
+        self.prev: dict[int, tuple[int, tuple[msg.Pair, ...]]] = {}  # (s, pairs) of the last batch published
+        self.sessions: dict[int, int] = {}  # session of the last accepted decision of each channel
         self.publishing = True
         self.transport = None
 
@@ -117,7 +119,8 @@ class Node:
         elif isinstance(m, msg.Decision):
             self._accept_decision(m)
         elif isinstance(m, msg.Absent):
-            if m.channel in self.fastfail:
+            # check 5: only the allowed relay instance; check 6: s_from on the frame grid
+            if m.channel in self.fastfail and m.relay == self.relay_id and not m.s_from % self.n_f:
                 self.absent[m.channel] = m.s_from
                 self._enter_fastfail(m.channel, m.s_from)
         self._release()
@@ -134,7 +137,9 @@ class Node:
         c = d.channel
         if c not in self.fastfail or d.s % self.n_f:
             return
-        cap = self.s_cap or 0
+        cap = self.s_cap
+        if cap is None or not cap - self.params.d * self.n_f < d.s <= cap + self.params.future * self.n_f:
+            return  # check 6: the frame is outside the store horizon, so the message names no stored frame
         frames = [(d.s - d.m * self.n_f + i * self.n_f, pair) for i, pair in enumerate(d.prev_pairs)]
         frames += [(d.s + i * self.n_f, pair) for i, pair in enumerate(d.pairs)]
         frames = [f for f in frames if cap - self.params.d * self.n_f < f[0] <= cap + self.params.future * self.n_f]
@@ -153,9 +158,14 @@ class Node:
                 if s in self.completed_at:
                     self.lag.append(time.monotonic() - self.completed_at[s])
         if ok:
-            self.absent.pop(c, None)
+            # ABSENT and fast-fail end only on a decision at or after their first frame, or a new session
+            new_session = self.sessions.get(c) != d.session
+            self.sessions[c] = d.session
+            last = d.s + (d.m - 1) * self.n_f
+            if c in self.absent and (last >= self.absent[c] or new_session):
+                del self.absent[c]
             s_ff = self.fastfail[c]
-            if s_ff is not None and d.s + (d.m - 1) * self.n_f >= s_ff:
+            if s_ff is not None and (last >= s_ff or new_session):
                 self.fastfail[c] = None
                 self.missed[c] = 0
 
@@ -182,9 +192,12 @@ class Node:
         for c in msg.channels_of(self.published):
             pairs = (tuple(rows[self.bound[c]]),)
             self.counters[c] = (self.counters.get(c, 0) + 1) % 2**32
+            # the previous pairs are those of frame s - N_f, sent only when that batch was published (P = 0 else)
+            last = self.prev.get(c)
+            prev = last[1] if last and last[0] == s - self.n_f else ()
             d = msg.Decision(self.instrument, self.epoch, s, self.n_f, c, 1, self.bundle_hash, self.relayed,
-                             self.node, self.session, self.counters[c], pairs, self.prev.get(c, ()))
-            self.prev[c] = pairs
+                             self.node, self.session, self.counters[c], pairs, prev)
+            self.prev[c] = (s, pairs)
             self._send(msg.encode(d))
             self._accept_decision(d)
         self._release()

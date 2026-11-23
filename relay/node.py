@@ -192,22 +192,28 @@ class Node:
         claims = self._claims(channel)
         return claims[0] if len(claims) == 1 else None
 
+    def _in_horizon(self, s: int) -> bool:
+        """The store horizon s_cap - D N_f < s <= s_cap + F N_f (guide Section 3.5)."""
+        return self.s_cap - self.params.d * self.n_f < s <= self.s_cap + self.params.future * self.n_f
+
     def _accept_decision(self, d: msg.Decision):
         c = d.channel
         if self._not_local(c, d.s):
             return
-        cap = self.s_cap
-        if d.s % self.n_f or cap is None or not cap - self.params.d * self.n_f < d.s <= cap + self.params.future * self.n_f:
-            self._event("frame", c, d.s)  # check 6: the message names no stored frame
+        batch = [d.s + i * self.n_f for i in range(d.m)]
+        if d.s % self.n_f or self.s_cap is None or not any(map(self._in_horizon, batch)):
+            self._event("frame", c, d.s)  # check 6: no frame of the batch is inside the store horizon
             return
         frames = [(d.s - d.m * self.n_f + i * self.n_f, pair) for i, pair in enumerate(d.prev_pairs)]
-        frames += [(d.s + i * self.n_f, pair) for i, pair in enumerate(d.pairs)]
-        frames = [f for f in frames if cap - self.params.d * self.n_f < f[0] <= cap + self.params.future * self.n_f]
+        frames += list(zip(batch, d.pairs))
+        frames = [f for f in frames if self._in_horizon(f[0])]
+        if (d.node, d.session) in self.retired:
+            # check 5: a retired session's message is an event only, never recorded against its frames
+            self._event("retired", c, d.s, d.node)
+            return
         publisher = self._publisher_of(c)
         if d.relayed != self.relayed or d.bundle_hash != self.bundle_hash:
             refused = "deployment"  # check 3
-        elif (d.node, d.session) in self.retired:
-            refused = "retired"
         elif (d.node, d.session) != publisher:
             refused = "publisher"  # check 5
             if publisher is None:
@@ -232,25 +238,33 @@ class Node:
                 self._event("gap", c, d.s, step - 1)
             if 0 < step < 2**31:
                 self.heard[key] = d.counter
-        stored = False
+        stored = set()
         for s, pair in frames:
             key = (c, s)
             if key in self.resolved or key in self.store:
                 continue  # only the first accepted decision is used, and a resolved frame is final (guide Section 3.5)
             self.store[key] = pair
-            stored = True
+            stored.add(s)
             if s in self.completed_at:
                 self.lag.append(self.clock() - self.completed_at[s])
-        if not stored:
-            self._event("duplicate" if step == 0 else "late", c, d.s)  # the counter heard last is a duplicate
-        # ABSENT and fast-fail end only on a decision at or after their first frame, or a new session
+        if step == 0:
+            if not stored:
+                self._event("duplicate", c, d.s)  # the counter heard last
+        else:
+            # check 6 takes each frame of the batch on its own: one not stored is dropped as late, or as outside
+            # the store horizon when it is ahead of it
+            for s in batch:
+                if s not in stored:
+                    self._event("frame" if s > self.s_cap + self.params.future * self.n_f else "late", c, s)
+        # ABSENT and fast-fail end on a decision with a frame at or after their first frame inside the store
+        # horizon, or on a new session
         new_session = self.sessions.get(c) != d.session
         self.sessions[c] = d.session
-        last = d.s + (d.m - 1) * self.n_f
-        if c in self.absent and (last >= self.absent[c] or new_session):
+        latest = max(filter(self._in_horizon, batch))
+        if c in self.absent and (latest >= self.absent[c] or new_session):
             del self.absent[c]
         s_ff = self.fastfail[c]
-        if s_ff is not None and (last >= s_ff or new_session):
+        if s_ff is not None and (latest >= s_ff or new_session):
             self.fastfail[c] = None
             self.missed[c] = 0
 
@@ -309,8 +323,10 @@ class Node:
             pair = self.store[key]
             if pair == msg.UNTESTED_PAIR:
                 code = msg.UNTESTED
+            elif pair[1] == 0:
+                code, g = msg.NO_DECISION, False  # keep() returns -1: no decision, rejected and not counted as DTV
             else:
-                code, g = msg.VALID, msg.keep(*pair, self.words[c]) == 1  # d_rho = 0 rejects
+                code, g = msg.VALID, msg.keep(*pair, self.words[c]) == 1
             self.missed[c] = 0
         elif (self.fastfail[c] is not None and complete) or (complete and self.s_cap - s >= self.params.d * self.n_f):
             if c in self.absent and s >= self.absent[c]:

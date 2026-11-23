@@ -5,7 +5,7 @@ Design and prototype of the relay that carries the DTV pilot statistic of each f
 | Path | Content |
 |---|---|
 | `DESIGN.md` | Build plan, timing and test results |
-| `docs/INTEGRATION_GUIDE.md` | Message contract, acceptance and codes (2026-09-25, revised 2026-11-21) |
+| `docs/INTEGRATION_GUIDE.md` | Message contract, acceptance and codes (2026-09-25, revised 2026-11-23) |
 | `relay/messages.py` | Version 2 message encoding, the v3 keep test, the channel roles from the bundle and the relay parameters |
 | `relay/broker.py` | Broker, one process per VM, standard library only |
 | `relay/node.py` | Simulated pipeline running the receiver rules |

@@ -6,8 +6,9 @@ Code references are `file:line` in kotekan at commit `c1daaf73` (the pushed head
 branch), from before the detector reached the Pathfinder X-engine. The status (Section 1) is revised
 against kotekan `develop` at `7d31da23` (2026-11-12). On 2026-11-21 the messages, codes and
 receiver decision were revised for PilotProxy fine decision v3 (kotekan#1924): the relay carries the
-detector's statistic `[n_peak, d_rho]`, and each receiver decides it at its own word. Items marked *Inference* were read from code but not run; items marked *assumed* have no
-source.
+detector's statistic `[n_peak, d_rho]`, and each receiver decides it at its own word. On 2026-11-23
+the silence threshold, check 6 at `M > 1`, retired sessions and the code of `d_rho = 0` were revised.
+Items marked *Inference* were read from code but not run; items marked *assumed* have no source.
 
 ## Summary
 
@@ -224,7 +225,7 @@ and `dtv_fine_support`, which fine decision v3 no longer fills, and is withdrawn
   wraps modulo 2^32.
 - A pair is the detector's `dtv_stat` row `[n_peak, d_rho]`, two uint64, copied unchanged. Pair
   `i` refers to frame `s + i N_f` (for the previous batch, `s - M N_f + i N_f`). An untested frame
-  carries `(0, 2^64 - 1)`. Reserved bytes are 0.
+  carries `(0, 2^64 - 1)`, which from a publisher means a fault (Section 3.7). Reserved bytes are 0.
 - In the first `DECISION` of a session, `P = 0` and no previous pairs follow, which claims nothing.
   A publisher sends the previous batch only when it sent the batch just before, `s - M N_f`, in the
   same session; after a gap in its publishing, `P = 0`, so a pair never reaches another frame.
@@ -331,11 +332,15 @@ to decide what to forward, but no receiver relies on that.
    local bins is dropped without an event.
 5. **Publisher.** For a `DECISION`, the node ID and session are `c`'s current publisher (below).
    For an `ABSENT`, the relay instance is the one allowed to send it (Section 4.1).
-6. **Frame.** `s mod N_f = 0`, and `s` is inside the store horizon (Section 3.5).
+6. **Frame.** `s mod N_f = 0`, and for a `DECISION`, at least one frame of the batch is inside the
+   store horizon (Section 3.5). Each frame of an accepted batch is then taken on its own: it is
+   stored if it is inside the horizon, and otherwise dropped with an event, as late once its
+   deadline has passed.
 
 A message failing checks 1, 2 or 6 names no stored frame and is only logged. A well-formed
 `DECISION` inside the horizon that fails check 3 or 5 is recorded against its frames as a
-rejected message, which is used only to choose `ID_MISMATCH` at resolution.
+rejected message, which is used only to choose `ID_MISMATCH` at resolution. The exception is a
+`DECISION` from a retired session (below), which is only logged.
 
 **Publisher binding.**
 - **Registrations.** Every receiver receives the `REGISTER` of every node that publishes a channel.
@@ -351,8 +356,8 @@ rejected message, which is used only to choose `ID_MISMATCH` at resolution.
   expires or is replaced.
 - **Sessions.** A `REGISTER` from a node with a new session replaces that node's registration at
   once, and the old session is *retired*. Any later message from a retired session is rejected as
-  an event, however long it was delayed, and a receiver never returns to a retired session. Each
-  receiver remembers a few retired sessions per node.
+  an event only, never recorded against its frames, however long it was delayed, and a receiver
+  never returns to a retired session. Each receiver remembers a few retired sessions per node.
 - **Receiver start.** A receiver starts with no registrations. Until it has heard the `REGISTER`
   of `c`'s publisher, at most `R_ref` frames (about 1 s), `c`'s frames resolve `ID_MISMATCH`.
 
@@ -385,7 +390,8 @@ rejected message, which is used only to choose `ID_MISMATCH` at resolution.
   - `D` frames after `s` completes.
 
   Its code is assigned then, from what the store holds, in this order:
-  1. an accepted decision (`VALID`, or `UNTESTED` for the untested pair);
+  1. an accepted decision (`VALID`; `UNTESTED` for the untested pair; `NO_DECISION` for a pair with
+     `d_rho = 0`);
   2. `ABSENT` recorded for the frame (`PILOT_ABSENT`);
   3. a rejected message for the frame (`ID_MISMATCH`);
   4. nothing (`RELAY_MISSING`).
@@ -394,14 +400,14 @@ rejected message, which is used only to choose `ID_MISMATCH` at resolution.
   later message for it is logged as late and discarded.
 - **Decision.** At resolution the receiver sets the keep bit of each local bin of `c`,
 
-  `g = not(id in P) and (K if the code is VALID, else k_Pi)`,
+  `g = not(id in P) and (K if the code is VALID, 0 if NO_DECISION, else k_Pi)`,
 
-  where `K = 1` when `pilotproxy_v3_keep(n_peak, d_rho, u)` returns 1, and 0 otherwise, so
-  `d_rho = 0` rejects. `u` is the word of channel `c` in the node's bundle, the N2 word:
-  `power_limit_multiplier_q16` where calibration wrote one, else `cfar_multiplier_q16`, as
-  `DtvRfiMask` takes it. The bundle hash (Section 3.1) makes `u` the same on every node. `id` is the
-  bin's `coarse_freq`, `P` the permanent list (Section 3.1) and `k_Pi` the
-  missing-record policy, a deployment input that defaults to 0, which rejects. The untested pair
+  where `K = 1` when `pilotproxy_v3_keep(n_peak, d_rho, u)` returns 1, and 0 when it returns 0. It
+  returns -1 for `d_rho = 0`: the pair has no decision, and the code is `NO_DECISION`. `u` is the
+  word of channel `c` in the node's bundle, the N2 word: `power_limit_multiplier_q16` where
+  calibration wrote one, else `cfar_multiplier_q16`, as `DtvRfiMask` takes it. The bundle hash
+  (Section 3.1) makes `u` the same on every node. `id` is the bin's `coarse_freq`, `P` the
+  permanent list (Section 3.1) and `k_Pi` the missing-record policy, a deployment input that defaults to 0, which rejects. The untested pair
   counts as missing, since the pilot node did not test that frame. A bundle with a calibrated
   channel of fine decision v1 or v2 is refused at startup: its detector publishes no pair. This is
   the receiver of Appendix G of the dissertation. A bin that straddles two channels takes the
@@ -414,11 +420,11 @@ rejected message, which is used only to choose `ID_MISMATCH` at resolution.
     an accepted decision, or on an accepted `ABSENT` for `c`.
   - *In fast-fail,* frames do not wait for `c`: `(c, s)` resolves when `s` completes, from what the
     store holds.
-  - *Exit.* `c` returns to holding on an accepted `DECISION` for `c` with `s ≥ s_ff`, where `s_ff`
-    is the first frame of `c` resolved in fast-fail, or on the first accepted `DECISION` of a new
-    session. That decision's own frame is usually resolved already; the decision is then logged as
-    late and changes nothing, but the frames after it wait again. A decision for an older frame
-    never ends fast-fail.
+  - *Exit.* `c` returns to holding on an accepted `DECISION` for `c` with a frame at or after `s_ff`
+    inside the store horizon, where `s_ff` is the first frame of `c` resolved in fast-fail, or on the
+    first accepted `DECISION` of a new session. That frame is usually resolved already; it is then
+    logged as late and changes nothing, but the frames after it wait again. A decision whose frames
+    inside the horizon are all older never ends fast-fail.
 
   This limits a persistent outage to `K` held frames instead of a lag of `D` frames that lasts as
   long as the outage.
@@ -432,10 +438,11 @@ rejected message, which is used only to choose `ID_MISMATCH` at resolution.
   for a pilot it has not yet had time to hear. Under multicast each receiver applies the same rule
   on its own capture clock and records the `ABSENT` itself.
 - **`ABSENT` at the receiver.** A receiver records `ABSENT(c, s_from)` for every `s ≥ s_from`. It is
-  cleared only by an accepted `DECISION` for `c` with `s ≥ s_from`, or by the first accepted
-  `DECISION` of a new session. A decision for `(c, s)` that arrives before `(c, s)` is resolved
-  takes precedence over `ABSENT` for that frame. Once `ABSENT` has put `c` in fast-fail, the first
-  decision after the silence ends both, and the frames after it wait again.
+  cleared only by an accepted `DECISION` for `c` with a frame at or after `s_from` inside the store
+  horizon, or by the first accepted `DECISION` of a new session. A decision for `(c, s)` that
+  arrives before `(c, s)` is resolved takes precedence over `ABSENT` for that frame. Once `ABSENT`
+  has put `c` in fast-fail, the first decision after the silence ends both, and the frames after it
+  wait again.
 
 ### 3.6 Deadline and late decisions
 
@@ -460,9 +467,9 @@ frame is still counted apart and is never a silent keep.
 
 ### 3.7 Codes
 
-`VALID` is the only code under which the word decides. Under every other relayed code the keep
-bit is `k_Pi`. A bin in `P`, or in a channel masked outright, is coded `MASKED` instead (Section
-3.1). Every code is
+`VALID` is the only code under which the word decides. Under `NO_DECISION` the keep bit is 0,
+and under every other relayed code it is `k_Pi`. A bin in `P`, or in a channel masked outright, is
+coded `MASKED` instead (Section 3.1). Every code is
 assigned by the receiver at resolution. No code may be encoded as a decision value: at the #1924 head cbe3e5144 a `dtv_buf`
 byte of 1 masks and any byte other than 0 or 1 stops `DtvRfiMask` with a fatal error
 (`DtvRfiMask.cpp:342-343`), and the 1-bit RFI mask cannot say "invalid".
@@ -477,6 +484,17 @@ byte of 1 masks and any byte other than 0 or 1 stops `DtvRfiMask` with a fatal e
 | `ID_MISMATCH` | 5 | no decision, no `ABSENT`, and a rejected message for the frame |
 | `RELAY_MISSING` | 6 | nothing for the frame |
 | `MASKED` | 7 | the bin is in `P`, or its channel's pilot bin is (assigned at once, always with the reject bit) |
+| `NO_DECISION` | 8 | an accepted decision whose pair has `d_rho = 0` (always with the reject bit) |
+
+**The untested pair** `(0, 2^64 - 1)` has two contexts. In Kotekan the detector writes it to every
+`dtv_stat` row of each frame and then overwrites only the rows of its bound channels
+(`cudaPilotProxyDetector.cpp:628-632,1107-1112,1182-1186` at the #1924 head cbe3e5144). A row with
+no bound channel, where no detector runs, keeps it, and `DtvRfiMask` keeps a row that holds it
+(`DtvRfiMask.cpp:141-143,346-358`). A relayed pilot always evaluates its bound row: the detector's
+own switch `enabled_updatable_config`, which writes the untested pair to every row while off
+(`cudaPilotProxyDetector.cpp:667-670,1138-1139`), is set in neither `config/chord/dtv.j2` nor
+`config/chime/dtv.j2`. An untested pair from a publisher therefore means a fault. It is coded
+`UNTESTED` and decided by `k_Pi`, which rejects by default.
 
 **Reference layout of the (B) DTV input element**, one uint8 per (sub-integration, local bin):
 bits 0 to 3 hold the code value above, and bit 7 is the reject decision, set when `g = 0` under
@@ -490,8 +508,8 @@ choose other values, within the rule that no code is a decision value.
 | relay layer down, or a receiver's network thread hung (persistent outage) | frames resolve `RELAY_MISSING` at `D`. After `K` of them the channel enters fast-fail and the pipeline returns to its normal pace, releasing frames at completion as `RELAY_MISSING` until messages resume. Alarm after `Q` frames. Each channel's bins on its own pilot node are unaffected (local feed) |
 | relay failover | at most one relay instance sends `ABSENT` at a time; receivers deduplicate by `(c, s)`; the standby holds the map because every node registers with every instance (Section 4.1) |
 | pilot node down | the relay layer sends `ABSENT(c, s_from)` once no message from `c`'s publisher has arrived while `S` advanced `A` frames, and repeats it every `M` frames; receivers enter fast-fail. If no other publisher is live, `S` stops and no `ABSENT` comes; the receivers enter fast-fail after `K` frames resolved at `D` |
-| pilot alive but running behind | no `ABSENT`, since it still sends. With a lag under `D`, its frames resolve `VALID` after a longer hold (under (B), off the GPU path). With a lag beyond `D`, frames resolve `RELAY_MISSING` at `D` and the channel enters fast-fail after `K`. Its decisions then fall outside the store horizon and are events only. Holding resumes on the first accepted decision with `s ≥ s_ff` once the lag is back under `D` |
-| pilot did not test a frame | `DECISION` with the untested pair: `UNTESTED`, decided by `k_Pi` |
+| pilot alive but running behind | no `ABSENT`, since it still sends. With a lag under `D`, its frames resolve `VALID` after a longer hold (under (B), off the GPU path). With a lag beyond `D`, frames resolve `RELAY_MISSING` at `D` and the channel enters fast-fail after `K`. Its decisions then fall outside the store horizon and are events only. Holding resumes on the first accepted decision for a frame at or after `s_ff` once the lag is back under `D` |
+| pilot did not test its bound row, a fault (Section 3.7) | `DECISION` with the untested pair: `UNTESTED`, decided by `k_Pi` |
 | one lost message | the per-(node, session, `c`) counter shows the gap; the repeat in the next message recovers it |
 | two consecutive lost messages | the frame they both carried is lost. At `M = 1`, losing the messages for `s` and `s + N_f` leaves `s` with no decision (message `s + 2N_f` repeats only `s + N_f`), so `s` resolves `RELAY_MISSING` at `D`; nothing resends. Slack up to `D` absorbs a delayed message, not a lost one |
 | duplicate message | idempotent: the first accepted decision for `(c, s)` is used |
@@ -511,7 +529,8 @@ For a local bin `f` of channel `c` in frame `s` with `VALID` and reject, every s
 frame is removed: 8192 on the Pathfinder, 16384 on the CHIME upgrade. The visibility and the valid
 count then carry nothing from that frame at `f`. A keep leaves the existing RFI mask unchanged. The
 mask covers every local bin of `c` on every node. A `NOT_RELAYED` bin is bit-identical to a run
-without the relay.
+without the relay. A `NO_DECISION` frame is removed in the same way, but it is not a DTV detection:
+its samples are counted with the invalid codes.
 
 - **Under (B),** `N2Accumulate` zeroes that frame's visibility and counts at `f` before
   accumulating. Under `variance_mode: EvenOddPosDef` (the Pathfinder, `chord_pathfinder.j2:1497`,
@@ -547,8 +566,8 @@ without the relay.
   `_n_rfi_samples_in_vis` as RFI (`N2Accumulate.cpp:686`). The CHIME `RfiMaskSum` is at
   `chime_upgrade_n2.j2:1022-1025`. Under (B), `RfiMaskSum` is untouched.
 - **Two new counters per frequency.** `n_dtv_fpga_ticks` counts `VALID` rejects, and invalid
-  samples are counted by code. Each adds the samples the frame would otherwise have contributed at
-  `f`, that is, its valid count before the DTV step. Under (B) that count is at hand: it is the
+  samples, `NO_DECISION` among them, are counted by code. Each adds the samples the frame would
+  otherwise have contributed at `f`, that is, its valid count before the DTV step. Under (B) that count is at hand: it is the
   counts frame, read before zeroing. Under (A) the counts correlator has already seen the combined
   mask, so the adapter would have to count what it clears per (frame, `f`) and pass that count on.
 - **`n_rfi_only_fpga_ticks`** is derived today as `ticks - valid - pl`
@@ -583,7 +602,7 @@ completion, and its repeat within `2M`.
 | `D` | deadline, capture-clock frames | `q + ceil(λ1/T_f) ≤ D` (Section 4.3); under (B), `D + 2 ≤ C - 1` (Section 4.4) | 20 |
 | `C` | (B): depth of the correlation buffer and of every `N2Accumulate` input | `C ≥ D + 3` | 24 |
 | `F` | store horizon ahead of the capture clock | `F ≥ 1` | 2 |
-| `A` | silence threshold, relay-clock frames | `2M < A ≤ D - 2`, so that one lost message never reads as silence and `ABSENT` arrives before the first uncovered frame reaches `D` | 10 |
+| `A` | silence threshold, relay-clock frames | `3M < A ≤ D - 2`, so that two consecutive lost messages never read as silence (Section 7 case 2) and `ABSENT` arrives before the first uncovered frame reaches `D`. When another publisher's next message reaches the relay layer first, two lost messages leave a publisher unheard while `S` advances `3M` frames | 10 |
 | `K` | frames without a decision before fast-fail | `K ≥ 2` | 3 |
 | `Q` | frames of a non-`VALID` code before an alarm | `Q ≥ K` | 24 (1 s) |
 | `R_ref`, `R_exp` | registration refresh and expiry, frames of the counting node's clock (`S` at the relay layer, the capture clock at a receiver) | `R_exp ≥ 3 R_ref` | 24 and 120 |
@@ -642,11 +661,11 @@ Section 3.9. Neither exists today.
   correlation frame, and the period equals `sub_integration_ntime`. These are checked like the
   other five streams (`:435-521`), and frames must be consecutive (`:531-536`).
 - **Action** per (frame, `f`), from bit 7 of the code (Section 3.7):
-  - bit 7 clear (a kept `VALID`, `NOT_RELAYED`, and under `k_Pi = 1` the other relayed codes): no
-    change;
-  - bit 7 set: zero that frame's visibility and counts at `f`, add its would-be-valid count to
-    `n_dtv_fpga_ticks`, and count it under its code. Under the default `k_Pi = 0` (Section 3.6)
-    every code but a kept `VALID` and `NOT_RELAYED` sets it.
+  - bit 7 clear (a kept `VALID`, `NOT_RELAYED`, and under `k_Pi = 1` the other relayed codes but
+    `NO_DECISION`): no change;
+  - bit 7 set: zero that frame's visibility and counts at `f`, and add its would-be-valid count to
+    `n_dtv_fpga_ticks` under `VALID`, or count it under its code otherwise (Section 3.9). Under the
+    default `k_Pi = 0` (Section 3.6) every code but a kept `VALID` and `NOT_RELAYED` sets it.
 - **The existing frame mask is not a substitute.** It drops the whole *pair* of frames it
   accumulates together and books the loss as RFI (`N2Accumulate.cpp:645-683`).
 - **`/dtv_mask_enabled` stays off** (Section 3.9).
@@ -733,8 +752,8 @@ to survive one lost message. With `skew + L + J ≤ T_f`, these are `q + M ≤ D
 
 *Recommendation:* `M = 1`, with `M = 2` as the fallback if per-message cost shows at full load.
 Under (A), only `M = 1` recovers a lost message inside the ring. Under (B) with `D = 20`, any
-`M ≤ 10` survives one loss; for example `M = 8` gives 16 frames of lag and 18 slots in use. See the
-table in Section 5.
+`M ≤ 10` survives one loss, and the silence threshold `3M < A ≤ D - 2` (Section 3.10) limits it to
+`M ≤ 5`; for example `M = 4` gives 8 frames of lag and 10 slots in use. See the table in Section 5.
 
 ### 4.4 Deadline `D`
 
@@ -802,7 +821,9 @@ each ceiling term 1. "Lag" is `ceil(λ/T_f)` / `ceil(λ1/T_f)`.
 | 8 | 3.0 | 8 / 16 | 9 / 17 | 6 / 14 | 10 / 18 | yes / yes | 314 ms |
 | 24 (about 1 s) | 1.0 | 24 / 48 | 25 / 49 | 22 / 46 | 26 / 50 | no / no | 985 ms |
 
-Delay is `(M - 1) T_f + skew + L + J`. No row that fits needs new memory on the Pathfinder.
+Delay is `(M - 1) T_f + skew + L + J`. No row that fits needs new memory on the Pathfinder. The
+column "within `D = 20`" checks the deadline alone: with `3M < A ≤ D - 2`, `D = 20` allows `M ≤ 5`,
+and `M = 8` needs `D ≥ 27`.
 - Under (A), only `M = 1` recovers a lost message inside the ring. A 1 s batch uses 22 of the
   Pathfinder's 24 host frames with no loss and overruns the CHIME upgrade's 12, and a single lost
   message overruns both.
@@ -861,8 +882,9 @@ Run a clean pass, then repeat with each of these:
    expires.
 10. **A rolling change** of the relayed set or the bundle hash on one node. Frames between
     mismatched nodes are `ID_MISMATCH`, never `VALID`, with an alarm.
-11. **`UNTESTED`.** The untested pair, injected: the frames are excluded under their own code at
-    `k_Pi = 0` and kept at `k_Pi = 1`, and never counted as DTV.
+11. **`UNTESTED` and `NO_DECISION`.** The untested pair, injected: the frames are excluded under
+    their own code at `k_Pi = 0` and kept at `k_Pi = 1`, and never counted as DTV. A pair with
+    `d_rho = 0`: `NO_DECISION`, excluded at either `k_Pi`, and never counted as DTV.
 12. **`NOT_RELAYED`.** A channel left out of the relayed set has its bins bit-identical to a run
     without the relay.
 13. **The network thread hung, and the relay layer stopped.** `RELAY_MISSING` at `D`, then

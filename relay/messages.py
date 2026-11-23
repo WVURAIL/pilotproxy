@@ -28,7 +28,7 @@ ABSENT_BODY = struct.Struct(">qQIHxxIIII")
 REGISTER_BODY = struct.Struct(">qIIIIIQH")
 
 # codes written per (frame, bin), guide Section 3.7
-NOT_RELAYED, VALID, UNTESTED, PILOT_ABSENT, ID_MISMATCH, RELAY_MISSING, MASKED = 1, 2, 3, 4, 5, 6, 7
+NOT_RELAYED, VALID, UNTESTED, PILOT_ABSENT, ID_MISMATCH, RELAY_MISSING, MASKED, NO_DECISION = 1, 2, 3, 4, 5, 6, 7, 8
 REJECT_BIT = 0x80  # set when the keep bit g is 0, under any code but NOT_RELAYED
 
 UNTESTED_PAIR = (0, 2**64 - 1)  # the pair of a frame the detector did not test
@@ -39,10 +39,10 @@ Pair = tuple[int, int]
 class Params:
     """Relay parameters of guide Section 3.10, in frames, the same on every node and relay instance."""
     m: int = 1  # M, frames per DECISION
-    d: int = 5  # D, deadline after completion, capture-clock frames: A = 3 <= D - 2
-    c: int = 8  # C, (B): depth of the correlation buffer and of every N2Accumulate input
+    d: int = 6  # D, deadline after completion, capture-clock frames: A = 4 <= D - 2
+    c: int = 9  # C, (B): depth of the correlation buffer and of every N2Accumulate input
     future: int = 24  # F, store horizon ahead of the capture clock
-    a: int = 3  # A, silence before ABSENT, relay-clock frames: 2M < A
+    a: int = 4  # A, silence before ABSENT, relay-clock frames: 3M < A
     k: int = 3  # K, frames without a decision before fast-fail
     alarm: int = 24  # Q, consecutive frames of a non-VALID code before an alarm
     r_ref: int = 24  # R_ref, registration refresh
@@ -69,7 +69,7 @@ def check_params(p: Params) -> Params:
         ("M in 1 to 32", 1 <= p.m <= MAX_M),
         ("q + 2M <= D", p.q + 2 * p.m <= p.d),
         ("C >= D + 3", p.c >= p.d + 3),
-        ("2M < A <= D - 2", 2 * p.m < p.a <= p.d - 2),
+        ("3M < A <= D - 2", 3 * p.m < p.a <= p.d - 2),
         ("K >= 2", p.k >= 2),
         ("Q >= K", p.alarm >= p.k),
         ("F >= 1", p.future >= 1),

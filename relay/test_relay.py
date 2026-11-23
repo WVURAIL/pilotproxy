@@ -86,7 +86,9 @@ def expected(c, s, keep_missing=False):
     n, d = detector(c)(s // N_F)
     if (n, d) == msg.UNTESTED_PAIR:
         return msg.UNTESTED | (0 if keep_missing else msg.REJECT_BIT)
-    return msg.VALID | (msg.REJECT_BIT if d == 0 or n * 2**16 > WORDS[c] * d else 0)
+    if d == 0:
+        return msg.NO_DECISION | msg.REJECT_BIT  # whatever k_Pi
+    return msg.VALID | (msg.REJECT_BIT if n * 2**16 > WORDS[c] * d else 0)
 
 
 def codes(node, first=0, channels=None):
@@ -118,11 +120,11 @@ def test_one_lost_message_is_recovered(brokers, floor):
         assert len(node.frames_out) == 120
         for c, s, code in codes(node, first=3):
             total += 1
-            if code & 0x0F in (msg.VALID, msg.UNTESTED):
+            if code & 0x0F in (msg.VALID, msg.UNTESTED, msg.NO_DECISION):
                 assert code == expected(c, s)
                 good += 1
             else:
-                # three frames of silence at 10% loss can also read as an absent pilot
+                # A frames of silence at 10% loss can also read as an absent pilot
                 assert code in (msg.RELAY_MISSING | msg.REJECT_BIT, msg.PILOT_ABSENT | msg.REJECT_BIT)
     print(f"{brokers} broker(s), 10% loss: {100 * good / total:.2f}% of frames resolved from a decision")
     assert good / total > floor

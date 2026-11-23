@@ -18,7 +18,7 @@ names the guide section it checks. The table maps the tests to the replay cases 
 | 8, sibling restarted | test_restarted_sibling_waits_at_most_r_ref |
 | 9, duplicate publisher | test_duplicate_publisher_is_refused_until_one_registration_expires, test_a_conflict_on_every_published_channel_clears_at_the_broker |
 | 10, rolling change | test_rolling_change_of_the_bundle_hash, test_rolling_change_of_the_relayed_set, test_persistent_mismatch_at_m_above_k_stays_id_mismatch, test_a_claimant_on_other_inputs_is_no_conflict_at_the_broker |
-| 11, UNTESTED | test_untested_pair_is_decided_by_k_pi |
+| 11, UNTESTED and NO_DECISION | test_untested_pair_is_decided_by_k_pi, test_d_rho_0_is_no_decision_and_always_rejected |
 | 12, NOT_RELAYED | test_not_relayed_bins_are_unchanged |
 | 13, network thread hung, relay failover | test_hung_network_thread_fails_fast_after_k, test_standby_broker_carries_every_decision |
 | 15, mutual dependency | not simulated: no stage here blocks on a buffer, so no deadlock can occur. test_hung_network_thread_fails_fast_after_k, with the stall on a pilot node, shows only that a stall on one node leaves the others unaffected |
@@ -410,7 +410,7 @@ def test_hung_network_thread_ends_fast_fail_only_at_or_after_s_ff():
     bench = Bench()
     rx, pub = bench.nodes[0], bench.nodes[PILOT[29]]
     bench.net.rule = lambda src, dst, m: None if dst == "gpu0" and 10 <= bench.i < 20 else 0
-    bench.run(18)
+    bench.run(10 + bench.params.k + bench.params.d)  # the K-th frame resolved at D is the last tick
     s_ff = rx.fastfail[29]
     assert s_ff == bench.s(10 + bench.params.k)
     rx.datagram_received(decision(pub, 29, frame_of(s_ff) - 1, counter=99), None)  # outside the store horizon
@@ -425,10 +425,9 @@ def test_absent_and_fast_fail_end_only_at_or_after_their_first_frame(m):
     ends neither, and one at or after them ends both, and the frames after it wait again.
 
     The ABSENT names the next frame to resolve, which is then the first frame resolved in fast-fail, so
-    s_ff = s_from. At M = 2 a batch that starts before that frame and ends at it ends both: the prototype
-    takes the batch's last frame (DESIGN.md).
+    s_ff = s_from. At M = 2 a batch that starts before that frame and ends at it ends both.
     """
-    params = msg.Params() if m == 1 else msg.Params(m=2, d=7, c=10, a=5)
+    params = msg.Params() if m == 1 else msg.Params(m=2, d=9, c=12, a=7)
     bench, rx = lone_receiver(params=params)
     pub = bench.nodes[PILOT[29]]
     rx.tick(bench.s(1))
@@ -448,13 +447,66 @@ def test_absent_and_fast_fail_end_only_at_or_after_their_first_frame(m):
     assert (29, bench.s(2)) not in rx.resolved
 
 
+def batch(pub, c, i, m, counter):
+    """pub's DECISION for channel c with the M = m pairs of bench frames i to i + m - 1."""
+    pairs = tuple(tuple(detector(c)(START + i + j)) for j in range(m))
+    return msg.encode(msg.Decision(msg.PATHFINDER, pub.epoch, (START + i) * N_F, N_F, c, m, pub.bundle_hash,
+                                   pub.relayed, pub.node, pub.session, counter, pairs))
+
+
+@pytest.mark.parametrize("m", [2, 3])
+def test_check_6_takes_each_frame_of_a_batch(m):
+    """Guide Section 3.4, check 6, at M > 1: a batch whose first frame is past D is accepted when a later frame is
+    inside the store horizon. That frame is stored and resolves from it, and the first is dropped as late. A batch
+    with no frame inside the horizon is refused whole."""
+    params = msg.Params(m=m, d=3 * m + 3, c=3 * m + 6, a=3 * m + 1)
+    bench, rx = lone_receiver(params=params)
+    pub = bench.nodes[PILOT[29]]
+    for j in range(1, params.d + 2):
+        rx.tick(bench.s(j))
+    assert rx.resolved[(29, bench.s(1))] == RM  # frame 1 is at its deadline, frame 2 not yet
+    rx.datagram_received(batch(pub, 29, 2 - m, m, counter=2), None)  # frames 2 - m to 1, all past D
+    assert [e[:3] for e in events(rx, "frame", "late")] == [("frame", 29, bench.s(2 - m))]
+    rx.datagram_received(batch(pub, 29, 1, m, counter=3), None)  # frames 1 to m
+    assert [e[:3] for e in events(rx, "frame", "late")][1:] == [("late", 29, bench.s(1))]
+    for j in range(2, m + 1):
+        assert rx.resolved[(29, bench.s(j))] == expected(29, bench.s(j))
+
+
+def test_fast_fail_and_absent_end_at_a_frame_of_the_batch_inside_the_horizon():
+    """Guide Section 3.5, fast-fail exit and ABSENT at the receiver, at M = 2: a batch ends both when one of its
+    frames at or after s_ff is inside the store horizon, whether its first frame is past D or its last frame is
+    ahead of the horizon. A batch whose only such frame is ahead of the horizon ends neither."""
+    params = msg.Params(m=2, d=9, c=12, a=7)
+    bench, rx = lone_receiver(params=params)
+    pub = bench.nodes[PILOT[29]]
+    for j in range(1, params.d + 1):
+        rx.tick(bench.s(j))
+    rx.datagram_received(absent(29, 1), None)  # frame 0 is past D, frame 1 is not
+    assert rx.fastfail[29] == rx.absent[29] == bench.s(1)
+    rx.datagram_received(batch(pub, 29, 0, 2, counter=2), None)
+    assert rx.fastfail[29] is None and 29 not in rx.absent
+    rx.tick(bench.s(params.d + 1))
+    assert (29, bench.s(params.d + 1)) not in rx.resolved  # holding again
+
+    bench, rx = lone_receiver(params=msg.Params(m=2, d=9, c=12, a=7, future=1))
+    pub = bench.nodes[PILOT[29]]
+    rx.datagram_received(absent(29, 2), None)  # ahead of the capture clock, at frame 0
+    rx.datagram_received(batch(pub, 29, 1, 2, counter=2), None)  # frame 2 is ahead of the horizon
+    assert rx.fastfail[29] == rx.absent[29] == bench.s(2)
+    assert [e[:3] for e in events(rx, "frame", "late")] == [("frame", 29, bench.s(2))]
+    rx.tick(bench.s(1))
+    rx.datagram_received(batch(pub, 29, 2, 2, counter=3), None)  # frame 2 is inside it now
+    assert rx.fastfail[29] is None and 29 not in rx.absent
+
+
 @pytest.mark.parametrize("m", [1, 2])
 def test_one_lost_message_is_recovered_by_the_repeat(m):
     """Guide Sections 3.2 and 3.8; Section 7 case 1: the output equals the clean pass and the counter shows the gap.
 
-    At M = 2 the constraints of Section 3.10 need D >= 7 and A >= 5, and C >= D + 3.
+    At M = 2 the constraints of Section 3.10 need A >= 7 and D >= 9, and C >= D + 3.
     """
-    params = msg.Params() if m == 1 else msg.Params(m=2, d=7, c=10, a=5)
+    params = msg.Params() if m == 1 else msg.Params(m=2, d=9, c=12, a=7)
     clean = Bench(params=params).run(40)
     for node in clean.nodes:
         assert not wrong(node) and node.events == []
@@ -473,7 +525,7 @@ def test_one_lost_message_is_recovered_by_the_repeat(m):
 @pytest.mark.parametrize("m", [1, 2])
 def test_two_lost_messages_leave_one_batch_relay_missing(m):
     """Guide Section 3.8; Section 7 case 2: at M = 1 exactly one frame is RELAY_MISSING, at M = 2 one batch."""
-    params = msg.Params() if m == 1 else msg.Params(m=2, d=7, c=10, a=5)
+    params = msg.Params() if m == 1 else msg.Params(m=2, d=9, c=12, a=7)
     bench = Bench(params=params)
     lost = {bench.s(10), bench.s(10 + m)}
     bench.net.rule = lambda src, dst, d: None if src == "gpu1" and isinstance(d, msg.Decision) and d.s in lost else 0
@@ -486,25 +538,21 @@ def test_two_lost_messages_leave_one_batch_relay_missing(m):
     assert bench.brokers[0].stats["absent"] == 0
 
 
-@pytest.mark.parametrize("a, d, absent_sent", [(3, 5, True), (4, 6, False)])
-def test_two_lost_messages_and_the_silence_threshold(a, d, absent_sent):
+def test_two_lost_messages_and_the_silence_threshold():
     """Guide Sections 3.5 and 3.10 against Section 7 case 2.
 
     At M = 1 two lost messages are three frames of S without the pilot when another publisher's next
-    message reaches the broker first. A = 2M + 1 = 3 meets 2M < A, but reads that as silence, and the
-    frames resolve PILOT_ABSENT. A = 4 keeps the case to one RELAY_MISSING frame.
+    message reaches the broker first. 3M < A keeps the case to one RELAY_MISSING frame. A = 3, which would
+    read it as silence and resolve three frames PILOT_ABSENT, is refused.
     """
-    bench = Bench(params=msg.Params(a=a, d=d, c=d + 3))
+    bench = Bench()
     bench.order = bench.nodes[::-1]  # gpu3 publishes before gpu1, the pilot of 29
     lost = {bench.s(10), bench.s(11)}
     bench.net.rule = lambda src, dst, m: None if src == "gpu1" and isinstance(m, msg.Decision) and m.s in lost else 0
     bench.run(40)
-    rx = bench.nodes[0]
-    if absent_sent:
-        assert [m.s_from for _, m in bench.net.sent(msg.Absent, dst="gpu0")] == [bench.s(10)]
-        assert wrong(rx) == {(29, 10): PA, (29, 11): PA, (29, 12): PA}
-    else:
-        assert bench.brokers[0].stats["absent"] == 0 and wrong(rx) == {(29, 10): RM}
+    assert bench.brokers[0].stats["absent"] == 0 and wrong(bench.nodes[0]) == {(29, 10): RM}
+    with pytest.raises(ValueError, match=re.escape("3M < A <= D - 2")):
+        msg.check_params(msg.Params(a=3))
 
 
 def test_both_carriers_of_a_frame_past_the_deadline():
@@ -546,8 +594,8 @@ def test_messages_delayed_d_minus_1_are_all_valid():
 
 
 @pytest.mark.parametrize("params, absent_frames, last", [
-    (msg.Params(), range(12, 20), 20),
-    (msg.Params(m=2, d=7, c=10, a=5), range(15, 20, 2), 21),
+    (msg.Params(), range(13, 20), 20),
+    (msg.Params(m=2, d=9, c=12, a=7), range(17, 20, 2), 21),
 ])
 def test_silent_pilot_is_reported_absent_while_another_publisher_is_live(params, absent_frames, last):
     """Guide Sections 3.5 and 3.8; Section 7 case 5: ABSENT once S has advanced A frames past the pilot's last batch.
@@ -571,7 +619,7 @@ def test_silent_pilot_is_reported_absent_while_another_publisher_is_live(params,
 def test_absent_repeats_every_m_frames_of_s():
     """Guide Section 3.5: the repeat is counted in frames of S, so it stays every M frames when S moves one frame
     at a time, as it does with publishers on staggered batches."""
-    params = msg.Params(m=2, d=7, c=10, a=5)
+    params = msg.Params(m=2, d=9, c=12, a=7)
     bench = Bench(params=params).run(10)  # gpu1's last batch is frames 8 and 9
     broker, other = bench.brokers[0], bench.nodes[PILOT[18]]
     sent = []
@@ -678,13 +726,28 @@ def test_restarted_pilot_retires_its_old_session():
         assert not wrong(node)
         if node is not pub:
             assert [e[0] for e in events(node)] == ["retired", "retired"]
-            # the retired session's DECISION is recorded against its frame, as for check 5 (open for Dylan)
-            assert node.rejected == {(29, bench.s(22))}
+            assert node.rejected == set()  # a retired session's DECISION is an event only (guide Section 3.4)
     first = [m for f, m in bench.net.sent(msg.Decision, src="gpu1") if m.session == pub.session][0]
     assert first.s == bench.s(20) and first.counter == 1 and first.prev_pairs == ()
     broker = bench.brokers[0]
     assert (pub.node, old["session"]) in broker.retired
     assert any("retired session" in a for a in broker.alarms)
+
+
+@pytest.mark.parametrize("bundle_hash", [HASH, HASH ^ 1], ids=["same-inputs", "other-hash"])
+def test_a_retired_session_s_decision_is_an_event_only(bundle_hash):
+    """Guide Section 3.4, sessions: a DECISION from a retired session is never recorded against its frames, also
+    when it fails check 3 too. The frame it names resolves RELAY_MISSING, not ID_MISMATCH."""
+    bench, rx = lone_receiver()
+    pub = bench.nodes[PILOT[29]]
+    old = pub.session
+    pub.restart()
+    rx.datagram_received(registration(pub), None)
+    rx.datagram_received(decision(pub, 29, 1, session=old, bundle_hash=bundle_hash), None)
+    for j in range(1, rx.params.d + 2):
+        rx.tick(bench.s(j))
+    assert events(rx, "retired") == [("retired", 29, bench.s(1), pub.node)]
+    assert rx.rejected == set() and rx.resolved[(29, bench.s(1))] == RM
 
 
 @pytest.mark.parametrize("event", ["pause", "restart"])
@@ -695,7 +758,7 @@ def test_a_pause_or_a_restart_inside_a_batch_lends_no_pair(event):
     Every pair sent is the detector's pair of its own frame, and no batch crosses the restart. The siblings
     resolve the frames of the unsent batch RELAY_MISSING.
     """
-    params = msg.Params(m=2, d=7, c=10, a=5)
+    params = msg.Params(m=2, d=9, c=12, a=7)
     bench = Bench(params=params)
     pub = bench.nodes[PILOT[29]]
     if event == "pause":
@@ -893,7 +956,7 @@ def test_persistent_mismatch_at_m_above_k_stays_id_mismatch(lag):
     In fast-fail a frame resolves before its own batch arrives, and the last batch received can end M frames
     before it, so a rejected message of the last K + M - 1 frames counts.
     """
-    bench = Bench(params=msg.Params(m=4, d=11, c=14, a=9, k=3))
+    bench = Bench(params=msg.Params(m=4, d=15, c=18, a=13, k=3))
     bench.run(12)
     node = bench.replace("gpu0", bundle_hash=HASH ^ 1)
     bench.net.rule = lambda src, dst, m: lag if dst == "gpu0" else 0
@@ -987,7 +1050,7 @@ def test_broker_restarted_before_the_old_nodes_stop_keeps_the_old_epoch():
 @pytest.mark.parametrize("keep_missing", [False, True])
 def test_untested_pair_is_decided_by_k_pi(keep_missing):
     """Guide Sections 3.5 and 3.7; Section 7 case 11: the untested pair is UNTESTED, rejected at k_Pi = 0 and
-    kept at k_Pi = 1, and never VALID, so never counted as DTV. A pair with d_rho = 0 is VALID and rejected."""
+    kept at k_Pi = 1, and never VALID, so never counted as DTV."""
     bench = Bench(keep_missing=keep_missing).run(40)
     for node in bench.nodes:
         assert not wrong(node, keep_missing)
@@ -998,8 +1061,25 @@ def test_untested_pair_is_decided_by_k_pi(keep_missing):
             bins = [code for k, code in zip(node.coarse_freq, node.decision_frame(row))
                     if msg.bin_channels(msg.PATHFINDER, k) == (24,)]
             assert row[24] == want and set(bins) == {want}
-        zero = [row[18] for s, row in node.frames_out if detector(18)(s // N_F)[1] == 0]
-        assert zero and set(zero) == {msg.VALID | REJECT}
+
+
+@pytest.mark.parametrize("keep_missing", [False, True])
+def test_d_rho_0_is_no_decision_and_always_rejected(keep_missing):
+    """Guide Sections 3.5, 3.7 and 3.9; Section 7 case 11: a pair with d_rho = 0 has no decision. It is coded
+    NO_DECISION, a value of the 4-bit code field, with the reject bit at either k_Pi, on every bin of the channel.
+    It is never VALID, so never counted as DTV."""
+    codes = [msg.NOT_RELAYED, msg.VALID, msg.UNTESTED, msg.PILOT_ABSENT, msg.ID_MISMATCH, msg.RELAY_MISSING,
+             msg.MASKED, msg.NO_DECISION]
+    assert codes == list(range(1, 9)) and msg.NO_DECISION | REJECT == 0x88
+    bench = Bench(keep_missing=keep_missing).run(40)
+    for node in bench.nodes:
+        assert not wrong(node, keep_missing)
+        zero = [row for s, row in node.frames_out if detector(18)(s // N_F)[1] == 0]
+        assert zero
+        for row in zero:
+            bins = [code for k, code in zip(node.coarse_freq, node.decision_frame(row))
+                    if msg.bin_channels(msg.PATHFINDER, k) == (18,)]
+            assert row[18] == msg.NO_DECISION | REJECT and set(bins) == {row[18]}
 
 
 def test_not_relayed_bins_are_unchanged():
@@ -1032,8 +1112,8 @@ def test_standby_broker_carries_every_decision():
 
 
 @pytest.mark.parametrize("change, rule", [
-    (dict(m=0), "M in 1 to 32"), (dict(m=33, d=70, c=73, a=67), "M in 1 to 32"), (dict(q=4), "q + 2M <= D"),
-    (dict(c=7), "C >= D + 3"), (dict(a=2), "2M < A <= D - 2"), (dict(a=4), "2M < A <= D - 2"),
+    (dict(m=0), "M in 1 to 32"), (dict(m=33, d=102, c=105, a=100), "M in 1 to 32"), (dict(q=5), "q + 2M <= D"),
+    (dict(c=8), "C >= D + 3"), (dict(a=3), "3M < A <= D - 2"), (dict(a=5), "3M < A <= D - 2"),
     (dict(k=1, alarm=1), "K >= 2"), (dict(alarm=2), "Q >= K"), (dict(future=0), "F >= 1"),
     (dict(r_exp=71), "R_exp >= 3 R_ref"),
 ])

@@ -24,10 +24,13 @@ class Registration:
 
 
 class Broker(asyncio.DatagramProtocol):
-    def __init__(self, relay_id: int, primary: bool, silent_frames: int = 3, expiry_frames: int = 72):
+    def __init__(self, relay_id: int, primary: bool, params: msg.Params | None = None):
+        self.params = msg.check_params(params or msg.Params())
         self.relay_id, self.primary = relay_id, primary
-        self.silent_frames, self.expiry_frames = silent_frames, expiry_frames
+        self.silent_frames, self.expiry_frames = self.params.a, self.params.r_exp
         self.regs: dict[int, Registration] = {}
+        self.retired: set[tuple[int, int]] = set()  # (node, session) replaced by a newer session of the node
+        self.conflicts: dict[int, tuple[int, ...]] = {}  # channels that more than one node publishes, and the nodes
         self.s = None  # relay clock S, the largest accepted s of the current epoch (guide Section 3.3)
         self.n_f = None
         self.epoch = None
@@ -36,10 +39,18 @@ class Broker(asyncio.DatagramProtocol):
         self.s_start = None  # the first relay clock value
         self.unpublished = 0  # relayed channels no live registration publishes, once every node has refreshed
         self.stats = dict(decision=0, forwarded=0, register=0, absent=0, refused=0)
+        self.alarms: list[str] = []
         self.transport = None
 
     def connection_made(self, transport):
         self.transport = transport
+
+    def _alarm(self, text: str, *args):
+        """Log an alarm each time it is raised, and keep each distinct alarm once, so the list stays bounded."""
+        line = text % args
+        if line not in self.alarms:
+            self.alarms.append(line)
+        log.warning(text, *args)
 
     def _frames(self, s_a: int, s_b: int) -> int:
         return (s_a - s_b) // self.n_f
@@ -48,9 +59,14 @@ class Broker(asyncio.DatagramProtocol):
         message = msg.decode(data)
         if message is None:
             self.stats["refused"] += 1
+            if len(data) >= msg.HEADER.size and data[3] == msg.REGISTER:
+                self._alarm("malformed REGISTER from %s refused", addr)  # guide Section 3.4, check 1
             return
         if not self._same_epoch(message):
             self.stats["refused"] += 1
+            if isinstance(message, msg.Register):
+                self._alarm("REGISTER of node %08x for epoch %d and N_f %d refused", message.node, message.epoch,
+                            message.n_f)  # check 2
             return
         if isinstance(message, msg.Register):
             self._register(message, addr, data)
@@ -68,6 +84,8 @@ class Broker(asyncio.DatagramProtocol):
                 log.warning("epoch %d replaces %d: the relay clock restarts", m.epoch, self.epoch)
             self.epoch, self.n_f, self.s, self.s_start = m.epoch, m.n_f, None, None
             self.regs.clear()
+            self.retired.clear()
+            self.conflicts.clear()
             self.absent_sent.clear()
             self.unpublished = 0
             return True
@@ -75,14 +93,25 @@ class Broker(asyncio.DatagramProtocol):
 
     def _register(self, reg: msg.Register, addr, raw: bytes):
         self.stats["register"] += 1
-        hashes = {r.reg.bundle_hash for r in self.regs.values() if r.reg.node != reg.node}
-        if hashes and reg.bundle_hash not in hashes:
-            log.warning("node %08x registers bundle hash %016x, others carry %s", reg.node, reg.bundle_hash,
-                        [f"{h:016x}" for h in hashes])
+        if (reg.node, reg.session) in self.retired:
+            # a retired session never returns (guide Section 3.4): two pipelines share the ID, or this one was delayed
+            self.stats["refused"] += 1
+            self._alarm("node ID %08x registers retired session %08x", reg.node, reg.session)
+            return
+        inputs = {(r.reg.relayed, r.reg.bundle_hash) for r in self.regs.values() if r.reg.node != reg.node}
+        if inputs and (reg.relayed, reg.bundle_hash) not in inputs:
+            self._alarm("node %08x registers relayed set %08x and bundle hash %016x, others carry %s", reg.node,
+                        reg.relayed, reg.bundle_hash, [f"{r:08x} {h:016x}" for r, h in sorted(inputs)])
         old = self.regs.get(reg.node)
         if old and old.reg.session == reg.session and old.reg.coarse_freq != reg.coarse_freq:
-            log.warning("node ID %08x registered twice with different frequency lists", reg.node)
-        self.regs[reg.node] = Registration(reg, addr, raw, self.s or 0)
+            self._alarm("node ID %08x registered twice with different frequency lists", reg.node)
+        if old and old.reg.session != reg.session:
+            self.retired.add((reg.node, old.reg.session))
+        new = Registration(reg, addr, raw, self.s or 0)
+        if old and old.reg.session == reg.session:
+            new.last_batch_end = old.last_batch_end  # a refresh keeps s_from, the frame after the last batch
+        self.regs[reg.node] = new
+        self._check_claims()
         if reg.published:
             # every receiver needs the publisher's registration to bind its channels
             for other in self.regs.values():
@@ -106,11 +135,21 @@ class Broker(asyncio.DatagramProtocol):
             for reg in self.regs.values():
                 reg.refreshed = reg.last_heard = d.s
         if self.s is None or d.s > self.s:
-            self.s = d.s
+            self.s = sender.last_heard = d.s  # the sender is heard before the tick counts silence
             self._tick()
         sender.last_heard = self.s
-        sender.last_batch_end[d.channel] = max(sender.last_batch_end.get(d.channel, 0), d.s + d.m * d.n_f)
-        self.absent_sent.pop(d.node, None)
+        if d.channel in self.conflicts:
+            # Neither claimant is preferred. The broker refuses the decision and forwards it, so each receiver
+            # refuses it too and the frames resolve ID_MISMATCH, as under multicast (guide Section 3.8). It still
+            # moves S, so that the registrations expire and the conflict clears when every channel is in conflict.
+            self.stats["refused"] += 1
+        else:
+            sender.last_batch_end[d.channel] = max(sender.last_batch_end.get(d.channel, 0), d.s + d.m * d.n_f)
+            self.absent_sent.pop(d.node, None)
+        self._forward(d, raw)
+
+    def _forward(self, d: msg.Decision, raw: bytes):
+        """Pass the DECISION on verbatim to every other node that holds bins of its channel."""
         bit = 1 << (d.channel - 14)
         for reg in self.regs.values():
             if reg.local & bit and reg.reg.node != d.node:
@@ -123,14 +162,39 @@ class Broker(asyncio.DatagramProtocol):
             if self._frames(self.s, reg.refreshed) > self.expiry_frames:
                 log.warning("registration of node %08x expired", node)
                 del self.regs[node]
-                continue
-            if not self.primary or not reg.reg.published:
-                continue
-            if self._frames(self.s, reg.last_heard) >= self.silent_frames:
+        self._check_claims()  # an expiry can end a conflict
+        if not self.primary:
+            return
+        for node, reg in self.regs.items():
+            if reg.reg.published and self._frames(self.s, reg.last_heard) >= self.silent_frames:
                 last = self.absent_sent.get(node)
-                if last is None or self._frames(self.s, last) >= 1:
+                if last is None or self._frames(self.s, last) >= self.params.m:
+                    # ABSENT repeats every M frames of S while the silence lasts (guide Section 3.5)
                     self.absent_sent[node] = self.s
                     self._send_absent(reg)
+
+    def _check_claims(self):
+        """Alarm while registrations from more than one node publish a channel (guide Section 3.8).
+
+        Only registrations with the same relayed set and bundle hash conflict: a receiver refuses the others at
+        check 3. Such a channel has no current publisher. Its decisions move S and count as hearing their
+        sender, but move no s_from, and no ABSENT is sent for the channel. The conflict ends when one
+        registration expires or is replaced.
+        """
+        conflicts = {}
+        for c in range(msg.FIRST_CHANNEL, msg.CONTROL_CHANNEL + 1):
+            claims: dict[tuple[int, int], list[int]] = {}
+            for n, r in self.regs.items():
+                if r.reg.published >> (c - 14) & 1:
+                    claims.setdefault((r.reg.relayed, r.reg.bundle_hash), []).append(n)
+            nodes = tuple(sorted(n for same in claims.values() if len(same) > 1 for n in same))
+            if nodes:
+                conflicts[c] = nodes
+                if self.conflicts.get(c) != nodes:
+                    self._alarm("channel %d is published by nodes %s", c, " ".join(f"{n:08x}" for n in nodes))
+        for c in sorted(set(self.conflicts) - set(conflicts)):
+            log.warning("channel %d has one publisher again", c)
+        self.conflicts = conflicts
 
     def _check_published(self):
         """Alarm on a relayed channel that no live registration publishes, such as one whose pilot no node holds.
@@ -146,11 +210,13 @@ class Broker(asyncio.DatagramProtocol):
         unpublished = relayed & ~published
         if unpublished != self.unpublished:
             if unpublished:
-                log.warning("relayed channels %s have no publisher", msg.channels_of(unpublished))
+                self._alarm("relayed channels %s have no publisher", msg.channels_of(unpublished))
             self.unpublished = unpublished
 
     def _send_absent(self, reg: Registration):
         for channel in msg.channels_of(reg.reg.published):
+            if channel in self.conflicts:
+                continue  # the channel has no current publisher, so no silence of it is counted
             self.counter = (self.counter + 1) % 2**32
             s_from = reg.last_batch_end.get(channel, self.s)
             raw = msg.encode(msg.Absent(reg.reg.instrument, reg.reg.epoch, s_from, reg.reg.n_f, channel,
@@ -162,9 +228,11 @@ class Broker(asyncio.DatagramProtocol):
             self.stats["absent"] += 1
 
 
-async def serve(host: str, port: int, relay_id: int, primary: bool, report_seconds: float):
+async def serve(host: str, port: int, relay_id: int, primary: bool, report_seconds: float,
+                params: msg.Params | None = None):
     loop = asyncio.get_running_loop()
-    transport, broker = await loop.create_datagram_endpoint(lambda: Broker(relay_id, primary), local_addr=(host, port))
+    transport, broker = await loop.create_datagram_endpoint(lambda: Broker(relay_id, primary, params),
+                                                            local_addr=(host, port))
     try:
         while True:
             await asyncio.sleep(report_seconds)
@@ -181,9 +249,14 @@ def main():
     parser.add_argument("--relay-id", type=int, required=True)
     parser.add_argument("--primary", action="store_true", help="only the primary sends ABSENT")
     parser.add_argument("--report-seconds", type=float, default=10.0)
+    msg.add_param_arguments(parser)
     args = parser.parse_args()
+    try:
+        params = msg.params_from_args(args)
+    except ValueError as exc:
+        parser.error(str(exc))
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    asyncio.run(serve(args.host, args.port, args.relay_id, args.primary, args.report_seconds))
+    asyncio.run(serve(args.host, args.port, args.relay_id, args.primary, args.report_seconds, params))
 
 
 if __name__ == "__main__":

@@ -406,7 +406,7 @@ class Sink:
 def test_broker_restarts_its_clock_on_a_new_epoch():
     pub = pipeline(PILOT_BINS[29] % PIPELINES)
     rx = pipeline((PILOT_BINS[29] + 1) % PIPELINES)
-    broker = Broker(1, primary=True, silent_frames=3)
+    broker = Broker(1, primary=True)  # A = 3
     broker.transport = Sink()
     for node, addr in ((pub, "pub"), (rx, "rx")):
         node.register()

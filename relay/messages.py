@@ -5,6 +5,8 @@ applies its own word with keep() below.
 """
 from __future__ import annotations
 
+import dataclasses
+import hashlib
 import json
 import struct
 import zlib
@@ -33,6 +35,63 @@ UNTESTED_PAIR = (0, 2**64 - 1)  # the pair of a frame the detector did not test
 Pair = tuple[int, int]
 
 
+@dataclasses.dataclass(frozen=True)
+class Params:
+    """Relay parameters of guide Section 3.10, in frames, the same on every node and relay instance."""
+    m: int = 1  # M, frames per DECISION
+    d: int = 5  # D, deadline after completion, capture-clock frames: A = 3 <= D - 2
+    c: int = 8  # C, (B): depth of the correlation buffer and of every N2Accumulate input
+    future: int = 24  # F, store horizon ahead of the capture clock
+    a: int = 3  # A, silence before ABSENT, relay-clock frames: 2M < A
+    k: int = 3  # K, frames without a decision before fast-fail
+    alarm: int = 24  # Q, consecutive frames of a non-VALID code before an alarm
+    r_ref: int = 24  # R_ref, registration refresh
+    r_exp: int = 72  # R_exp, registration expiry, three missed refreshes
+    q: int = 0  # q, frames the hold point runs behind capture in normal operation
+
+
+PARAM_HELP = dict(m="M, frames per DECISION", d="D, deadline in capture-clock frames",
+                  c="C, (B) depth of the correlation buffer and the N2Accumulate inputs",
+                  future="F, store horizon ahead of the capture clock", a="A, silence before ABSENT, relay-clock frames",
+                  k="K, frames without a decision before fast-fail", alarm="Q, non-VALID frames before an alarm",
+                  r_ref="R_ref, registration refresh", r_exp="R_exp, registration expiry",
+                  q="q, frames the hold point runs behind capture")
+
+
+def check_params(p: Params) -> Params:
+    """Refuse parameters that break a constraint of guide Section 3.10, and name every one they break.
+
+    Node and broker construction and the preflight check all call this. q + ceil(lambda1/T_f) <= D needs the
+    measured lag and is not checked. R_ref >= 1 and q >= 0 are not in the guide's table: R_ref is a period,
+    and a negative q would loosen q + 2M <= D.
+    """
+    broken = [rule for rule, ok in (
+        ("M in 1 to 32", 1 <= p.m <= MAX_M),
+        ("q + 2M <= D", p.q + 2 * p.m <= p.d),
+        ("C >= D + 3", p.c >= p.d + 3),
+        ("2M < A <= D - 2", 2 * p.m < p.a <= p.d - 2),
+        ("K >= 2", p.k >= 2),
+        ("Q >= K", p.alarm >= p.k),
+        ("F >= 1", p.future >= 1),
+        ("R_exp >= 3 R_ref", p.r_exp >= 3 * p.r_ref),
+        ("R_ref >= 1", p.r_ref >= 1),
+        ("q >= 0", p.q >= 0),
+    ) if not ok]
+    if broken:
+        raise ValueError(f"relay parameters break {'; '.join(broken)} (guide Section 3.10): {p}")
+    return p
+
+
+def add_param_arguments(parser) -> None:
+    """One option per parameter, --m to --q, defaulting to Params."""
+    for f in dataclasses.fields(Params):
+        parser.add_argument(f"--{f.name.replace('_', '-')}", type=int, default=f.default, help=PARAM_HELP[f.name])
+
+
+def params_from_args(args) -> Params:
+    return check_params(Params(**{f.name: getattr(args, f.name) for f in dataclasses.fields(Params)}))
+
+
 def keep(n_peak: int, d_rho: int, word: int) -> int:
     """pilotproxy_v3_keep of cuda/pilotproxy_decision.h: 1 keeps, 0 flags, -1 when d_rho = 0."""
     if d_rho == 0:
@@ -56,12 +115,24 @@ def bundle_roles(pilot_profiles: dict, permanent: frozenset[int] = frozenset()) 
     otherwise, as in Kotekan's DtvRfiMask. The detector binds a pilot of status calibrated or control
     whose receiver_channel_id is not in P, so the control is bound but not relayed. A channel pending
     calibration must have its pilot in P, as the detector requires, and a calibrated channel of an older
-    decision version is refused, since its detector publishes no pair.
+    decision version is refused, since its detector publishes no pair. A bundle the detector refuses is
+    refused too: a channel outside 14 to 37, a physical_channel or receiver_channel_id given twice, or a
+    control other than channel 37.
     """
     words, masked, pilots = {}, set(), {}
+    channels, receivers = set(), set()
     for row in pilot_profiles.get("profiles", []):
         c, cal = int(row["physical_channel"]), row.get("fine_calibration", {})
+        if not FIRST_CHANNEL <= c <= CONTROL_CHANNEL:
+            raise ValueError(f"channel {c} is outside 14 to 37 (guide Section 3.1)")
         status, rid = cal.get("status"), row.get("receiver_channel_id")
+        if c in channels or (rid is not None and int(rid) in receivers):
+            raise ValueError(f"channel {c}: a physical_channel or receiver_channel_id is in the bundle twice")
+        if (c == CONTROL_CHANNEL) != (status == "control"):
+            raise ValueError(f"channel {c} is {status}: channel 37, and only 37, is the control")
+        channels.add(c)
+        if rid is not None:
+            receivers.add(int(rid))
         if rid is not None and int(rid) in permanent:
             if c != CONTROL_CHANNEL:
                 masked.add(c)
@@ -85,6 +156,15 @@ def bundle_roles(pilot_profiles: dict, permanent: frozenset[int] = frozenset()) 
 def read_bundle_roles(path: str, permanent: frozenset[int] = frozenset()) -> Roles:
     with open(path) as f:
         return bundle_roles(json.load(f), permanent)
+
+
+def bundle_hash(profiles_path: str, weights_path: str) -> int:
+    """relay_bundle_hash: the first 8 bytes, big-endian, of SHA-256 over pilot_profiles.json then weights.bin."""
+    digest = hashlib.sha256()
+    for path in (profiles_path, weights_path):
+        with open(path, "rb") as f:
+            digest.update(f.read())
+    return int.from_bytes(digest.digest()[:8], "big")
 
 
 def bound_pilots(roles: Roles, coarse_freq) -> dict[int, int]:
@@ -117,6 +197,17 @@ def unpiloted(roles: Roles, frequency_lists) -> list[int]:
     """
     held = set().union(*map(set, frequency_lists))
     return sorted(c for c in roles.words if roles.pilots[c] not in held)
+
+
+def shared_pilots(roles: Roles, frequency_lists) -> dict[int, int]:
+    """Relayed channels whose pilot bin more than one node holds, and the number of those nodes.
+
+    Each of those nodes binds the pilot and publishes the channel. The channel then has no current publisher,
+    and its frames resolve ID_MISMATCH for the whole run (guide Sections 3.4 and 3.8).
+    """
+    held = [set(freqs) for freqs in frequency_lists]
+    counts = {c: sum(roles.pilots[c] in freqs for freqs in held) for c in roles.words}
+    return {c: n for c, n in sorted(counts.items()) if n > 1}
 
 
 class Decision(NamedTuple):

@@ -88,9 +88,9 @@ The prototype in `relay/` has the message encoding, the broker and a simulated p
 
 | Test | Result |
 |---|---|
-| Steady running, 80 frames | Every pipeline writes every decision, lag 5.8 ms median and 6.9 to 7.8 ms at the 99th percentile |
-| 10% of messages lost, one broker | 99.29% of frames resolved from a decision |
-| 10% of messages lost, two brokers | 99.93% of frames resolved from a decision |
+| Steady running, 80 frames | Every pipeline writes every decision, lag 6.0 to 6.1 ms median and 13 to 17 ms at the 99th percentile |
+| 10% of messages lost, one broker | 99.57% of frames resolved from a decision |
+| 10% of messages lost, two brokers | Every frame resolved from a decision |
 | Pilot stops publishing | Its channel reads `PILOT_ABSENT` on every sibling, and the writer keeps the frame rate |
 | Node with a different bundle | All of its frames read `ID_MISMATCH`, and the other pipelines are unaffected |
 | Primary broker stops | The standby carries every decision |

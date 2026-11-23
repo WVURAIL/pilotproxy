@@ -21,6 +21,7 @@ HEADER = struct.Struct(">HBBHH")
 DECISION_BODY = struct.Struct(">qQIHBBQIIII")  # followed by M + P pairs
 PAIR = struct.Struct(">QQ")
 MAX_M = 32
+FIRST_CHANNEL = 14  # the relayed set's bit c - 14; a channel outside 14 to 37 fails the format check
 ABSENT_BODY = struct.Struct(">qQIHxxIIII")
 REGISTER_BODY = struct.Struct(">qIIIIIQH")
 
@@ -188,12 +189,14 @@ def decode(data: bytes) -> Decision | Absent | Register | None:
         return None
     if kind == DECISION and length >= HEADER.size + DECISION_BODY.size:
         epoch, s, n_f, c, m, p, *rest = DECISION_BODY.unpack_from(data, HEADER.size)
-        if not 1 <= m <= MAX_M or p not in (0, m) or length != HEADER.size + DECISION_BODY.size + PAIR.size * (m + p):
+        if (not 1 <= m <= MAX_M or p not in (0, m) or not FIRST_CHANNEL <= c <= CONTROL_CHANNEL
+                or length != HEADER.size + DECISION_BODY.size + PAIR.size * (m + p)):
             return None
         pairs = [PAIR.unpack_from(data, HEADER.size + DECISION_BODY.size + PAIR.size * i) for i in range(m + p)]
         return Decision(instrument, epoch, s, n_f, c, m, *rest, tuple(pairs[:m]), tuple(pairs[m:]))
     if kind == ABSENT and length == HEADER.size + ABSENT_BODY.size:
-        return Absent(instrument, *ABSENT_BODY.unpack_from(data, HEADER.size))
+        absent = Absent(instrument, *ABSENT_BODY.unpack_from(data, HEADER.size))
+        return absent if FIRST_CHANNEL <= absent.channel <= CONTROL_CHANNEL else None
     if kind == REGISTER and length >= HEADER.size + REGISTER_BODY.size:
         *fields, n = REGISTER_BODY.unpack_from(data, HEADER.size)
         if length == HEADER.size + REGISTER_BODY.size + 2 * n:

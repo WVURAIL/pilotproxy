@@ -134,9 +134,13 @@ def test_silent_pilot_is_reported_absent_and_never_holds_the_writer():
     assert brokers[0].stats["absent"] > 0
     for node in nodes:
         assert len(node.frames_out) == 90
-        late = [code for c, s, code in codes(node, first=45, channels={18, 24})]
-        assert late and all(code in (msg.PILOT_ABSENT | msg.REJECT_BIT, msg.RELAY_MISSING | msg.REJECT_BIT)
-                            for code in late)
+        late = {code for c, s, code in codes(node, first=45, channels={18, 24})}
+        if node is nodes[owner]:
+            # the silent pilot node gets no ABSENT for its own channels
+            assert late == {msg.RELAY_MISSING | msg.REJECT_BIT}
+        else:
+            assert msg.PILOT_ABSENT | msg.REJECT_BIT in late
+            assert late <= {msg.PILOT_ABSENT | msg.REJECT_BIT, msg.RELAY_MISSING | msg.REJECT_BIT}
         assert all(code == expected(c, s) for c, s, code in codes(node, first=3, channels={29}))
 
 
@@ -276,7 +280,7 @@ def test_channel_with_its_pilot_on_no_node_is_found_before_and_during_the_run(tm
     assert brokers[0].unpublished == msg.channel_mask([33])
     for node in nodes:
         assert all(code == expected(c, s) for c, s, code in codes(node, first=3, channels={18, 24, 29}))
-        assert {code for _, _, code in codes(node, first=3, channels={33})} <= {msg.RELAY_MISSING | msg.REJECT_BIT}
+        assert {code for _, _, code in codes(node, first=3, channels={33})} == {msg.RELAY_MISSING | msg.REJECT_BIT}
 
 
 def test_detector_list_must_be_p_on_the_node_s_bins():
@@ -446,4 +450,13 @@ def test_broker_restarts_its_clock_on_a_new_epoch():
     old = msg.encode(msg.Register(msg.PATHFINDER, EPOCH, N_F, 7, 7, rx.relayed, 0, HASH, (2048,)))
     broker.datagram_received(old, "late")
     assert broker.stats["refused"] == refused + 1 and broker.epoch == resync
+
+
+def test_a_channel_outside_14_to_37_fails_the_format_check():
+    d = msg.Decision(msg.PATHFINDER, EPOCH, frame(0), N_F, 29, 1, HASH, 0, 1, 1, 1, ((1, 2),))
+    assert msg.decode(msg.encode(d)) == d
+    for c in (13, 38):
+        assert msg.decode(msg.encode(d._replace(channel=c))) is None
+        assert msg.decode(absent(c, frame(0), relay=1)) is None
+    assert msg.decode(absent(29, frame(0), relay=1)) is not None
 

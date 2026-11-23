@@ -365,8 +365,9 @@ rejected message, which is used only to choose `ID_MISMATCH` at resolution.
   (`lib/stages/N2Accumulate.cpp:435-521`) and the frames are consecutive (`:531-536`). Under (A),
   it is `DtvRfiMask`'s `dtv_buf`, which stops on any gap or change (`DtvRfiMask.cpp:96-97`).
 - **Copy and release.** The publisher and the local feed copy each detector output frame into the
-  store and release it at once. Nothing may hold a `host_dtv_stat_buffer` frame, which is only
-  `buffer_depth` = 4 frames deep (`dtv_chord.j2:49-51` at the #1924 head cbe3e5144), while it waits on the network. Otherwise a
+  store and release it at once. Nothing may hold a `host_dtv_stat_buffer` frame, which is
+  `host_side_buffer_depth` = 24 frames deep on the Pathfinder (`config/chord/dtv.j2:34-40` at the #1924 head
+  cbe3e5144), while it waits on the network. Otherwise a
   detector can block on another node's pilot, and a two-node cycle closes.
 - **No deadlock** (*Inference*, not yet run). With copy and release, the detector sits upstream of
   the hold under both options, and under (B) so do the capture and the correlators. So the oldest
@@ -459,8 +460,9 @@ frame is still counted apart and is never a silent keep.
 `VALID` is the only code under which the word decides. Under every other relayed code the keep
 bit is `k_Pi`. A bin in `P`, or in a channel masked outright, is coded `MASKED` instead (Section
 3.1). Every code is
-assigned by the receiver at resolution. No code may be encoded as a decision value: today any nonzero byte in
-`dtv_buf` masks (`DtvRfiMask.cpp:105`), and the 1-bit RFI mask cannot say "invalid".
+assigned by the receiver at resolution. No code may be encoded as a decision value: at the #1924 head cbe3e5144 a `dtv_buf`
+byte of 1 masks and any byte other than 0 or 1 stops `DtvRfiMask` with a fatal error
+(`DtvRfiMask.cpp:342-343`), and the 1-bit RFI mask cannot say "invalid".
 
 | code | value | assigned when, at resolution |
 |---|---|---|

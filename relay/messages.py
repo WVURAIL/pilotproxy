@@ -298,6 +298,7 @@ def decode(data: bytes) -> Decision | Absent | Register | None:
 
 BIN_WIDTH = {PATHFINDER: Fraction(25, 128), CHIME_UPGRADE: Fraction(25, 64)}  # MHz, the bin spacing
 FRAME_LENGTH = {PATHFINDER: 8192, CHIME_UPGRADE: 16384}  # N_f, samples per frame (guide Section 3.1)
+FRAME_SECONDS = 0.04194304  # T_f, the frame period on both instruments
 
 
 @lru_cache(maxsize=None)

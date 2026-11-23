@@ -22,11 +22,12 @@ names the guide section it checks. The table maps the tests to the replay cases 
 | 12, NOT_RELAYED | test_not_relayed_bins_are_unchanged |
 | 13, network thread hung, relay failover | test_hung_network_thread_fails_fast_after_k, test_standby_broker_carries_every_decision |
 | 15, mutual dependency | not simulated: no stage here blocks on a buffer, so no deadlock can occur. test_hung_network_thread_fails_fast_after_k, with the stall on a pilot node, shows only that a stall on one node leaves the others unaffected |
-| 16, the (B) budget | test_messages_delayed_d_minus_1_are_all_valid |
-| 17, epoch change | test_epoch_change, test_broker_restarted_before_the_old_nodes_stop_keeps_the_old_epoch |
+| 16, the (B) budget | test_messages_delayed_d_minus_1_are_all_valid, test_late_leader_of_s_locks_no_publisher_out |
+| 17, epoch change | test_epoch_change, test_broker_restarted_before_the_old_nodes_stop_keeps_the_old_epoch, test_broker_given_the_epoch_serves_the_new_cluster_while_old_nodes_send |
 
 Case 14, the writer watchdog, has no counterpart: the prototype has no watchdog. The resolution order,
-the deadline, fast-fail, registration expiry and the parameter checks have tests of their own.
+the deadline, fast-fail, registration expiry, the broker's capture clock and the parameter checks have tests of
+their own.
 """
 import hashlib
 import heapq
@@ -41,6 +42,7 @@ import pytest
 
 from relay import messages as msg
 from relay import preflight
+from relay import broker as relay_broker
 from relay.broker import Broker
 from relay.node import Node
 from relay.test_relay import (BUNDLE, CONTROL_BIN, EPOCH, HASH, N_F, PILOT_BINS, PIPELINES, START, WORDS, detector,
@@ -103,12 +105,18 @@ class Bench:
         self.net, self.params, self.i, self.first = Net(), params, 0, START
         self.node_args = node_args
         self.roles = msg.bundle_roles(BUNDLE, node_args.get("permanent", frozenset()))
-        self.brokers = []
+        self.brokers = [None] * brokers
         for b in range(brokers):
-            self.brokers.append(Broker(b + 1, primary=b == 0, params=params))
-            self.net.attach(f"broker{b + 1}", self.brokers[-1])
+            self.broker(b + 1)
         self.nodes = [self.pipeline(p) for p in range(PIPELINES)]
         self.order = None  # the nodes in the order their detectors publish, the list order when None
+
+    def broker(self, b=1, **args):
+        """Start relay instance b, 1 the primary, or restart it as a new process, on the bench's frame clock."""
+        broker = self.brokers[b - 1] = Broker(b, primary=b == 1, params=self.params,
+                                              clock=lambda: self.i * msg.FRAME_SECONDS, **args)
+        self.net.attach(f"broker{b}", broker)
+        return broker
 
     def pipeline(self, p, name=None, addr=None, seed=None, epoch=EPOCH, bundle_hash=HASH, roles=None):
         """Pipeline p: every fourth coarse_freq from 2048."""
@@ -1016,8 +1024,7 @@ def test_epoch_change():
     assert all(not wrong(node) and len(node.frames_out) == 27 for node in bench.nodes[1:])  # 3 frames of delay
     bench.net.rule = lambda src, dst, m: 0
     bench.first = START - bench.i
-    broker = bench.brokers[0] = Broker(1, primary=True, params=bench.params)
-    bench.net.attach("broker1", broker)
+    broker = bench.broker()
     for name in [n.name for n in bench.nodes]:
         bench.replace(name, epoch=resync)
     bench.run(30)
@@ -1031,11 +1038,11 @@ def test_epoch_change():
 
 
 def test_broker_restarted_before_the_old_nodes_stop_keeps_the_old_epoch():
-    """Guide Section 3.8: the limit of the resync order. A broker restarted while an old node still sends keeps
-    the old epoch, so it refuses the whole new cluster until it restarts again, and every frame fails safe."""
+    """Guide Section 3.8: the limit of the resync order. A broker restarted without --epoch while an old node still
+    sends keeps the old epoch, so it refuses the whole new cluster until it restarts again, and every frame fails
+    safe."""
     bench = Bench().run(20)
-    broker = bench.brokers[0] = Broker(1, primary=True, params=bench.params)
-    bench.net.attach("broker1", broker)
+    broker = bench.broker()
     bench.run(1)  # the old nodes have not stopped
     bench.first = START - bench.i
     for name in [n.name for n in bench.nodes]:
@@ -1045,6 +1052,85 @@ def test_broker_restarted_before_the_old_nodes_stop_keeps_the_old_epoch():
     assert broker.epoch == EPOCH and broker.stats["epoch"] > epoch_refusals and broker.stats["forwarded"] == 0
     for node in bench.nodes:
         assert len(node.frames_out) == 30 and set(wrong(node).values()) == {RM}
+
+
+def test_broker_given_the_epoch_serves_the_new_cluster_while_old_nodes_send(monkeypatch):
+    """Guide Sections 3.8 and 4.1: a broker restarted with --epoch before the old nodes stop refuses them and
+    serves the new cluster at once, so the relay instances need not wait for the old nodes to stop."""
+    resync = EPOCH + 10**9
+    bench = Bench().run(20)
+    broker = bench.broker(epoch=resync)
+    bench.run(1)  # the old nodes have not stopped
+    assert broker.n_f is None and broker.stats["epoch"] > 0 and broker.stats["forwarded"] == 0
+    bench.first = START - bench.i
+    for name in [n.name for n in bench.nodes]:
+        bench.replace(name, epoch=resync)
+    bench.run(30)
+    assert broker.epoch == resync and broker.n_f == N_F and broker.s == bench.s(bench.i - 1)
+    for node in bench.nodes:
+        assert not wrong(node) and len(node.frames_out) == 30
+    served = []
+
+    async def serve(*args):
+        served.append(args)
+
+    monkeypatch.setattr(relay_broker, "serve", serve)
+    monkeypatch.setattr(sys, "argv", ["broker.py", "--host", "127.0.0.1", "--relay-id", "1", f"--epoch={resync}"])
+    relay_broker.main()
+    assert served[0][-1] == resync
+
+
+@pytest.mark.parametrize("params", [msg.Params(), msg.Params(future=2)])
+def test_far_future_s_is_refused_and_s_keeps_running(params):
+    """Guide Section 3.3: a DECISION more than F + D frames beyond the broker's capture clock is refused, counted
+    and not forwarded, so S, ABSENT and registration expiry keep running. Otherwise one far-future s from a live
+    publisher stops them until the broker restarts."""
+    bench = Bench(params=params)
+    bench.net.rule = lambda src, dst, m: None if src == "gpu1" and bench.i >= 30 else 0
+    bench.run(20)
+    broker, pub = bench.brokers[0], bench.nodes[PILOT[29]]
+    forwarded = broker.stats["forwarded"]
+    broker.datagram_received(decision(pub, 29, 10**6), "gpu1")
+    assert broker.stats["ahead"] == 1 and broker.stats["forwarded"] == forwarded and broker.s == bench.s(19)
+    bench.run(30)
+    assert broker.s == bench.s(bench.i - 1) and broker.stats["ahead"] == 1
+    assert bench.net.sent(msg.Absent, dst="gpu0")[0][0] == 30 + bench.params.a - 1
+
+
+@pytest.mark.parametrize("params", [msg.Params(), msg.Params(future=2)])
+def test_publishers_resuming_after_s_stalls_are_accepted(params):
+    """Guide Section 3.3: the capture clock runs while S stalls, so publishers that resume after a silence of
+    more than F + D frames are accepted, where a bound of F + D frames past S would refuse them for good. It
+    counts fast, so a VM clock that runs slow locks no publisher out either."""
+    bench = Bench(params=params)
+    bench.net.rule = lambda src, dst, m: (None if dst == "broker1" and isinstance(m, msg.Decision) and 10 <= bench.i < 40
+                                          else 0)
+    bench.run(60)
+    broker = bench.brokers[0]
+    assert broker.stats["ahead"] == 0 and broker.s == bench.s(59)
+    for node in bench.nodes:
+        assert set(wrong(node)) == {(c, j) for c in RELAYED if c not in node.bound for j in range(10, 41)}
+    late = 59 + 10**4
+    broker.clock = lambda: (59 + 0.995 * 10**4) * msg.FRAME_SECONDS  # 0.5% slow over the stall
+    broker.datagram_received(decision(bench.nodes[PILOT[29]], 29, late), "gpu1")
+    assert broker.stats["ahead"] == 0 and broker.s == bench.s(late)
+
+
+def test_late_leader_of_s_locks_no_publisher_out():
+    """Guide Section 3.3; Section 7 case 16: S runs D - 1 frames behind capture while the publisher that leads it
+    reaches the broker that late, so an on-time publisher's s lies D - 1 frames past S. At F = 2, gpu1 is silent
+    for frames 10 to 19 while gpu3's decisions reach the broker D - 1 frames late, and then resumes on time. No
+    decision is refused as ahead, and channel 29 loses only the silence."""
+    params = msg.Params(future=2)
+    bench = Bench(params=params)
+    bench.net.rule = lambda src, dst, m: (None if src == "gpu1" and 10 <= bench.i < 20
+                                          else params.d - 1 if src == "gpu3" and dst == "broker1"
+                                          and isinstance(m, msg.Decision) else 0)
+    bench.run(60)
+    assert bench.brokers[0].stats["ahead"] == 0
+    for node in bench.nodes:
+        assert {key for key in wrong(node) if key[0] == 29} == (
+            set() if node.name == "gpu1" else {(29, j) for j in range(10, 21)})
 
 
 @pytest.mark.parametrize("keep_missing", [False, True])

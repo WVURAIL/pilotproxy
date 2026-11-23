@@ -7,7 +7,8 @@ branch), from before the detector reached the Pathfinder X-engine. The status (S
 against kotekan `develop` at `7d31da23` (2026-11-12). On 2026-11-21 the messages, codes and
 receiver decision were revised for PilotProxy fine decision v3 (kotekan#1924): the relay carries the
 detector's statistic `[n_peak, d_rho]`, and each receiver decides it at its own word. On 2026-11-23
-the silence threshold, check 6 at `M > 1`, retired sessions and the code of `d_rho = 0` were revised.
+the silence threshold, check 6 at `M > 1`, retired sessions and the code of `d_rho = 0` were revised,
+and the broker took the epoch as a deployment input and a capture clock that bounds `S`.
 Items marked *Inference* were read from code but not run; items marked *assumed* have no source.
 
 ## Summary
@@ -315,6 +316,16 @@ lists a published channel on to every node (Section 3.4):
   `S` (Section 3.5). If every publisher is silent, or only one channel is relayed, `S` stops and no
   `ABSENT` is sent; the receivers' fast-fail through `K` still ends the hold. Under multicast each
   receiver uses its own capture clock in this role.
+  A broker bounds `S` by a capture clock of its own, the frames of `T_f` its monotonic clock has
+  counted since `S` last moved, counted 1% fast. It refuses a `DECISION` whose `s` lies more than
+  `F + D` frames past `S` and those frames. A receiver's store horizon lies `F` frames past its
+  capture clock, and `S` lies up to `D - 1` frames behind capture while the publisher that leads
+  it is late (Section 7 case 16). One far-future `s` would otherwise stop `S`, and with it
+  `ABSENT` and the broker's registration expiry, for the rest of the epoch. A bound of `F + D`
+  frames past `S` alone would refuse every publisher that resumes after `S` has stalled. The first
+  `DECISION` a relay instance hears after it starts is not bounded; a far-future first `s` still
+  stops `S` until the instance restarts. The broker's monotonic clock, not wall time, decides only
+  whether a `DECISION` far past `S` is forwarded.
 - **Wall-clock time.** No frame's code depends on wall-clock time. It stamps logs and may drive
   alarms.
 
@@ -615,8 +626,10 @@ Under either choice, each receiver applies the acceptance rules itself (Section 
 - **Broker.** It holds the map channel to nodes, built from each node's `REGISTER`, so neither the
   coco map nor the F-engine routing needs a static copy. It forwards each `DECISION` verbatim to
   the nodes that hold bins of `c`, passes every publishing `REGISTER` on to every node, and sends
-  `ABSENT`. It is stateless apart from the registrations and `S`, so a standby can run hot, and it
-  gives one place to log. Its cost is one extra hop.
+  `ABSENT`. It is stateless apart from the registrations, `S` and the time `S` last moved, so a
+  standby can run hot, and it gives one place to log. Its cost is one extra hop. It takes the epoch
+  as a deployment input, the value the nodes read from the controller, so an instance restarted on
+  a resync before the old nodes stop refuses them and serves the new epoch.
 - **Multicast.** One group per channel for `DECISION`, and one cluster-wide group for `REGISTER`.
   It removes the hop and the single point, but needs switch support, and each receiver must then
   detect a silent pilot itself, counting `A` on its own capture clock. On the Pathfinder every

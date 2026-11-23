@@ -14,7 +14,7 @@ from typing import Callable, Sequence
 
 from . import messages as msg
 
-FRAME_SECONDS = 0.04194304
+FRAME_SECONDS = msg.FRAME_SECONDS
 Params = msg.Params  # guide Section 3.10, checked when a node is built
 log = logging.getLogger("dtv-relay-node")
 

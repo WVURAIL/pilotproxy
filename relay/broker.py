@@ -13,6 +13,7 @@ except ImportError:  # run as a script on the VM
     import messages as msg
 
 log = logging.getLogger("dtv-relay-broker")
+CLOCK_RATE = 1.01  # the capture clock counts 1% fast, so a VM clock that runs slow locks no publisher out
 
 
 class Registration:
@@ -24,7 +25,8 @@ class Registration:
 
 
 class Broker(asyncio.DatagramProtocol):
-    def __init__(self, relay_id: int, primary: bool, params: msg.Params | None = None):
+    def __init__(self, relay_id: int, primary: bool, params: msg.Params | None = None, epoch: int | None = None,
+                 clock=time.monotonic):
         self.params = msg.check_params(params or msg.Params())
         self.relay_id, self.primary = relay_id, primary
         self.silent_frames, self.expiry_frames = self.params.a, self.params.r_exp
@@ -33,12 +35,15 @@ class Broker(asyncio.DatagramProtocol):
         self.conflicts: dict[int, tuple[int, ...]] = {}  # channels that more than one node publishes, and the nodes
         self.s = None  # relay clock S, the largest accepted s of the current epoch (guide Section 3.3)
         self.n_f = None
-        self.epoch = None
+        self.epoch = epoch  # --epoch, or else the epoch of the first message
+        self.clock = clock  # seconds, the broker's own monotonic clock
+        self.s_time = None  # the clock when S last moved
         self.counter = 0
         self.absent_sent: dict[int, int] = {}
         self.s_start = None  # the first relay clock value
         self.unpublished = 0  # relayed channels no live registration publishes, once every node has refreshed
-        self.stats = dict(decision=0, forwarded=0, register=0, absent=0, refused=0, epoch=0)  # epoch: refused at check 2
+        # epoch: refused at check 2; ahead: a DECISION refused beyond the capture clock
+        self.stats = dict(decision=0, forwarded=0, register=0, absent=0, refused=0, epoch=0, ahead=0)
         self.alarms: list[str] = []
         self.transport = None
 
@@ -54,6 +59,16 @@ class Broker(asyncio.DatagramProtocol):
 
     def _frames(self, s_a: int, s_b: int) -> int:
         return (s_a - s_b) // self.n_f
+
+    def _elapsed(self, now: float) -> float:
+        """Frames of the capture clock since S last moved: the broker's monotonic clock over T_f.
+
+        A DECISION may run F + D frames past S and these. A receiver's store horizon runs F frames past its own
+        capture clock, and S runs up to D - 1 frames behind capture while the publisher that leads it is late.
+        Counting from S rather than from a fixed start keeps the VM clock's drift to one stall, and a publisher
+        that resumes after every one was silent is still accepted.
+        """
+        return (now - self.s_time) * CLOCK_RATE / msg.FRAME_SECONDS
 
     def datagram_received(self, data, addr):
         message = msg.decode(data)
@@ -74,13 +89,14 @@ class Broker(asyncio.DatagramProtocol):
             self._decision(message, data)
 
     def _same_epoch(self, m) -> bool:
-        """Keep the epoch of the first message, and refuse any other until the broker restarts.
+        """Keep the epoch given with --epoch, or else that of the first message, and refuse any other until the
+        broker restarts.
 
         An F-engine resync restarts every node and relay instance (guide Section 3.8), so a later epoch is a
         misconfigured node or a stale process, and following it would cut off the whole cluster. The period is
         the instrument's frame length, so a node with another one cannot set it either.
         """
-        if self.epoch is None and m.n_f == msg.FRAME_LENGTH[m.instrument]:
+        if self.n_f is None and self.epoch in (None, m.epoch) and m.n_f == msg.FRAME_LENGTH[m.instrument]:
             self.epoch, self.n_f = m.epoch, m.n_f
         if m.epoch == self.epoch and m.n_f == self.n_f:
             return True
@@ -126,6 +142,13 @@ class Broker(asyncio.DatagramProtocol):
                 or d.s % self.n_f):  # check 6, the frame boundary
             self.stats["refused"] += 1
             return
+        now = self.clock()
+        if self.s is not None and self._frames(d.s, self.s) > self.params.future + self.params.d + self._elapsed(now):
+            # beyond the capture clock: one far-future s would otherwise stop S, ABSENT and expiry. The first
+            # decision is not bounded
+            self.stats["refused"] += 1
+            self.stats["ahead"] += 1
+            return
         if self.s is None:
             # registrations heard before the first decision start the relay clock with it
             self.s_start = d.s
@@ -133,6 +156,7 @@ class Broker(asyncio.DatagramProtocol):
                 reg.refreshed = reg.last_heard = d.s
         if self.s is None or d.s > self.s:
             self.s = sender.last_heard = d.s  # the sender is heard before the tick counts silence
+            self.s_time = now
             self._tick()
         sender.last_heard = self.s
         if d.channel in self.conflicts:
@@ -226,9 +250,9 @@ class Broker(asyncio.DatagramProtocol):
 
 
 async def serve(host: str, port: int, relay_id: int, primary: bool, report_seconds: float,
-                params: msg.Params | None = None):
+                params: msg.Params | None = None, epoch: int | None = None):
     loop = asyncio.get_running_loop()
-    transport, broker = await loop.create_datagram_endpoint(lambda: Broker(relay_id, primary, params),
+    transport, broker = await loop.create_datagram_endpoint(lambda: Broker(relay_id, primary, params, epoch),
                                                             local_addr=(host, port))
     try:
         while True:
@@ -246,6 +270,8 @@ def main():
     parser.add_argument("--relay-id", type=int, required=True)
     parser.add_argument("--primary", action="store_true", help="only the primary sends ABSENT")
     parser.add_argument("--report-seconds", type=float, default=10.0)
+    parser.add_argument("--epoch", type=int, help="the F-engine epoch, GPS ns of FPGA sequence 0, as the nodes read "
+                        "it; by default the epoch of the first message")
     msg.add_param_arguments(parser)
     args = parser.parse_args()
     try:
@@ -253,7 +279,7 @@ def main():
     except ValueError as exc:
         parser.error(str(exc))
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    asyncio.run(serve(args.host, args.port, args.relay_id, args.primary, args.report_seconds, params))
+    asyncio.run(serve(args.host, args.port, args.relay_id, args.primary, args.report_seconds, params, args.epoch))
 
 
 if __name__ == "__main__":

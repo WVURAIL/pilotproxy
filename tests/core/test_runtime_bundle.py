@@ -54,8 +54,8 @@ def test_export_runtime_weight_bundle_writes_compact_profiles(tmp_path) -> None:
     profiles = json.loads(outputs["pilot_profiles"].read_text("utf-8"))
     manifest = json.loads(outputs["weights_manifest"].read_text("utf-8"))
 
-    assert contract["schema_version"] == "pilotproxy_detector_contract_v2"
-    assert contract["per_frequency_threshold"] is False
+    assert contract["schema_version"] == "pilotproxy_detector_contract_v3"
+    assert not any("coarse" in key or "mask" in key for key in contract)
     assert contract["weight_coordinate_system"] == WEIGHT_COORDINATE_POST_NYQUIST_ZONE
     assert (
         contract["input_coordinate_system"]
@@ -526,8 +526,6 @@ def test_bundle_binds_weight_offsets_to_profile_order_after_checksum_refresh(
         "target_norm_sq",
         "reference_norm_sum_sq",
         "null_power_ratio",
-        "positive_excess_half_threshold_num",
-        "positive_excess_half_threshold_den",
     )
     for field in norm_fields:
         rows[0][field], rows[1][field] = rows[1][field], rows[0][field]
@@ -987,3 +985,42 @@ def test_v3_block_refuses_reference_bins(tmp_path, key, value) -> None:
 def test_v3_words_must_be_uint64(tmp_path, key) -> None:
     checks = _fine_checks(tmp_path, _v3_block(**{key: 0}))
     assert any(key in c for c in checks), checks
+
+
+def _as_revision_two_bundle(outputs, *, half_threshold_offset: int = 0) -> None:
+    """Rewrite an export as kernel cores before 5.0.0 wrote it.
+
+    The contract is revision 2 with the coarse-ratio fields, and every profile
+    row carries the weight norms again as the half threshold of the coarse mask.
+    """
+    from pilot_proxy.detector_contract import REVISION_2_FIELDS, detector_contract_sha256
+
+    contract = json.loads(outputs["detector_contract"].read_text("utf-8"))
+    contract.update(REVISION_2_FIELDS, schema_version="pilotproxy_detector_contract_v2")
+    outputs["detector_contract"].write_text(json.dumps(contract, indent=2, sort_keys=True), encoding="utf-8")
+    digest = detector_contract_sha256(contract)
+    profiles = json.loads(outputs["pilot_profiles"].read_text("utf-8"))
+    profiles["detector_contract_sha256"] = digest
+    for row in profiles["profiles"]:
+        row["positive_excess_half_threshold_num"] = row["target_norm_sq"] + half_threshold_offset
+        row["positive_excess_half_threshold_den"] = row["reference_norm_sum_sq"]
+    _rewrite_profiles(outputs, profiles)
+    manifest = json.loads(outputs["weights_manifest"].read_text("utf-8"))
+    manifest["detector_contract_sha256"] = digest
+    outputs["weights_manifest"].write_text(json.dumps(manifest), encoding="utf-8")
+    for key in ("detector_contract", "pilot_profiles", "weights_manifest"):
+        _refresh_sha256sum(outputs, key)
+
+
+def test_bundle_exported_before_core_five_still_validates(tmp_path) -> None:
+    # The Pathfinder keeps such a bundle, and Kotekan ships several.
+    output_dir, outputs = _export_reference_bundle(tmp_path)
+    _as_revision_two_bundle(outputs)
+    assert validate_runtime_weight_bundle(bundle_dir=output_dir)["errors"] == []
+
+
+def test_old_half_threshold_must_still_equal_the_weight_norms(tmp_path) -> None:
+    output_dir, outputs = _export_reference_bundle(tmp_path)
+    _as_revision_two_bundle(outputs, half_threshold_offset=1)
+    checks = {error["check"] for error in validate_runtime_weight_bundle(bundle_dir=output_dir)["errors"]}
+    assert "pilot_profiles.positive_excess_half_threshold_num" in checks

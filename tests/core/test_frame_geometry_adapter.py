@@ -4,7 +4,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from pilot_proxy.detector_reference import coarse_power_ratio_cpu_reference_packed
+from pilot_proxy.detector_reference import fine_powers_cpu_reference_packed
 from pilot_proxy.detector_geometry import (
     DetectorFrameLayout,
     STREAM_LAYOUT_SCHEMA_TOKEN,
@@ -42,7 +42,6 @@ COMBINED_TEST_FEEDS = 2
 # Each feed holds one whole fxfft256 stream, since the frame powers are the
 # all-bin sums of the fine powers (kernel core 3.0.0) and add over streams.
 COMBINED_TEST_WINDOWS_PER_FEED = 128
-COARSE_POWER_RATIO_SCALE = 2.0
 INT4_COMPONENT_BITS = 4
 COMBINED_TEST_RNG_SEED = 12345
 COMBINED_PACKED_LOW = -64
@@ -225,7 +224,7 @@ def test_multi_feed_detector_frame_layout_and_stream_map() -> None:
     ]
 
 
-def test_combined_feed_cpu_reference_equals_manual_power_sum() -> None:
+def test_combined_feed_cpu_reference_equals_manual_fine_power_sum() -> None:
     rng = np.random.default_rng(COMBINED_TEST_RNG_SEED)
     packed_by_feed = rng.integers(
         COMBINED_PACKED_LOW,
@@ -244,27 +243,20 @@ def test_combined_feed_cpu_reference_equals_manual_power_sum() -> None:
         COMBINED_TEST_WINDOW,
     )
 
-    combined_power_ratio, combined_powers = coarse_power_ratio_cpu_reference_packed(
+    combined_fine = fine_powers_cpu_reference_packed(
         combined,
         weights,
         bits=INT4_COMPONENT_BITS,
     )
-    manual_powers = np.zeros(REFERENCE_WEIGHT_TERMS, dtype=np.uint64)
+    manual_fine = np.zeros_like(combined_fine)
     for feed_index in range(COMBINED_TEST_FEEDS):
-        _, feed_powers = coarse_power_ratio_cpu_reference_packed(
+        manual_fine += fine_powers_cpu_reference_packed(
             packed_by_feed[feed_index],
             weights,
             bits=INT4_COMPONENT_BITS,
         )
-        manual_powers += feed_powers
-    manual_power_ratio = (
-        COARSE_POWER_RATIO_SCALE
-        * manual_powers[0]
-        / (manual_powers[1] + manual_powers[2])
-    )
 
-    np.testing.assert_array_equal(combined_powers, manual_powers)
-    assert combined_power_ratio == pytest.approx(float(manual_power_ratio))
+    np.testing.assert_array_equal(combined_fine, manual_fine)
 
 
 def test_even_nyquist_zone_reverses_detector_window_axis() -> None:

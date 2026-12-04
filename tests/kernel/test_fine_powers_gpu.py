@@ -1,6 +1,5 @@
 # coding=utf-8
-"""GPU gates for the on-device fine-power stage (kernel core 2.1.0) and the
-frame-power identity built on it (kernel core 3.0.0).
+"""GPU gates for the on-device fine-power stage (kernel core 2.1.0).
 
 The library function ``PilotProxy_Compute_FinePowers_U64`` must reproduce the
 frozen Python reference ``fine_power_fx`` bit for bit, with exact uint64
@@ -14,8 +13,7 @@ equality and no tolerance. Three gates and a rate-margin report are run.
    the same device buffer. They are compared with the reference applied to the
    host readback. This is the deployed composition, with no host round trip
    between the two stages. The fused entry is then run on the same handle,
-   and its ``d_power_out`` must equal the host sum over bins of the staged
-   output (the frame-power identity of kernel core 3.0.0).
+   and its fine powers must equal the reference too.
 3. ``PilotProxy_GetFineSpecs`` must return the frozen geometry of 128 windows
    per stream, a pad factor of 2, and 256 fine bins.
 
@@ -114,7 +112,6 @@ def test_device_chain_matched_filter_row_projections_to_fine_powers():
     d_matched_filter_row_projections = cp.zeros(TERMS * rows * 2, dtype=cp.int32)
     d_fine = cp.zeros((TERMS, FINE_BINS), dtype=cp.uint64)
     d_fine_fused = cp.zeros((TERMS, FINE_BINS), dtype=cp.uint64)
-    d_powers = cp.full(TERMS, 123, dtype=cp.uint64)
     try:
         kernel.compute_row_projections_i32(
             handle, weights.ctypes.data, d_matched_filter_row_projections.data.ptr
@@ -125,18 +122,15 @@ def test_device_chain_matched_filter_row_projections_to_fine_powers():
             int(d_matched_filter_row_projections.data.ptr), streams, WINDOWS, 1,
             int(d_fine.data.ptr)
         )
-        # fused entry on the same handle, whose frame powers must be the bin
-        # sums of the staged output (kernel core 3.0.0)
+        # fused entry on the same handle
         kernel.compute_fused_fine_u64(
-            handle, weights.ctypes.data,
-            int(d_fine_fused.data.ptr), int(d_powers.data.ptr), 0,
+            handle, weights.ctypes.data, int(d_fine_fused.data.ptr), 0,
         )
         cp.cuda.Device().synchronize()
         assert kernel.last_error() == ""
         host_rows = cp.asnumpy(d_matched_filter_row_projections).reshape(TERMS, rows, 2)
         got = cp.asnumpy(d_fine)
         got_fused = cp.asnumpy(d_fine_fused)
-        powers = cp.asnumpy(d_powers)
     finally:
         kernel.destroy(handle)
 
@@ -147,8 +141,6 @@ def test_device_chain_matched_filter_row_projections_to_fine_powers():
     )
     np.testing.assert_array_equal(got, exp)
     np.testing.assert_array_equal(got_fused, exp)
-    np.testing.assert_array_equal(powers, got.sum(axis=-1, dtype=np.uint64))
-    np.testing.assert_array_equal(powers, exp.sum(axis=-1, dtype=np.uint64))
 
 
 @pytest.mark.cuda

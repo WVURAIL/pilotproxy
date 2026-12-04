@@ -95,7 +95,7 @@ Provide synchronized native voltage samples and detector outputs for CH14 to CH3
 - input identities and their live, missing, flagged, or RFI-antenna status
 - packet-loss counts and the gain and quantization configuration
 - binary, configuration, and bundle hashes, and the binding logs
-- coarse powers, masks, and GPU timing
+- masks, `dtv_stat`, and GPU timing
 
 On-signal epochs are needed for detection checks. For applied acceptance, also keep the matching 10-second visibilities, valid-sample counts and weights, and flags. This handoff needs no data downstream of that product.
 

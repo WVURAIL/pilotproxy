@@ -86,9 +86,8 @@ design document into `docs/out`; the committed copies are in `docs/pdf`.
 
 ## Scientific and compatibility boundaries
 
-Each frame power is the all-bin sum of its fixed-point fine spectrum. Readers
-open the papers' schema-v5 archives and form the same powers from their stored
-fine spectra. The CHIME archive scans of record were made with an earlier
+Every decision reads the exact fixed-point fine spectrum. Kernel core 5.0.0
+removed the frame powers and the coarse ratio, which no decision used. The CHIME archive scans of record were made with an earlier
 release; the tag `pre-purge-2026-11-23` holds the survey, scan and combine code.
 
 Each channel's word is fixed by the residual power the forecast tolerates, the

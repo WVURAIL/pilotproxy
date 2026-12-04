@@ -92,11 +92,11 @@ receiver and weight coordinate system must agree with that setting.
 The plan specifies K=64 or K=128 and exactly 128 windows per stream, so the
 detector block has 8192 or 16384 samples. Voltage frames must divide a complete
 block, and the supplied capture must contain whole, contiguous blocks. A mask
-frame contains `[F]` int8 values, and a power frame contains the frame powers
-as `[F,3]` little-endian uint64 values. A stat frame contains the pairs
+frame contains `[F]` int8 values. A stat frame contains the pairs
 `[n_peak, d_rho]` as `[F,2]` little-endian uint64 values, with array name
 `dtv_stat` and dimension names `F` and `S`. The pinned commit predates
-`dtv_stat`, so a stat frame follows the layout of the mask and power frames.
+`dtv_stat`, so a stat frame follows the layout of the mask frames, with
+dtype 6 (uint64).
 Every Kotekan build that writes `dtv_stat` also has the int64
 `time_downsampling_fpga` of kotekan#1787 and a leading `T` axis of length 1 on
 each product (kotekan#1840). The reader refuses that metadata. The CHORD
@@ -107,18 +107,16 @@ bundles use `chime_freq_id`, which the replay refuses. The command cannot yet
 replay a recorded v3 capture. The v3 checks run on captures in the pinned
 layout, such as the synthetic example.
 
-The FPGA sequence of a mask, power or stat frame is that of the first voltage
-sample in the block, and its downsampling is the input downsampling times the
-block length. The replay expects the frame powers to be the all-bin sums of
-the exact fine powers (`capture_reference.expected_products`). A capture
-recorded by a stage that vendors a core before 3.0.0 carries row-domain sums
-and fails power parity, while its masks can still agree.
+The FPGA sequence of a mask or stat frame is that of the first voltage sample
+in the block, and its downsampling is the input downsampling times the block
+length. Every plan needs the mask and stat files. Kernel core 5.0.0 removed the
+frame powers, and the replay no longer reads `dtv_powers` files.
 
 The submitted loader binds physical channels 14 to 36 and the CH37 control
 row of the bundle. A bound control is scored like a pilot, and its saved mask
 must be zero, as the stage writes it without `mask_control`. Unbound
-frequencies must have zero saved masks and coarse powers, and they receive
-parity checks but no fine score. In `stat` files, the rows of
+frequencies must have zero saved masks, and they receive parity checks but no
+fine score. In `stat` files, the rows of
 unbound, v1 and v2 frequencies must hold `[0, 2^64 - 1]`, the pair of a row
 the detector does not evaluate. Every bound captured profile
 must be in the export with `fine_calibration.status: calibrated`, or
@@ -194,7 +192,7 @@ The output contains `replay.json`, `manifest.json`, `producer.json`,
 `profile_CH*.json`, and `scores_CH*.json`. The producer receipt binds the
 runtime producer and the exact installed reference sources and environment.
 Every score keeps the raw file paths, byte offsets, metadata hashes, timing and
-frequency identity, recorded and expected masks and coarse powers, support, and
+frequency identity, recorded and expected masks and statistics, support, and
 the exact Q16 boundary. With `stat` files it also keeps the recorded and
 expected pairs. A v3 score also has `expected_decision`. `bundle_multiplier_q16`
 is the word the stage applies: `cfar_multiplier_q16` for v1 and v2, and

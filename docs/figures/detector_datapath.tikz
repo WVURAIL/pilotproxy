@@ -23,11 +23,7 @@
   $\times 2$ padded fixed-point FFT (fxfft256) across $W$ windows
   (coherent) $\to$ 256 fine bins, 11.92\,Hz, incoherent feed sum\\
   \scriptsize exact uint64 fine powers $S_n[f]$ for the three terms};
-\node[half,anchor=north east] (v1) at ($(s2.south)+(-0.45,-0.55)$)
-  {\textbf{Frame powers (survey flag):} $P_n=\sum_f S_n[f]$, exact
-  uint64\\ \scriptsize $F = 2P_t/(P_{r1}+P_{r2})$; integer $F>\mu_0$
-  recorded flag};
-\node[half,anchor=north west] (v2) at ($(s2.south)+(0.45,-0.55)$)
+\node[blk,below=of s2] (v2)
   {\textbf{Fine decision v3 (design; v1/v2 in Kotekan \texttt{develop}):}
   $n_{\mathrm{peak}}=\max_f 2S_t[f]$ over all 256 bins,
   $d_\rho=$ median of $S_{r1}[f]+S_{r2}[f]$ over the 128 even bins\\
@@ -37,11 +33,7 @@
 \draw[->,thick] (in) -- (seg);
 \draw[->,thick] (seg) -- (s1);
 \draw[->,thick] (s1) -- (s2);
-\draw[->,thick] (s2.south -| v1.north) -- (v1.north);
-\draw[->,thick] (s2.south -| v2.north) -- (v2.north);
-\node[font=\scriptsize\color{PilotProxyRed},align=center]
-  at ($(s2.south |- v2.south)+(0,-0.32)$)
-  {both readings from one fine spectrum (core 3.0.0)};
+\draw[->,thick] (s2) -- (v2);
 
 \coordinate (brx) at ([xshift=0.22cm]s1.east);
 \draw[decorate,decoration={brace,amplitude=5pt},thick,PilotProxyGray]

@@ -168,10 +168,10 @@ procedures for running the detector are in the PilotProxy-UG001 User Guide
         implemented and tested.
   \item No channel is qualified for masking. Every bundle in Kotekan is a
         detect-only commissioning bundle.
-  \item The design is fine decision v3 (core 4.2.1). Kotekan \code{develop}
+  \item The design is fine decision v3 (core 5.0.0). Kotekan \code{develop}
         runs v1, v2 and, since kotekan\#1924, v3 bundles. New bundles are v3.
   \item Each DTV channel's word is fixed, computed from the instrument and
-        the forecast, never from measured frame powers. Calibrating words on
+        the forecast, never from measured data. Calibrating words on
         data is future work.
   \item On Kotekan \code{develop}, the Pathfinder configuration runs the
         detector on every X-engine node, and the CHIME upgrade configuration
@@ -255,7 +255,7 @@ the forecast alone (Section~\ref{ssec:fixed_word}).
 \hline
 \textbf{Component} & \textbf{Location} & \textbf{Role}\\ \hline
 \endhead
-CUDA core & \code{cuda/} in PilotProxy, vendored to \code{external/pilotproxy/} in Kotekan & Fixed-point matched filter, fine transform, frame powers, and the fine statistic (v3) or mask (v1, v2). Compiled for one \(K\) per build. \\ \hline
+CUDA core & \code{cuda/} in PilotProxy, vendored to \code{external/pilotproxy/} in Kotekan & Fixed-point matched filter, fine transform, and the fine statistic (v3) or mask (v1, v2). Compiled for one \(K\) per build. \\ \hline
 C API & \code{cuda/pilotproxy_detector.h}, \code{cuda/pilotproxy_decision.h} & The only interface to the core. Entry points are listed in Section~\ref{ssec:capi}. The header-only \code{pilotproxy_decision.h} holds the v3 keep test that consumers apply. \\ \hline
 CPU reference & \code{cuda/pilotproxy_reference.cpp}, \code{cuda/fxfft256_ref.c} & Integer CPU model of the kernel, used by the C tests. \\ \hline
 Python package & \code{src/pilot_proxy/} & Weight generation, bundle export and validation, the fixed words and their binding, the Python reference of the decision, archive processing, the synthetic testbench and the CLI \code{pilot-proxy}. \\ \hline
@@ -274,7 +274,7 @@ edits. A change to the core is made in PilotProxy first and then re-vendored.
 \centering
 \input{figures/system_context.tikz}
 \caption{Mask path in Kotekan. The detector reads the voltage ring and writes
-the pair \([n_\text{peak},d_\rho]\) and the frame powers for each block (a
+the pair \([n_\text{peak},d_\rho]\) for each block (a
 rejection byte and rank support under v1 and v2). \code{DtvRfiMask} applies
 the word to the pair and merges the result with the existing RFImask, and the visibility
 correlator and the sample-count consumer read the same combined mask. On the
@@ -477,36 +477,25 @@ at 300\,Hz and \ppCaptureLossFiveHundredDb\,dB at 500\,Hz
 \input{figures/detector_datapath.tikz}
 \caption{Detector datapath. Stage 1 is a filterbank evaluated at three
 channels through the int4 weights. The window-axis transform is the second
-stage of a zoom channelizer. The frame powers and the fine decision both come
-from the same fine spectrum.}
+stage of a zoom channelizer. The fine decision is formed from the fine
+spectrum.}
 \label{fig:detector_datapath}
 \end{figure}
 
-\subsection{Frame powers and the coarse ratio}
+\subsection{Noise-only level of the weights}
 
-The frame power of each term is the sum of its fine spectrum:
-\begin{equation}
-  P_n=\sum_{b=0}^{255}S[n,b],\qquad
-  F=\frac{2P_t}{P_l+P_u}.
-\end{equation}
-Under a flat noise floor, the expected ratio is set by the integer weight
-norms:
+Under a flat noise floor, the expected ratio of the target to the reference
+fine powers is set by the integer weight norms:
 \begin{equation}
   \mu_0=\frac{2\lVert w_t\rVert^2}{\lVert w_l\rVert^2+\lVert w_u\rVert^2},
 \end{equation}
 stored as \field{null_power_ratio}. Int4 rounding makes the norms unequal, and
 \(\mu_0\) ranges from \ppMuZeroMin\ to \ppMuZeroMax\ over the
-\ppWeightChannelCount\ channels of the shipped bank. The archive products set
-\field{reject_mask} by the exact host comparison
-\begin{equation}
-  \text{valid}=(P_l+P_u\neq0),\qquad
-  \text{mask}=\text{valid}\wedge
-  \bigl(P_t\,(\lVert w_l\rVert^2+\lVert w_u\rVert^2)>\lVert w_t\rVert^2(P_l+P_u)\bigr),
-\end{equation}
-which is \(F>\mu_0\) without a division. The bundle records the same rule as
-the rational \field{positive_excess_half_threshold_num} :
-\field{positive_excess_half_threshold_den}. This coarse rule is a diagnostic.
-The deployed decision is the fine rule below.
+\ppWeightChannelCount\ channels of the shipped bank. A fixed word is set
+relative to the channel's own \(\mu_0\). Kernel cores before 5.0.0 also formed
+the frame powers \(P_n=\sum_b S[n,b]\), and the archive products masked with
+\(2P_t/(P_l+P_u)>\mu_0\). No deployed decision used them, and core 5.0.0
+removed them.
 
 \subsection{Fine decision v3}
 \label{ssec:fine_decision}
@@ -530,7 +519,7 @@ in 128 bits, so a frame at equality is kept. The test is
 to keep and 0 to flag, as Kotekan's RFI mask does, and \(-1\) when
 \(d_\rho=0\). A zero median (lost packets or every input flagged) means no
 decision, and consumers reject the frame. A row the detector did not evaluate
-is \((0,2^{64}-1)\), which every word keeps. The frame powers are not read.
+is \((0,2^{64}-1)\), which every word keeps.
 
 The peak takes all 256 fine bins, with no anchor, half-width or search
 window, so a line is found wherever it falls in the fine span, and the padded
@@ -592,7 +581,7 @@ channel shows the real null.
 Each DTV channel's word is fixed. \code{pilot-proxy fixed-words}
 (\code{src/pilot_proxy/fixed_word.py}, \code{words_from_inputs}) computes it
 from the instrument and the forecast. It reads no capture, no control and no
-measured frame power. It does not change when the interference level
+measured power. It does not change when the interference level
 changes. Its inputs, each by channel, are the checked power limit \(L\), the
 power scale \(P\) of the channel table, the coupling \(f_c\) of the kept shelf
 power into the map, the inputs of the second test, the pilot passband factor
@@ -689,32 +678,17 @@ manifest and the regression data.}
 implemented. It would need its own fixed-point bound, weight bank, contract and
 validation. \(K=512\) is not a candidate.}
 
-\subsection{Frame powers are the sums of the fine powers}
-\choice{\(P_n=\sum_bS[n,b]\). Product schema v6 and detector contract
-revision~2 (\code{coarse_power_definition = sum_of_fxfft256_fine_powers}) fix
-this definition. It holds from kernel core 3.0.0.}
-{The coarse ratio and the fine statistic are two readings of one spectrum. One
-measurement path needs validation, and no identity between paths has to be
-enforced. A row-domain sum \(\sum_m|z|^2\) agrees only to the rounding of the
-transform: a median relative \(2.75\times10^{-6}\) on archive frames, and up
-to about 2 percent on near-empty frames.}
-{The schema v5 products of record store row-domain powers. Readers recompute
-the v6 powers from the stored \code{fine_power_u64}. Over 770474 archive
-frames this changes \code{reject_mask} on 50 frames, each within
-\(7\times10^{-6}\) of the boundary, and changes no archive outcome. The
-host applies the coarse rule in exact integers, because \(P_t\) times the
-denominator does not fit \code{uint64} at this scale.}
-
-\subsection{The norm-corrected coarse rule}
-\choice{The archive flag compares each channel with its own
-\(\mu_0\) instead of 1.}
-{Int4 weights leave the target and reference norms unequal. A common
-threshold at \(F=1\) would put channels on different sides of their own null
-points. The corrected rule is defined by the shipped weights alone, has no
-fitted threshold, and is reproducible from integer powers.}
-{The rule sets no false-alarm rate. At \(\mu_0\) it holds a detection
-probability near 1 but discards 48.5\% of verified-quiet time by construction.
-Products record their rule in \code{mask_rule}.}
+\subsection{The frame powers were removed}
+\choice{Kernel core 5.0.0 computes only the fine powers, and every decision
+reads them. The frame powers \(P_n=\sum_bS[n,b]\) of cores 3.0.0 to 4.2.1,
+the coarse ratio \(2P_t/(P_l+P_u)\) and its norm-corrected flag
+\(2P_t/(P_l+P_u)>\mu_0\) are gone. Detector contract revision~3 drops their
+definitions; bundles at revision~2 are still read.}
+{No deployed decision read them. Removing them leaves one output path to
+validate and nothing for Kotekan to allocate or record.}
+{The archive products of record keep their \code{reject_mask}, which was the
+norm-corrected flag. The fine-validation testbench still sums the fine powers
+on the host to compare the fine statistic with the coarse ratio.}
 
 \subsection{The fine decision is the deployed decision}
 \choice{The deployed decision is the fine decision, and its design is v3 (Section~\ref{ssec:fine_decision}). The bundles shipped in Kotekan run v1. Kotekan \code{develop} runs v2 since kotekan\#1914, and v3 since kotekan\#1924. New bundles are v3.}
@@ -819,7 +793,7 @@ kotekan\#1924.}
 \choice{Each DTV channel's word is a fixed word (Section~\ref{ssec:fixed_word}):
 the smaller of the shelves that the steady test and the second test tolerate,
 turned into a fine-bin excess and a threshold at detection probability 0.9.
-No capture, control frame or measured frame power enters it.}
+No capture, control frame or measured power enters it.}
 {Every input is a property of the instrument, the forecast or the coupling,
 so the word can be reviewed before any data are recorded, and it does not
 change when the interference level changes. The word table records the
@@ -1091,14 +1065,14 @@ per block:
 \endhead
 \code{dtv_stat} & uint64 \([1,F,2]\), always on (kotekan\#1924) & The v3 pair \([n_\text{peak},d_\rho]\). \((0,2^{64}-1)\) not evaluated, which every word keeps.\\ \hline
 \code{dtv_mask} & int8 \([1,F]\) & v1 and v2: 1 = reject. Zero on unbound frequencies, on the control and on v3 channels.\\ \hline
-\code{dtv_powers} & uint64 \([1,F,3]\), optional & Target, lower and upper frame powers.\\ \hline
 \code{dtv_fine_support} & int32 \([1,F,2]\), optional & v1 and v2: \((\text{rank\_valid},n_\text{bulk})\): \((-1,-1)\) not evaluated, \((0,n)\) too few bulk bins, \((1,n)\) valid. \((-1,-1)\) on v3 channels.\\ \hline
 \code{dtv_fine_powers} & uint64 \([1,R,3,256]\), optional & Fine powers of bound channel \(i\) in row \(i\). \code{coarse_freq} names the row, \(-1\) when unused.\\ \hline
 \end{longtable}
 
 The shipped templates wire \code{dtv_stat}, \code{dtv_mask} and, on CHORD,
 \code{dtv_fine_support} for \code{DtvRfiMask}. They no longer wire
-\code{dtv_powers} or \code{dtv_fine_powers}, and no PilotProxy tool reads them.
+\code{dtv_fine_powers}, and no PilotProxy tool reads it. The detector has no
+\code{dtv_powers} output since core 5.0.0.
 With fixed words the live checks need only the pair and the visibilities.
 Capture replay runs recorded baseband through the kernel and the CPU reference
 and checks them bit for bit.
@@ -1152,10 +1126,10 @@ each stream contiguous.
 
 One complex-product component is bounded by 128, so a 128-tap row sum is
 bounded by \(2^{14}\) and fits signed 16-bit storage. The fixed-point
-transform stays in \code{int32}. With \(R=128K\), the frame power obeys
-\(P_n\le256\cdot2R^2\cdot128\cdot N_\text{streams}\cdot1.001\): about
-\(2^{55}\) at 2048 streams and \(2^{60}\) at the asserted capacity of
-\(2^{16}\) streams (\code{cuda/config.h}).
+transform stays in \code{int32}. With \(R=128K\), each fine power obeys
+\(S_n[f]\le2(128R)^2N_\text{streams}\): about \(2^{54}\) at 2048 streams and
+\(2^{59}\) at the asserted capacity of \(2^{16}\) streams
+(\code{cuda/config.h}).
 
 \subsection{C API}
 \label{ssec:capi}
@@ -1172,7 +1146,7 @@ transform stays in \code{int32}. With \(R=128K\), the frame power obeys
 \apicode{PilotProxy_SetStream} & CUDA stream of the handle (default stream 0).\\ \hline
 \apicode{PilotProxy_Compute_RowSums_I32} & Exact int32 row sums, term-major, stream-major rows.\\ \hline
 \apicode{PilotProxy_Compute_FinePowers_U64} & Fine powers from a row-sum buffer. Handle-free.\\ \hline
-\apicode{PilotProxy_Compute_FusedFine_U64} & Packed samples to fine powers and frame powers in one fused launch.\\ \hline
+\apicode{PilotProxy_Compute_FusedFine_U64} & Packed samples to fine powers in one fused launch.\\ \hline
 \apicode{PilotProxy_Compute_FusedFineMask_U64} & Fused launch plus the fine decision v1 epilogue. One mask per block.\\ \hline
 \apicode{PilotProxy_Compute_FusedFineMaskWithSupport_U64} & As above, plus \code{rank_valid} and \code{n_bulk}. Used by Kotekan when the support buffer is bound.\\ \hline
 \apicode{PilotProxy_Compute_FusedFineMaskV2_U64}, \apicode{PilotProxy_Compute_FusedFineMaskV2WithSupport_U64} & The same launches with the fine decision v2 epilogue.\\ \hline
@@ -1279,7 +1253,7 @@ them (\code{CHIME_DERIVED.md}).
 \code{src/pilot_proxy/kernel.py} & ctypes wrapper \code{PilotProxyKernel}.\\ \hline
 \code{src/pilot_proxy/fxfft.py} & Frozen fixed-point transform.\\ \hline
 \code{src/pilot_proxy/fine_decision.py} & Python reference of fine decisions v1, v2 and v3.\\ \hline
-\code{src/pilot_proxy/fine_reduction.py} & Fine reduction, frame powers, coarse columns.\\ \hline
+\code{src/pilot_proxy/fine_reduction.py} & Float prototype of the fine reduction and the fine-bin geometry.\\ \hline
 \code{src/pilot_proxy/detector_weights.py}, \code{integration/weight_generation.py} & Weight banks and reference placement.\\ \hline
 \code{src/pilot_proxy/detector_contract.py} & Detector contract, \(\mu_0\), contract digest.\\ \hline
 \code{src/pilot_proxy/runtime_bundle.py} & Bundle export and validation.\\ \hline
@@ -1389,6 +1363,7 @@ kotekan\#1919 & Merged 2026-11-23. Pathfinder DTV values in \code{telescope.j2};
 kotekan\#1924 & Merged 2026-11-23. Fine decision v3: core 4.2.1, \code{dtv_stat} always written, and \code{DtvRfiMask} applying the words.\\ \hline
 kotekan\#1925 & Merged 2026-11-23. Recv files of many frames with \code{frame_metadata}, which PilotProxy reads.\\ \hline
 kotekan\#1930 & Merged 2026-11-23. An unused fine-power row is labelled $-2$, not $-1$, so a half that binds no channel keeps its \code{coarse_freq}.\\ \hline
+kotekan\#1991 & Open. Removes \code{dtv_calibration_mode} and \code{dtv_powers}; core 5.0.0.\\ \hline
 \end{longtable}
 
 \subsection{Dissertation}

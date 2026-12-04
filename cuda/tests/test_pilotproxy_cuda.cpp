@@ -14,10 +14,8 @@
 // writes is exact, so every check here tests bit equality:
 //   - row sums (PilotProxy_Compute_RowSums_I32) == pilotproxy_ref_row_sums_i32
 //   - fused fine powers (PilotProxy_Compute_FusedFine_U64) == the frozen
-//     fxfft256 v1 reference over the CPU row sums
-//   - frame powers d_power_out == the host sum over bins of
-//     d_fine_power_out == pilotproxy_ref_powers_from_fine_u64, on every fused
-//     entry that can bind the tap
+//     fxfft256 v1 reference over the CPU row sums, and the same fine powers
+//     from the mask entries
 
 namespace {
 
@@ -57,7 +55,6 @@ constexpr int BATCH_EQUIVALENCE_COUNT = 3;
 constexpr int MASK_ROWS = 2 * WINDOWS;
 constexpr int MASK_BATCH = 2;
 constexpr unsigned long long UNIT_MULTIPLIER_Q16 = 1ULL << 16;
-constexpr unsigned long long SENTINEL_U64 = 0xABABABABABABABABULL;
 
 #define CUDA_CHECK(call)                                                        \
     do {                                                                        \
@@ -166,28 +163,13 @@ std::vector<int> cpu_row_sums(
     return out;
 }
 
-struct FineAndPowers {
+struct FineResult {
     std::vector<unsigned long long> fine;    // [batch][TERMS][BINS]
-    std::vector<unsigned long long> powers;  // [batch][TERMS]
 };
 
-// The frame-power definition P_r = sum_f S_r[f], applied on the host.
-std::vector<unsigned long long> host_sum_over_bins(
-    const std::vector<unsigned long long>& fine)
-{
-    assert(fine.size() % BINS == 0);
-    std::vector<unsigned long long> out(fine.size() / BINS, 0ULL);
-    for (std::size_t idx = 0; idx < out.size(); ++idx) {
-        for (int f = 0; f < BINS; ++f) {
-            out[idx] += fine[idx * BINS + f];
-        }
-    }
-    return out;
-}
-
 // CPU reference chain for one block, from row sums to fxfft256 v1 fine
-// powers to frame powers.
-FineAndPowers cpu_fine_and_powers(
+// powers.
+FineResult cpu_fine(
     const std::vector<InputType>& x,
     const std::vector<InputType>& w,
     int rows)
@@ -195,16 +177,13 @@ FineAndPowers cpu_fine_and_powers(
     assert(rows % WINDOWS == 0);
     const std::vector<int> row_sums = cpu_row_sums(x, w, rows);
     unsigned long long fine[TERMS][BINS];
-    unsigned long long powers[TERMS];
     pilotproxy_ref_fine_powers_u64(row_sums.data(), rows / WINDOWS, fine);
-    pilotproxy_ref_powers_from_fine_u64(fine, powers);
-    FineAndPowers out;
+    FineResult out;
     out.fine.assign(&fine[0][0], &fine[0][0] + TERMS * BINS);
-    out.powers.assign(powers, powers + TERMS);
     return out;
 }
 
-FineAndPowers gpu_fused(
+FineResult gpu_fused(
     void* handle,
     const std::vector<InputType>& w,
     int rows,
@@ -213,37 +192,25 @@ FineAndPowers gpu_fused(
 {
     DeviceBuffer<unsigned long long> d_fine(
         static_cast<std::size_t>(batch) * TERMS * BINS);
-    DeviceBuffer<unsigned long long> d_powers(
-        static_cast<std::size_t>(batch) * TERMS);
     DeviceBuffer<int> d_tap(
         static_cast<std::size_t>(batch) * TERMS * rows * 2);
-    d_powers.fill_bytes(0xAB);
     PilotProxy_Compute_FusedFine_U64(
-        handle, w.data(), d_fine.get(), d_powers.get(),
-        tap_out != 0 ? d_tap.get() : 0);
+        handle, w.data(), d_fine.get(), tap_out != 0 ? d_tap.get() : 0);
     check_last_error_clear();
-    FineAndPowers out;
+    FineResult out;
     d_fine.copy_to_host(out.fine);
-    d_powers.copy_to_host(out.powers);
     if (tap_out != 0) {
         d_tap.copy_to_host(*tap_out);
     }
     return out;
 }
 
-void assert_frame_power_identity(const FineAndPowers& gpu)
-{
-    assert(gpu.powers == host_sum_over_bins(gpu.fine));
-}
-
 void assert_fused_matches_cpu(
-    const FineAndPowers& gpu,
-    const FineAndPowers& cpu,
+    const FineResult& gpu,
+    const FineResult& cpu,
     int batch_index)
 {
     for (int n = 0; n < TERMS; ++n) {
-        assert(gpu.powers[static_cast<std::size_t>(batch_index) * TERMS + n]
-               == cpu.powers[n]);
         for (int f = 0; f < BINS; ++f) {
             assert(gpu.fine[(static_cast<std::size_t>(batch_index) * TERMS + n) * BINS + f]
                    == cpu.fine[static_cast<std::size_t>(n) * BINS + f]);
@@ -251,7 +218,7 @@ void assert_fused_matches_cpu(
     }
 }
 
-// Fused fine powers and frame powers are compared with the CPU reference
+// Fused fine powers are compared with the CPU reference
 // chain for a range of stream counts, with the row-sum tap bound.
 void test_fused_fine_exact()
 {
@@ -272,26 +239,21 @@ void test_fused_fine_exact()
         assert(PilotProxy_Supports_FusedFine() == 1);
 
         std::vector<int> tap;
-        const FineAndPowers gpu = gpu_fused(handle, w, rows, 1, &tap);
+        const FineResult gpu = gpu_fused(handle, w, rows, 1, &tap);
         PilotProxy_Destroy(handle);
         check_last_error_clear();
 
-        const FineAndPowers cpu = cpu_fine_and_powers(x, w, rows);
+        const FineResult cpu = cpu_fine(x, w, rows);
         assert(tap == cpu_row_sums(x, w, rows));
         assert_fused_matches_cpu(gpu, cpu, 0);
-        assert_frame_power_identity(gpu);
-        for (int n = 0; n < TERMS; ++n) {
-            assert(gpu.powers[n] > 0ULL);
-        }
     }
 }
 
 // A unit impulse in window 0 with a unit target weight gives z = (1, 0) in
 // one row and zero elsewhere. The frozen transform of that impulse is
-// exactly one in every bin, so the fused kernel must write S_target[f] = 1,
-// P_target = 256, and zero for both reference terms. This tests the
-// exactness of the device transform and of the frame-power reduction with
-// no CPU reference.
+// exactly one in every bin, so the fused kernel must write S_target[f] = 1
+// and zero for both reference terms. This tests the exactness of the device
+// transform with no CPU reference.
 void test_fused_impulse_and_zero_reference_terms()
 {
     const int rows = WINDOWS;
@@ -306,7 +268,7 @@ void test_fused_impulse_and_zero_reference_terms()
     d_x.copy_from_host(x);
     void* handle = PilotProxy_Create(d_x.get(), rows);
     assert(handle != 0);
-    const FineAndPowers gpu = gpu_fused(handle, w, rows, 1, 0);
+    const FineResult gpu = gpu_fused(handle, w, rows, 1, 0);
     PilotProxy_Destroy(handle);
     check_last_error_clear();
 
@@ -315,10 +277,6 @@ void test_fused_impulse_and_zero_reference_terms()
         assert(gpu.fine[PILOTPROXY_LOWER_REFERENCE_WEIGHT_INDEX * BINS + f] == 0ULL);
         assert(gpu.fine[PILOTPROXY_UPPER_REFERENCE_WEIGHT_INDEX * BINS + f] == 0ULL);
     }
-    assert(gpu.powers[PILOTPROXY_TARGET_WEIGHT_INDEX] == static_cast<unsigned long long>(BINS));
-    assert(gpu.powers[PILOTPROXY_LOWER_REFERENCE_WEIGHT_INDEX] == 0ULL);
-    assert(gpu.powers[PILOTPROXY_UPPER_REFERENCE_WEIGHT_INDEX] == 0ULL);
-    assert_frame_power_identity(gpu);
 }
 
 // The fused entries require whole 128-window streams. Any other row count is
@@ -334,12 +292,11 @@ void test_fused_rejects_partial_streams()
     DeviceBuffer<InputType> d_x(x.size());
     d_x.copy_from_host(x);
     DeviceBuffer<unsigned long long> d_fine(static_cast<std::size_t>(TERMS) * BINS);
-    DeviceBuffer<unsigned long long> d_powers(TERMS);
     void* handle = PilotProxy_Create(d_x.get(), rows);
     assert(handle != 0);
-    PilotProxy_Compute_FusedFine_U64(handle, w.data(), d_fine.get(), d_powers.get(), 0);
+    PilotProxy_Compute_FusedFine_U64(handle, w.data(), d_fine.get(), 0);
     assert(PilotProxy_LastError()[0] != '\0');
-    PilotProxy_Compute_FusedFine_U64(handle, w.data(), d_fine.get(), 0, 0);
+    PilotProxy_Compute_FusedFine_U64(handle, w.data(), 0, 0);
     assert(PilotProxy_LastError()[0] != '\0');
     PilotProxy_Destroy(handle);
     check_last_error_clear();
@@ -347,8 +304,8 @@ void test_fused_rejects_partial_streams()
 
 void test_set_stream_matches_default()
 {
-    // A handle bound to a non-blocking stream must give the same fine and
-    // frame powers as the default stream. Switching back must upload the
+    // A handle bound to a non-blocking stream must give the same fine
+    // powers as the default stream. Switching back must upload the
     // weights again on the new stream, since the cached upload was ordered on
     // the old one.
     const int rows = CACHE_REUSE_ROWS;
@@ -356,11 +313,10 @@ void test_set_stream_matches_default()
     std::vector<InputType> w(TERMS * PILOTPROXY_DETECTOR_WINDOW_SAMPLES);
     fill_random_packed(x, STREAM_INPUT_SEED);
     fill_random_packed(w, STREAM_WEIGHT_SEED);
-    const FineAndPowers want = cpu_fine_and_powers(x, w, rows);
+    const FineResult want = cpu_fine(x, w, rows);
 
     DeviceBuffer<InputType> d_x(x.size());
     DeviceBuffer<unsigned long long> d_fine(static_cast<std::size_t>(TERMS) * BINS);
-    DeviceBuffer<unsigned long long> d_powers(TERMS);
     d_x.copy_from_host(x);
     cudaStream_t stream = 0;
     CUDA_CHECK(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
@@ -369,25 +325,21 @@ void test_set_stream_matches_default()
     assert(handle != 0);
     PilotProxy_SetStream(handle, stream);
     check_last_error_clear();
-    PilotProxy_Compute_FusedFine_U64(handle, w.data(), d_fine.get(), d_powers.get(), 0);
+    PilotProxy_Compute_FusedFine_U64(handle, w.data(), d_fine.get(), 0);
     check_last_error_clear();
     // A non-blocking stream is not ordered before the synchronous copy below.
     CUDA_CHECK(cudaStreamSynchronize(stream));
-    FineAndPowers got;
+    FineResult got;
     d_fine.copy_to_host(got.fine);
-    d_powers.copy_to_host(got.powers);
     assert(got.fine == want.fine);
-    assert(got.powers == want.powers);
 
     PilotProxy_SetStream(handle, 0);
     check_last_error_clear();
-    d_powers.fill_bytes(0xAB);
-    PilotProxy_Compute_FusedFine_U64(handle, w.data(), d_fine.get(), d_powers.get(), 0);
+    d_fine.fill_bytes(0xAB);
+    PilotProxy_Compute_FusedFine_U64(handle, w.data(), d_fine.get(), 0);
     check_last_error_clear();
     d_fine.copy_to_host(got.fine);
-    d_powers.copy_to_host(got.powers);
     assert(got.fine == want.fine);
-    assert(got.powers == want.powers);
 
     PilotProxy_SetStream(0, stream);
     assert(PilotProxy_LastError()[0] != '\0');
@@ -412,24 +364,24 @@ void test_weight_cache_reuse_and_change()
     void* handle = PilotProxy_Create(d_x.get(), rows);
     assert(handle != 0);
 
-    const FineAndPowers want1 = cpu_fine_and_powers(x, w1, rows);
-    const FineAndPowers want2 = cpu_fine_and_powers(x, w2, rows);
-    assert(want1.powers != want2.powers);
+    const FineResult want1 = cpu_fine(x, w1, rows);
+    const FineResult want2 = cpu_fine(x, w2, rows);
+    assert(want1.fine != want2.fine);
 
-    FineAndPowers got = gpu_fused(handle, w1, rows, 1, 0);
-    assert(got.fine == want1.fine && got.powers == want1.powers);
+    FineResult got = gpu_fused(handle, w1, rows, 1, 0);
+    assert(got.fine == want1.fine);
     got = gpu_fused(handle, w1, rows, 1, 0);  // cache hit
-    assert(got.fine == want1.fine && got.powers == want1.powers);
+    assert(got.fine == want1.fine);
     got = gpu_fused(handle, w2, rows, 1, 0);  // cache invalidated
-    assert(got.fine == want2.fine && got.powers == want2.powers);
+    assert(got.fine == want2.fine);
     got = gpu_fused(handle, w1, rows, 1, 0);  // back to w1's address
-    assert(got.fine == want1.fine && got.powers == want1.powers);
+    assert(got.fine == want1.fine);
     // The host buffer can change without its address changing.
     const InputType* address = w1.data();
     std::memcpy(w1.data(), w2.data(), w1.size() * sizeof(InputType));
     assert(w1.data() == address);
     got = gpu_fused(handle, w1, rows, 1, 0);
-    assert(got.fine == want2.fine && got.powers == want2.powers);
+    assert(got.fine == want2.fine);
 
     PilotProxy_Destroy(handle);
     check_last_error_clear();
@@ -451,18 +403,17 @@ void test_batch_equivalence()
     void* handle = PilotProxy_Create_Batch(d_x.get(), rows, batch);
     assert(handle != 0);
     std::vector<int> tap;
-    const FineAndPowers got = gpu_fused(handle, w, rows, batch, &tap);
+    const FineResult got = gpu_fused(handle, w, rows, batch, &tap);
     PilotProxy_Destroy(handle);
     check_last_error_clear();
 
-    assert_frame_power_identity(got);
     const std::size_t block_in =
         static_cast<std::size_t>(rows) * PILOTPROXY_DETECTOR_WINDOW_SAMPLES;
     const std::size_t block_tap = static_cast<std::size_t>(TERMS) * rows * 2;
     for (int b = 0; b < batch; ++b) {
         std::vector<InputType> xb(
             x.begin() + b * block_in, x.begin() + (b + 1) * block_in);
-        const FineAndPowers expected = cpu_fine_and_powers(xb, w, rows);
+        const FineResult expected = cpu_fine(xb, w, rows);
         assert_fused_matches_cpu(got, expected, b);
         const std::vector<int> rows_b = cpu_row_sums(xb, w, rows);
         for (std::size_t i = 0; i < block_tap; ++i) {
@@ -471,11 +422,9 @@ void test_batch_equivalence()
     }
 }
 
-// Both mask entries use the same frame-power reduction. With the optional
-// tap bound, they report the same P_r as PilotProxy_Compute_FusedFine_U64,
-// which is the host sum over bins of their own fine accumulator. With the
-// tap unbound, the buffer is left untouched.
-void test_mask_entries_share_the_frame_power_reduction()
+// Both v1 mask entries write the same fine accumulator as
+// PilotProxy_Compute_FusedFine_U64, and a mask bit of 0 or 1.
+void test_mask_entries_share_the_fine_accumulator()
 {
     const int rows = MASK_ROWS;
     const int batch = MASK_BATCH;
@@ -490,50 +439,34 @@ void test_mask_entries_share_the_frame_power_reduction()
     void* handle = PilotProxy_Create_Batch(d_x.get(), rows, batch);
     assert(handle != 0);
 
-    const FineAndPowers fused = gpu_fused(handle, w, rows, batch, 0);
-    assert_frame_power_identity(fused);
+    const FineResult fused = gpu_fused(handle, w, rows, batch, 0);
 
     const unsigned long long bulk_words[4] = {~0ULL, ~0ULL, ~0ULL, ~0ULL};
     DeviceBuffer<unsigned long long> d_fine(
         static_cast<std::size_t>(batch) * TERMS * BINS);
-    DeviceBuffer<unsigned long long> d_powers(static_cast<std::size_t>(batch) * TERMS);
     DeviceBuffer<int> d_mask(batch);
     DeviceBuffer<int> d_rank_valid(batch);
     DeviceBuffer<int> d_n_bulk(batch);
     std::vector<unsigned long long> fine;
-    std::vector<unsigned long long> powers;
     std::vector<int> mask;
 
     for (int with_support = 0; with_support < 2; ++with_support) {
-        for (int bind_tap = 1; bind_tap >= 0; --bind_tap) {
-            d_powers.fill_bytes(0xAB);
-            unsigned long long* tap = bind_tap ? d_powers.get() : 0;
-            if (with_support) {
-                PilotProxy_Compute_FusedFineMaskWithSupport_U64(
-                    handle, w.data(), 0, 0, bulk_words, 0, UNIT_MULTIPLIER_Q16,
-                    d_fine.get(), d_mask.get(), d_rank_valid.get(), d_n_bulk.get(),
-                    tap, 0);
-            } else {
-                PilotProxy_Compute_FusedFineMask_U64(
-                    handle, w.data(), 0, 0, bulk_words, 0, UNIT_MULTIPLIER_Q16,
-                    d_fine.get(), d_mask.get(), tap, 0);
-            }
-            check_last_error_clear();
-            d_fine.copy_to_host(fine);
-            d_powers.copy_to_host(powers);
-            d_mask.copy_to_host(mask);
-            assert(fine == fused.fine);
-            for (int b = 0; b < batch; ++b) {
-                assert(mask[b] == 0 || mask[b] == 1);
-            }
-            if (bind_tap) {
-                assert(powers == fused.powers);
-                assert(powers == host_sum_over_bins(fine));
-            } else {
-                for (std::size_t i = 0; i < powers.size(); ++i) {
-                    assert(powers[i] == SENTINEL_U64);
-                }
-            }
+        d_fine.fill_bytes(0xAB);
+        if (with_support) {
+            PilotProxy_Compute_FusedFineMaskWithSupport_U64(
+                handle, w.data(), 0, 0, bulk_words, 0, UNIT_MULTIPLIER_Q16,
+                d_fine.get(), d_mask.get(), d_rank_valid.get(), d_n_bulk.get(), 0);
+        } else {
+            PilotProxy_Compute_FusedFineMask_U64(
+                handle, w.data(), 0, 0, bulk_words, 0, UNIT_MULTIPLIER_Q16,
+                d_fine.get(), d_mask.get(), 0);
+        }
+        check_last_error_clear();
+        d_fine.copy_to_host(fine);
+        d_mask.copy_to_host(mask);
+        assert(fine == fused.fine);
+        for (int b = 0; b < batch; ++b) {
+            assert(mask[b] == 0 || mask[b] == 1);
         }
     }
 
@@ -653,7 +586,7 @@ int main()
     test_weight_cache_reuse_and_change();
     test_set_stream_matches_default();
     test_batch_equivalence();
-    test_mask_entries_share_the_frame_power_reduction();
+    test_mask_entries_share_the_fine_accumulator();
 
     std::printf("test_pilotproxy_cuda: kernel core %d.%d.%d, all checks passed\n",
                 major, minor, patch);

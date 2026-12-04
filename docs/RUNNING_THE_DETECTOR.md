@@ -15,7 +15,7 @@ The detector tests for a small excess of power at a television pilot over nearby
 
 Under fine decision v3 the bundle carries no search geometry. The detector takes the largest target over all 256 fine bins against the median reference of the 128 even bins, and publishes the pair `[n_peak, d_rho]`. Each consumer applies its own word to the pair and keeps a frame when `n_peak * 2^16 <= word * d_rho`. Each channel has its own word.
 
-The word of each channel is fixed. It is computed from the instrument and the forecast only, never from measured frame powers or captures. It does not change when the interference level changes. Setting a word from data recorded on the telescope is future work. The word, its inputs and its derivation are in [FIXED_WORD.md](FIXED_WORD.md) and `src/pilot_proxy/fixed_word.py`.
+The word of each channel is fixed. It is computed from the instrument and the forecast only, never from measured data or captures. It does not change when the interference level changes. Setting a word from data recorded on the telescope is future work. The word, its inputs and its derivation are in [FIXED_WORD.md](FIXED_WORD.md) and `src/pilot_proxy/fixed_word.py`.
 
 Bundles of fine decisions v1 and v2 carry an anchor bin, a search half-width, reference bins and a rank. Kotekan still runs them, and the Pathfinder runs one. PilotProxy no longer writes their words. `bind-fixed-words` writes v3 bundles only.
 
@@ -56,7 +56,7 @@ python tools/build_fixed_word_inputs.py --records <dissertation-proposal>/data/a
 | `pilot_passband.json` | Pilot passband factor `r_c` of the channelizer model |
 | `null_level.json` | `mu0` of the deployed weights times the model ratio of the target to the reference noise gain |
 
-Every input describes the instrument, the forecast or the coupling. None is measured from frame powers. The committed inputs are the ones of record, and the step is repeated only when an input changes.
+Every input describes the instrument, the forecast or the coupling. None is measured from the data. The committed inputs are the ones of record, and the step is repeated only when an input changes.
 
 
 ## Step 2: Write the words

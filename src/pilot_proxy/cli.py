@@ -19,12 +19,6 @@ from pilot_proxy.detector_contract import (
     normalize_weight_coordinate_system,
 )
 from pilot_proxy.detector_weights import DetectorWeightBank
-from pilot_proxy.dtv_units import (
-    DTV_BANDWIDTH_HZ,
-    EFFECTIVE_BIN_BW_HZ,
-    PILOT_BELOW_DATA_DB,
-    PILOT_CAPTURE_EFFICIENCY,
-)
 from pilot_proxy.integration import (
     DEFAULT_DETECTOR_CORE_PROFILE,
     default_reference_receiver_profile,
@@ -38,7 +32,6 @@ from pilot_proxy.integration import (
 from pilot_proxy.integration.stream_layout import validate_integration_compatibility
 from pilot_proxy.json_utils import write_json_strict
 from pilot_proxy.paths import (
-    DEFAULT_LIB_PATH,
     DEFAULT_WEIGHTS_PATH,
     GENERATED_DIR,
     SOURCE_CHECKOUT_ROOT,
@@ -62,7 +55,6 @@ DEFAULT_TS_PACKETS = 4096
 DEFAULT_GENERATOR_SEED = 12345
 DEFAULT_FRAME_SIZE_SAMPLES = 16_384
 DEFAULT_NUM_INPUT_STREAMS = 1
-DEFAULT_PILOT_FREQUENCY_TOLERANCE_HZ = 10.0
 HZ_PER_MHZ = 1.0e6
 
 
@@ -129,38 +121,6 @@ def _cmd_audit_atsc(args: argparse.Namespace) -> None:
     if args.fail_on_quality:
         argv.append("--fail-on-quality")
     _run_module("pilot_proxy.testbench.audit_atsc_signal", argv)
-
-
-def _cmd_detect(args: argparse.Namespace) -> None:
-    argv = [
-        "--input-detector-matrix",
-        args.input_detector_matrix,
-        "--output-json",
-        args.output_json,
-        "--lib-path",
-        args.lib_path,
-        "--weights-path",
-        args.weights_path,
-        "--pilot-below-data-db",
-        str(args.pilot_below_data_db),
-        "--bin-enbw-hz",
-        str(args.bin_enbw_hz),
-        "--pilot-capture-efficiency",
-        str(args.pilot_capture_efficiency),
-        "--dtv-bandwidth-hz",
-        str(args.dtv_bandwidth_hz),
-        "--pilot-frequency-tolerance-hz",
-        str(args.pilot_frequency_tolerance_hz),
-        "--num-input-streams",
-        str(args.num_input_streams),
-    ]
-    if args.frame_size_samples is not None:
-        argv.extend(["--frame-size-samples", str(args.frame_size_samples)])
-    if args.physical_channel is not None:
-        argv.extend(["--physical-channel", str(args.physical_channel)])
-    if args.dtv_pilot_mhz is not None:
-        argv.extend(["--dtv-pilot-mhz", str(args.dtv_pilot_mhz)])
-    _run_module("pilot_proxy.detect", argv)
 
 
 def _add_optional_arg(
@@ -558,52 +518,6 @@ def build_parser() -> argparse.ArgumentParser:
         help="Exit non-zero if any waveform quality check fails.",
     )
     audit.set_defaults(func=_cmd_audit_atsc)
-
-    detect = _add_command(
-        "detect",
-        "Run the CUDA detector once over a packed detector matrix and write "
-        "a detections JSON.",
-    )
-    detect.add_argument(
-        "--input-detector-matrix",
-        default=str(GENERATED_DIR / "detector_input" / "detector_matrix_i4.npy"),
-        help="Packed int4 detector matrix.",
-    )
-    detect.add_argument(
-        "--output-json",
-        default=str(GENERATED_DIR / "detections" / "detect.json"),
-    )
-    detect.add_argument("--physical-channel", type=int, default=None)
-    detect.add_argument("--dtv-pilot-mhz", type=float, default=None)
-    detect.add_argument(
-        "--pilot-below-data-db",
-        dest="pilot_below_data_db",
-        type=float,
-        default=PILOT_BELOW_DATA_DB,
-        help="Positive dB offset: ATSC pilot power below average data-shelf power.",
-    )
-    detect.add_argument("--bin-enbw-hz", type=float, default=EFFECTIVE_BIN_BW_HZ)
-    detect.add_argument(
-        "--pilot-capture-efficiency",
-        type=float,
-        default=PILOT_CAPTURE_EFFICIENCY,
-    )
-    detect.add_argument("--dtv-bandwidth-hz", type=float, default=DTV_BANDWIDTH_HZ)
-    detect.add_argument("--frame-size-samples", type=int, default=None)
-    detect.add_argument(
-        "--num-input-streams",
-        dest="num_input_streams",
-        type=int,
-        default=DEFAULT_NUM_INPUT_STREAMS,
-    )
-    detect.add_argument(
-        "--pilot-frequency-tolerance-hz",
-        type=float,
-        default=DEFAULT_PILOT_FREQUENCY_TOLERANCE_HZ,
-    )
-    detect.add_argument("--lib-path", default=str(DEFAULT_LIB_PATH))
-    detect.add_argument("--weights-path", default=str(DEFAULT_WEIGHTS_PATH))
-    detect.set_defaults(func=_cmd_detect)
 
     channels = _add_command(
         "list-channels",

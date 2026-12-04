@@ -879,3 +879,11 @@ tests/test_setup_env_guard.py	89577ee
 tools/audit_local_archive_run.py	89577ee
 src/pilot_proxy/runtime_calibration.py	0dcd9ae
 tests/core/test_runtime_calibration.py	0dcd9ae
+src/pilot_proxy/detect.py	3f1d599
+src/pilot_proxy/result_schema.py	3f1d599
+tests/core/test_detect_cli_workflow.py	3f1d599
+tests/core/test_detect_inputs.py	3f1d599
+tests/core/test_result_schema.py	3f1d599
+tests/support/cpu_detector.py	3f1d599
+tests/core/test_mask_zero_point.py	3f1d599
+tests/test_mask_boundary.py	3f1d599

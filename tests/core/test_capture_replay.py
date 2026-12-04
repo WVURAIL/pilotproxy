@@ -92,8 +92,8 @@ def test_example_preserves_exact_valid_and_invalid_scores(tmp_path):
     ) == (2, 2, 2, 1)
     assert report["telescope_qualification"] is False
     rows = read(output / "scores_CH14.json")["scores"]
-    # Frame powers are the all-bin sums of the exact fxfft256 fine powers.
-    assert rows[0]["expected_coarse_powers"] == ["8970668558", "7637471792", "9092521196"]
+    # the detector does not evaluate a v1 row's statistic
+    assert rows[0]["expected_stat"] == rows[0]["recorded_stat"] == UNTESTED
     assert {
         key: rows[0][key]
         for key in (
@@ -121,7 +121,7 @@ def test_example_preserves_exact_valid_and_invalid_scores(tmp_path):
     assert replay.validate_replay(output) == report
 
 
-@pytest.mark.parametrize("kind", ("masks", "powers"))
+@pytest.mark.parametrize("kind", ("masks", "stat"))
 def test_product_mismatch_is_retained(tmp_path, kind):
     plan = make_plan(tmp_path)
     update_raw(
@@ -331,7 +331,7 @@ def test_separate_captures_share_profile(tmp_path):
     )
     bundle = read(path.parent / "bundle/pilot_profiles.json")
     weights = (path.parent / "bundle/weights.bin").read_bytes()
-    recordings = {kind: bytearray() for kind in ("voltage", "masks", "powers")}
+    recordings = {kind: bytearray() for kind in ("voltage", "masks", "stat")}
     rng = np.random.default_rng(20261007)
     for block in range(2):
         voltage = rng.integers(0, 256, geometry.voltage_frame_size, dtype=np.uint8)
@@ -339,7 +339,7 @@ def test_separate_captures_share_profile(tmp_path):
         payloads = {
             "voltage": voltage.tobytes(),
             "masks": products.masks.tobytes(),
-            "powers": products.powers.astype("<u8").tobytes(),
+            "stat": products.stats.astype("<u8").tobytes(),
         }
         for kind, payload in payloads.items():
             recordings[kind].extend(
@@ -430,7 +430,7 @@ def test_v3_stat_bit_change_fails_and_names_the_frame(tmp_path, block, freq_inde
     assert report["status"] == "product_mismatch"
     failed = [(row["block_index"], row["receiver_channel_id"]) for row in report["comparisons"] if not row["stat_matches"]]
     assert failed == [(block, (2408, 1600)[freq_index])]
-    assert all(row["mask_matches"] and row["powers_match"] for row in report["comparisons"])
+    assert all(row["mask_matches"] for row in report["comparisons"])
     frame = read(output / "scores_CH14.json")["scores"][block]["stat_frame"]
     assert frame["source_path"] == str((plan.parent / "stat.raw").resolve())
     assert frame["payload_offset"] == block * STAT_FRAME + 4 + CHORD_METADATA_SIZE
@@ -470,18 +470,19 @@ def test_v3_stat_frames_are_validated(tmp_path):
         replay.replay_capture(plan)
 
 
-def test_v3_capture_without_stat_refused(tmp_path):
-    path = make_plan(tmp_path, decision_version=V3)
+@pytest.mark.parametrize("version", (V3, "fine_decision_v1"))
+def test_capture_without_stat_refused(tmp_path, version):
+    path = make_plan(tmp_path, decision_version=version)
     plan = read(path)
     del plan["raw_files"]["stat"]
     example.write_json(path, plan)
-    with pytest.raises(ValueError, match="raw_files.stat"):
+    with pytest.raises(ValueError, match="stat files"):
         replay.write_replay(path, tmp_path / "replay")
     assert not (tmp_path / "replay").exists()
 
 
-def test_stat_is_optional_for_v1_and_checked_when_given(tmp_path):
-    path = make_plan(tmp_path, stat=True)
+def test_stat_of_a_v1_capture_is_checked(tmp_path):
+    path = make_plan(tmp_path)
     artifacts = replay.replay_capture(path)
     report = artifacts["replay.json"]
     assert report["product_agreement"] is True

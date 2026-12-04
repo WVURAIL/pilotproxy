@@ -10,9 +10,7 @@ from pilot_proxy.fine_reduction import (
     fine_bin_count,
     fine_bin_frequencies_hz,
     fine_reduce,
-    frame_powers_from_fine_u64,
     independent_bin_mask,
-    coarse_power_ratio_from_powers,
 )
 
 TERMS = 3
@@ -29,31 +27,26 @@ def _random_matched_filter_row_projections(rng: np.random.Generator) -> np.ndarr
     )
 
 
-def test_frame_powers_are_the_exact_all_bin_sums_of_the_fixed_point_fine_powers() -> None:
-    # In kernel core 3.0.0, P[n] = sum_b S[n, b] over the frozen fxfft256
-    # powers, in exact integers. fxfft256 is frozen at 128 windows per stream.
+def test_fixed_point_fine_powers_depart_from_parseval_only_by_rounding() -> None:
+    # The fixed-point transform does not conserve energy exactly, so the
+    # all-bin sum differs from 256 times the row-domain energy by less than 1
+    # part in 10^4. fxfft256 is frozen at 128 windows per stream.
     from pilot_proxy.fxfft import fine_power_fx
 
     rng = np.random.default_rng(RNG_SEED)
     rows = rng.integers(-MAX_COMPONENT, MAX_COMPONENT + 1, size=(TERMS, 4 * 128, 2), dtype=np.int32)
-    powers = frame_powers_from_fine_u64(rows, num_streams=4)
     fine = fine_power_fx(rows, num_streams=4)
-    assert powers.dtype == np.dtype(np.uint64) and powers.shape == (TERMS,)
-    assert [int(p) for p in powers] == [sum(int(v) for v in fine[n]) for n in range(TERMS)]
-
-    # The fixed-point transform does not conserve energy exactly, so the frame
-    # power differs from 256 times the row-domain energy by less than 1 part
-    # in 10^4.
+    sums = np.asarray([sum(int(v) for v in fine[n]) for n in range(TERMS)], dtype=np.float64)
     energy = (rows.astype(np.int64) ** 2).sum(axis=(1, 2))
-    ratio = powers.astype(np.float64) / (256.0 * energy.astype(np.float64))
-    assert np.all(np.abs(ratio - 1.0) < 1e-4)
+    assert np.all(np.abs(sums / (256.0 * energy.astype(np.float64)) - 1.0) < 1e-4)
 
 
-def test_the_row_domain_marginal_identity_is_retired() -> None:
-    for name in ("exact_coarse_" + "power_by_term", "check_coarse_power_" + "marginal_identity"):
+def test_the_frame_powers_are_retired() -> None:
+    for name in ("exact_coarse_" + "power_by_term", "check_coarse_power_" + "marginal_identity",
+                 "frame_powers_from_fine_u64", "coarse_power_ratio_from_powers"):
         assert not hasattr(fine_reduction_module, name)
     fields = fine_reduction_module.FineReductionResult.__dataclass_fields__
-    assert ("coarse_power_ratio_from_" + "marginal") not in fields
+    assert "coarse_power_by_term" not in fields
 
 
 def test_fine_reduce_parseval_and_identity() -> None:
@@ -68,16 +61,10 @@ def test_fine_reduce_parseval_and_identity() -> None:
     assert result.fine_power_ratio.shape == (p2,)
 
     # Only the float prototype has this property. Its FFT conserves energy in
-    # exact arithmetic, sum_b S[n, b] == p2 * sum_m |z[n, m]|^2, and
-    # coarse_power_by_term is that row energy, computed exactly.
+    # exact arithmetic, sum_b S[n, b] == p2 * sum_m |z[n, m]|^2.
     sums = result.fine_power.astype(np.float64).sum(axis=-1)
-    expected = float(p2) * result.coarse_power_by_term.astype(np.float64)
-    np.testing.assert_allclose(sums, expected, rtol=1e-6)
     energy = (matched_filter_row_projections.astype(np.int64) ** 2).sum(axis=(1, 2))
-    np.testing.assert_array_equal(result.coarse_power_by_term, energy)
-    assert coarse_power_ratio_from_powers(result.coarse_power_by_term) == pytest.approx(
-        2.0 * energy[0] / (energy[1] + energy[2])
-    )
+    np.testing.assert_allclose(sums, float(p2) * energy.astype(np.float64), rtol=1e-6)
 
 
 @pytest.mark.parametrize("dtype", [np.float32, np.float64, np.bool_, object])
@@ -105,7 +92,6 @@ def test_fine_reduce_preserves_analytical_energy_for_both_input_forms(complex_in
         for real, imag in amplitudes
     ])
     result = fine_reduce(rows, num_streams=streams, windows_per_stream=windows)
-    np.testing.assert_array_equal(result.coarse_power_by_term, expected_energy)
     np.testing.assert_allclose(
         result.fine_power.sum(axis=1, dtype=np.float64),
         2 * windows * expected_energy,

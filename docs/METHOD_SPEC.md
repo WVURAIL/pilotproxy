@@ -2,16 +2,14 @@
 
 This specification fixes the detector geometry and the statistic used by the
 CHIME real-data workflow. We state the operations in the order they are
-applied so that a result can be reproduced from the recorded powers and
+applied so that a result can be reproduced from the recorded statistic and
 weight norms.
 
 Each frame is decided by an exact integer fine-bin comparison
 (`fine_decision.py`). It has three versions, and "Decision status" below gives
 where each one runs. Under v3 the detector writes the statistic, and the
-consumer decides. The frame ratio and the positive-excess flag are
-measurements and diagnostics. The weight norms set a normalization by the
-ratio of expected powers, which differs from the exact expectation of a noisy
-ratio.
+consumer decides. The weight norms set a noise-only level by the ratio of
+expected powers, which differs from the exact expectation of a noisy ratio.
 
 ## Detector geometry
 
@@ -38,112 +36,30 @@ for each weight term `n` (target, lower reference, and upper reference) and
 detector row `m`. Then the exact fine power spectrum `S[n, f]` of each term is
 formed. It is the frozen fixed-point 256-point transform (`fxfft256_v1`) of the
 128 projections of each stream, squared and summed over streams (see
-"Time-coherent fine reduction" below). The three frame powers are defined from
-that spectrum:
+"Time-coherent fine reduction" below). Every decision is formed from these
+exact `uint64` fine powers. Kernel core 5.0.0 removed the frame powers
+`P_n = sum_f S[n, f]` and the coarse ratio `2 P_target / (P_ref_lower +
+P_ref_upper)` formed from them, since no decision used them.
+
+## Noise-only level of the weights
+
+Under the null hypothesis (`H0`), the local spectrum contains no pilot excess
+and is treated as flat across the three detector terms. Because the steering
+vectors are quantized to int4, their squared norms are not exactly equal.
+Therefore, in each fine bin,
 
 ```text
-P_target    = sum_f S[target, f]
-P_ref_lower = sum_f S[ref_lower, f]
-P_ref_upper = sum_f S[ref_upper, f]
-P_ref_sum   = P_ref_lower + P_ref_upper
-```
-
-as exact `uint64` sums over the 256 fine bins. Every power is summed over
-streams, windows, and bins before a ratio is formed. An average of per-row or
-per-bin power ratios would give a different statistic from the specified
-detector.
-
-In kernel cores before 3.0.0, the frame powers were a second sum, of
-`|z[n, m]|^2` over detector rows. The schema v5 products of record carry that
-row-domain sum in `p_*_u64`, and readers replace it by the sums of the stored
-`fine_power_u64`. With an exact transform of length
-`L_F = 256`, the two definitions would differ by the factor `L_F` in every
-term, and the factor would cancel in every ratio. The rounded fixed-point
-transform, however, does not conserve energy exactly, so the two definitions
-agree only up to that rounding. At deployed amplitudes, the archive frames
-differ by a median relative `2.75e-6` (p99 `1.65e-5`), and near-empty
-(small-amplitude) frames differ by up to about 2 percent.
-
-## Frame power ratio
-
-The detector compares the target frame power with the mean of the two
-reference frame powers:
-
-```text
-F = 2 * P_target / P_ref_sum
-```
-
-Equivalently,
-
-```text
-F = P_target / mean(P_ref_lower, P_ref_upper)
-```
-
-where the lower and upper powers are the frame powers defined above.
-The uncorrected one-bin pilot excess is
-
-```text
-rho = F - 1
-```
-
-When `P_ref_sum = 0`, the ratio is undefined. Products store `valid = 0` and
-NaN for the diagnostic ratios and dB transforms, and the binary decision forces
-`reject_mask = 0` on its own path. A numerical zero is never used in place of
-an invalid measurement.
-
-## Diagnostic positive-excess mask
-
-The archive diagnostic positive-excess path places its fixed mask threshold at the detector's own
-null-hypothesis (`H0`) zero point. Under `H0`, the local spectrum contains no
-pilot excess and is treated as flat across the three detector terms. Because
-the steering vectors are quantized to int4, their squared norms are not
-exactly equal. Therefore,
-
-```text
-E[P_term] = sigma^2 * ||w_term||^2
-2 E[P_target] / E[P_ref_sum] = null_power_ratio = 2 * target_norm_sq / reference_norm_sum_sq
+E[S_term] = sigma^2 * ||w_term||^2
+2 E[S_target] / E[S_ref_lower + S_ref_upper] = mu_0 = 2 * target_norm_sq / reference_norm_sum_sq
 ```
 
 Here, `target_norm_sq = ||w_target||^2` and
 `reference_norm_sum_sq = ||w_ref_lower||^2 + ||w_ref_upper||^2`. These are exact
-integer norms computed from the packed weights. By independent recomputation
-from the shipped manifest for ATSC channels 14 to 36, we find that
-`null_power_ratio` ranges from 0.9853298815 to 1.0111111111. A common
-threshold at `F = 1` would therefore place different channels on different
-sides of their own `H0` zero points.
-
-We compare with `null_power_ratio` using integer powers:
-
-```text
-valid = p_ref_sum != 0
-mask  = valid && (p_target * reference_norm_sum_sq > target_norm_sq * p_ref_sum)
-```
-
-This is the exact integer form of
-
-```text
-F > null_power_ratio
-```
-
-When `target_norm_sq : reference_norm_sum_sq = 1 : 2`, the comparison reduces to
-the plain `F > 1` rule, `p_target > (p_ref_sum >> 1)`. Products made under that
-rule record it in `mask_rule`.
-
-The corrected pilot excess is
-
-```text
-rho_corrected = F / null_power_ratio - 1
-```
-
-and is stored per frame as `normalized_pilot_excess`. The comparison is
-applied on the host in exact integer arithmetic from the uint64 frame powers.
-The runtime bundle records it as the rational half-threshold
-`half_num : half_den = target_norm_sq : reference_norm_sum_sq`. It is applied
-on the host because `P_target * half_den` does not fit `uint64` at the
-fine-sum scale.
-
-Masked frames are dropped from the before and after averages and are never
-replaced with zeros.
+integer norms computed from the packed weights, and the runtime bundle records
+them with `null_power_ratio = mu_0` for each channel. By independent
+recomputation from the shipped manifest for ATSC channels 14 to 36, we find
+that `mu_0` ranges from 0.9853298815 to 1.0111111111. A fixed word is set
+relative to the channel's own `mu_0` (`fixed_word.py`).
 
 ## Time-coherent fine reduction
 
@@ -162,17 +78,12 @@ the result is summed incoherently over streams:
 ```text
 S[n, b] = sum_streams |fxfft256(z[n, stream, :])[b]|^2      (exact uint64)
 F2[b]   = 2 * S_target[b] / (S_ref_lower[b] + S_ref_upper[b])
-P[n]    = sum_b S[n, b]                                      (frame power)
 ```
 
 The reduction is coherent in time over one frame and incoherent over streams
-and frames. The frame powers of the previous sections are the all-bin sums of
-the same `S`, so the coarse ratio and the fine statistic come from one
-spectrum, with no second power path. For the fused entry points, `P[n]` is
-reduced on the device, and for the staged `PilotProxy_Compute_FinePowers_U64`
-output it is summed on the host. Both must equal
-`fxfft.fine_power_fx(z).sum(axis=-1)` exactly, and this equality is the gate
-(`tests/kernel`).
+and frames. The fine powers of the fused entry points and of the staged
+`PilotProxy_Compute_FinePowers_U64` must equal `fxfft.fine_power_fx(z)`
+exactly, and this equality is the gate (`tests/kernel`).
 
 The float prototype `fine_reduction.fine_reduce` uses `numpy.fft` or
 `cupy.fft` instead of the fixed-point transform. Its float Parseval identity
@@ -186,7 +97,7 @@ The decision paths in the repository have different operational status:
 - The floating-point fine reduction is a measurement and makes no decision.
   The archive products of earlier releases and their post-processing are no
   longer read here.
-- Kernel core 4.2.1 implements three exact integer fine decisions, each with
+- Kernel core 5.0.0 implements three exact integer fine decisions, each with
   bit-equality tests against its Python reference in `fine_decision.py`. Fine
   decisions v1 and v2 test the designated bins
   `anchor_bin +/- designated_half_width` against a ranked reference over the
@@ -204,7 +115,7 @@ The decision paths in the repository have different operational status:
   It is computed from the checked power limit of the forecast, the coupling,
   the pilot passband factor, the null level of the weights and the detector
   geometry (`fixed_word.py`, [FIXED_WORD.md](FIXED_WORD.md)). No word is set
-  from measured frame powers. Setting a word from data is future work.
+  from measured data. Setting a word from data is future work.
   Kotekan's `DtvRfiMask` applies `power_limit_multiplier_q16` where an older
   bundle carries one (`fine_decision.v3_word`), and `cfar_multiplier_q16`
   otherwise.
@@ -221,26 +132,24 @@ channels are bound and the receiver integration selects it.
 
 ## Dynamic range and frequency capture
 
-The mask remains useful after the reported dB quantities have reached their
-effective ceilings. We independently recomputed the following bounds from
+The mask remains useful after the target-to-reference response has reached its
+ceiling. We independently recomputed the following bounds from
 the shipped packed weights and a pure-tone response.
 
 Pilot power that enters a reference term through the quantized int4 weights,
-known as weight crosstalk, limits the reported local-reference power ratio to
+known as weight crosstalk, limits the target-to-reference response ratio to
 between `+39.055` and `+62.136` dB over ATSC channels 14 to 36. The crosstalk of
 an individual reference term is between `-68.244` and `-36.730` dB relative to
 the target term and depends on the channel.
 
 A transmitter offset `df` from the nominal pilot places power in the
 references at exactly `+/-2` fine bins. At `|df| = 300 Hz`, this effect limits
-the reported local-reference power ratio to about `+25` to `+28` dB for the
+the target-to-reference response ratio to about `+25` to `+28` dB for the
 shipped weights. The exact value depends on the channel and the sign of the
 offset and is independent of additional pilot power.
 
-Both ceilings are far above `null_power_ratio`, so they do not change the
-positive-excess decision for a strong pilot. For sufficiently strong, offset
-transmitters, however, `pilot_excess_db` and `estimated_data_shelf_snr_db`
-should be read as lower bounds.
+Both ceilings are far above `mu_0`, so they do not change the decision for a
+strong pilot.
 
 For a rectangular `K`-sample window, the target-term capture factor is
 `sinc^2(df / 3051.7578125 Hz)`, where

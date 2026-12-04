@@ -1,22 +1,12 @@
 #!/usr/bin/env python3
 # coding=utf-8
 """
-Pure-NumPy reference implementation for the local-reference power ratio kernel.
+Pure-NumPy reference implementation for the local-reference detector kernel.
 
-In kernel core 3.0.0, the packed samples and weights are first reduced to
-exact int32 matched-filter row projections ``z[n, m]``. These projections are
-passed through the frozen fxfft256 to give the fine power spectra
-``S[n, f]``, summed over streams. Each frame power is then
-``P[n] = sum_f S[n, f]``, and the ratio is
-``R_coarse = 2 P[0] / (P[1] + P[2])``. Since the packed references below
-compute this chain exactly in integers, a CPU-only sweep has the kernel's
-semantics.
-
-The float reference (:func:`coarse_power_ratio_cpu_reference`) works on
-unquantized complex rows, where the fixed-point transform does not apply. It
-is the float prototype of the same ratio, and ``sum_m |z[n, m]|^2`` is used
-for each term. Under an exact transform of length ``L_F``, every term is
-scaled by ``L_F``, so the ratio is the same.
+The packed samples and weights are reduced to exact int32 matched-filter row
+projections ``z[n, m]``, which the frozen fxfft256 turns into the fine power
+spectra ``S[n, f]``, summed over streams. The packed references below compute
+this chain exactly in integers, so a CPU-only sweep has the kernel's semantics.
 """
 
 from __future__ import annotations
@@ -32,8 +22,7 @@ REFERENCE_WEIGHT_TERMS = 3
 REFERENCE_TARGET_TERM_INDEX = 0
 REFERENCE_LOWER_TERM_INDEX = 1
 REFERENCE_UPPER_TERM_INDEX = 2
-COARSE_POWER_RATIO_SCALE = 2.0
-FRAME_POWER_WINDOWS_PER_STREAM = 128  # the frozen fxfft256 input length
+FINE_WINDOWS_PER_STREAM = 128  # the frozen fxfft256 input length
 
 
 def packed_dtype_for_component_bits(bits: int) -> np.dtype:
@@ -100,97 +89,38 @@ def unpack_packed_complex(
     return real.astype(dtype) + 1j * imag.astype(dtype)  # type: ignore[arg-type]
 
 
-def coarse_power_ratio_cpu_reference(
-    samples: np.ndarray,
-    weights: np.ndarray,
-) -> tuple[float, np.ndarray]:
-    """Return the float prototype of the local-reference power ratio.
-
-    Returns ``(R, sums)`` with ``sums[n] = sum_m |x_m . conj(w_n)|^2`` in
-    float64 over any number of rows. These are row-domain sums, and the
-    kernel's frame powers are the all-bin sums of the fixed-point fine
-    spectra (:func:`frame_powers_cpu_reference_packed`). Under an exact
-    transform, every term is scaled by the same ``L_F``, so ``R`` differs
-    from the kernel's ratio only by the rounding of the fixed-point
-    transform.
-    """
-    if samples.ndim != 2:
-        raise ValueError(f"samples must be 2D (M, K). Got shape {samples.shape}.")
-    if weights.ndim != 2:
-        raise ValueError(f"weights must be 2D (N, K). Got shape {weights.shape}.")
-    if weights.shape[0] != REFERENCE_WEIGHT_TERMS:
-        raise ValueError("weights must have N=3 (target, ref+, ref-).")
-    if samples.shape[1] != weights.shape[1]:
-        raise ValueError("samples K dimension must match weights K dimension.")
-
-    dots = samples @ np.conjugate(weights).T
-    power = np.abs(dots) ** 2
-    sums = np.sum(power, axis=0)
-    denom = float(sums[REFERENCE_LOWER_TERM_INDEX] + sums[REFERENCE_UPPER_TERM_INDEX])
-    eps = np.finfo(np.float64).tiny
-    if denom <= eps:
-        return 0.0, sums
-    power_ratio = float(
-        COARSE_POWER_RATIO_SCALE * sums[REFERENCE_TARGET_TERM_INDEX] / denom
-    )
-    return power_ratio, sums
-
-
-def frame_powers_cpu_reference_packed(
+def fine_powers_cpu_reference_packed(
     packed_samples: np.ndarray,
     packed_weights: np.ndarray,
     bits: int,
 ) -> np.ndarray:
-    """Return the kernel's exact frame powers from packed samples and weights.
+    """Return the kernel's exact fine powers from packed samples and weights.
 
-    The frame power ``P[n] = sum_f S[n, f]`` is formed by passing the exact
-    row projections (:func:`matched_filter_row_projections_cpu_reference_packed`)
-    through the frozen fxfft256
-    (:func:`pilot_proxy.fine_reduction.frame_powers_from_fine_u64`) and
-    summing over bins. Returns ``uint64[3]``. As in the kernel entry point,
-    the stream count is ``rows // 128``, and a row count that is not a whole
+    The exact row projections
+    (:func:`matched_filter_row_projections_cpu_reference_packed`) go through
+    the frozen fxfft256 (:func:`pilot_proxy.fxfft.fine_power_fx`), summed over
+    streams. Returns ``uint64[3, 256]``. As in the kernel entry point, the
+    stream count is ``rows // 128``, and a row count that is not a whole
     number of 128-window streams raises ValueError.
     """
-    from pilot_proxy.fine_reduction import frame_powers_from_fine_u64
+    from pilot_proxy.fxfft import fine_power_fx
 
     rows = int(np.asarray(packed_samples).shape[0]) if np.ndim(packed_samples) == 2 else -1
-    if rows <= 0 or rows % FRAME_POWER_WINDOWS_PER_STREAM != 0:
+    if rows <= 0 or rows % FINE_WINDOWS_PER_STREAM != 0:
         raise ValueError(
-            "frame powers are defined over whole 128-window streams: the "
+            "fine powers are defined over whole 128-window streams: the "
             f"packed row count ({rows}) must be a positive multiple of "
-            f"{FRAME_POWER_WINDOWS_PER_STREAM}."
+            f"{FINE_WINDOWS_PER_STREAM}."
         )
     projections = matched_filter_row_projections_cpu_reference_packed(
         packed_samples, packed_weights, bits
     )
-    return frame_powers_from_fine_u64(
+    return fine_power_fx(
         projections.astype(np.int64),
-        num_streams=rows // FRAME_POWER_WINDOWS_PER_STREAM,
-        windows_per_stream=FRAME_POWER_WINDOWS_PER_STREAM,
+        num_streams=rows // FINE_WINDOWS_PER_STREAM,
+        windows_per_stream=FINE_WINDOWS_PER_STREAM,
         num_weight_terms=REFERENCE_WEIGHT_TERMS,
     )
-
-
-def coarse_power_ratio_cpu_reference_packed(
-    packed_samples: np.ndarray,
-    packed_weights: np.ndarray,
-    bits: int,
-) -> tuple[float, np.ndarray]:
-    """Return the kernel's local-reference power ratio from packed integers.
-
-    Returns ``(R, powers)`` where ``powers`` are the exact ``uint64[3]`` frame
-    powers of :func:`frame_powers_cpu_reference_packed` (the all-bin sums of
-    the fixed-point fine spectra) and ``R = 2 P[0] / (P[1] + P[2])`` in
-    float64 (0.0 when the reference power is zero).
-    """
-    powers = frame_powers_cpu_reference_packed(packed_samples, packed_weights, bits)
-    denom = int(powers[REFERENCE_LOWER_TERM_INDEX]) + int(powers[REFERENCE_UPPER_TERM_INDEX])
-    if denom == 0:
-        return 0.0, powers
-    power_ratio = float(
-        COARSE_POWER_RATIO_SCALE * float(powers[REFERENCE_TARGET_TERM_INDEX]) / float(denom)
-    )
-    return power_ratio, powers
 
 
 def matched_filter_row_projections_cpu_reference_packed(

@@ -194,7 +194,7 @@ def test_detector_core_rejects_reference_offset_input() -> None:
 
 def test_detector_core_rejects_omitted_contract_field() -> None:
     raw = _read_json(DETECTOR_CORE_PATH)
-    del raw["kernel_contract"]["coarse_power_ratio_definition"]
+    del raw["kernel_contract"]["power_accumulator"]
 
     with pytest.raises(ValueError, match="missing required fields"):
         DetectorCoreProfile.from_dict(raw)

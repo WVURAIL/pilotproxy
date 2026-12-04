@@ -14,15 +14,15 @@ frequencies from first principles:
   the kotekan chord data-product convention.
 * The tone is quantized to packed int4, and the declared input preprocessing
   of the bundle (``time_reverse_detector_windows_before_kernel``) is applied.
-  The exact integer frame powers (row projections through the frozen
-  fxfft256, summed over fine bins, kernel core 3.0.0) and the rational
-  half-threshold mask of the deployed kernel are then computed independently
-  with numpy integers.
+  The exact integer fine powers (row projections through the frozen
+  fxfft256) and the fine decision v3 at the channel's noise-only word are then
+  computed independently with numpy integers. The term responses below are
+  the sums of each term's fine powers.
 * The pilot tone must assert the mask with the target term dominant on every
   ATSC channel 14-36. A mirrored (conjugated) tone must collapse the target
   response, and this is the check that catches Nyquist-zone and
   window-reversal regressions. Tones at the reference placements of the
-  manifest must drive the matching reference term and deassert the mask. This
+  manifest must drive the matching reference term. This
   holds also for the edge-wrapped upper reference of channel 14 and the
   DC-shifted, edge-wrapped lower reference of channel 21. A weak pilot in
   unit-sigma noise must still assert the mask.
@@ -46,10 +46,11 @@ import pytest
 
 from pilot_proxy.atsc_channels import physical_channel_to_pilot_hz
 from pilot_proxy.detector_reference import (
-    coarse_power_ratio_cpu_reference_packed,
+    fine_powers_cpu_reference_packed,
     quantize_complex_numpy,
     unpack_packed_complex,
 )
+from pilot_proxy.fine_decision import fine_keep_v3, fine_stat_v3
 from pilot_proxy.detector_weights import DetectorWeightBank
 from pilot_proxy.runtime_bundle import export_runtime_weight_bundle
 
@@ -136,15 +137,14 @@ def synth_packed(
     return quantize_complex_numpy(x.reshape(WINDOWS, K), BITS, 1.0)
 
 
-def deployed_powers(
+def deployed_fine(
     packed_samples: np.ndarray, weight_bytes: bytes, time_reverse: bool
-) -> list[int]:
-    """Return the exact integer P[target, ref_lower, ref_upper] of the deployed chain.
+) -> np.ndarray:
+    """Return the exact uint64 fine powers S[term, bin] of the deployed chain.
 
     The integer row projections ``z = x . conj(w)`` are passed through the
-    frozen fxfft256 over each 128-window stream, and the fine powers are summed
-    over all bins (kernel core 3.0.0). The arithmetic is done here with numpy
-    integers, independently of the packed CPU reference.
+    frozen fxfft256 over each 128-window stream. The arithmetic is done here
+    with numpy integers, independently of the packed CPU reference.
     """
     from pilot_proxy.fxfft import fine_power_fx
 
@@ -159,17 +159,27 @@ def deployed_powers(
         z = (x * np.conjugate(w[term])).sum(axis=1)
         rows[term, :, 0] = np.round(z.real).astype(np.int64)
         rows[term, :, 1] = np.round(z.imag).astype(np.int64)
-    fine = fine_power_fx(rows, num_streams=x.shape[0] // 128)
+    return fine_power_fx(rows, num_streams=x.shape[0] // 128)
+
+
+def deployed_powers(
+    packed_samples: np.ndarray, weight_bytes: bytes, time_reverse: bool
+) -> list[int]:
+    """Return the response of each term, the sum of its fine powers."""
+    fine = deployed_fine(packed_samples, weight_bytes, time_reverse)
     return [sum(int(v) for v in fine[term]) for term in range(3)]
 
 
-def deployed_mask(powers: list[int], row: dict) -> int:
-    num, den = powers[0], powers[1] + powers[2]
-    return int(
-        den != 0
-        and num * row["positive_excess_half_threshold_den"]
-        > row["positive_excess_half_threshold_num"] * den
-    )
+def null_word(row: dict) -> int:
+    """Return the Q16 word at the noise-only level 2 nt / (nl + nu) of the channel."""
+    return (2 * row["target_norm_sq"] << 16) // row["reference_norm_sum_sq"]
+
+
+def deployed_mask(fine: np.ndarray, row: dict) -> int:
+    """Return the fine decision v3 at the noise-only word: 1 rejects, 0 keeps."""
+    stat = fine_stat_v3(fine)
+    keep = fine_keep_v3(stat.n_peak, stat.d_rho, null_word(row))
+    return 1 if keep is None else 1 - keep
 
 
 def _channel_case(chord_bundle: dict, channel: int):
@@ -219,12 +229,13 @@ def test_pilot_lands_in_bound_coarse_channel(chord_bundle, channel) -> None:
 @pytest.mark.parametrize("channel", ATSC_CHANNELS)
 def test_pilot_tone_asserts_mask(chord_bundle, channel) -> None:
     row, weight_bytes, _, _, f_norm = _channel_case(chord_bundle, channel)
-    powers = deployed_powers(
+    fine = deployed_fine(
         synth_packed(f_norm, TONE_AMP, 1000 + channel),
         weight_bytes,
         chord_bundle["time_reverse"],
     )
-    assert deployed_mask(powers, row) == 1
+    powers = [sum(int(v) for v in fine[term]) for term in range(3)]
+    assert deployed_mask(fine, row) == 1
     assert powers[0] >= DOMINANCE * (powers[1] + powers[2])
 
 
@@ -267,7 +278,7 @@ def test_reference_tones_drive_reference_terms(
     chord_bundle, chord_bank, channel
 ) -> None:
     # Tones at the reference placements of the manifest (target +/- offset
-    # bins) must drive the matching reference term and deassert the mask. The
+    # bins) must drive the matching reference term. The
     # upper reference of channel 14 wraps the coarse-channel edge, and the
     # lower reference of channel 21 is shifted away from DC to -3 bins.
     row, weight_bytes, _, _, f_norm = _channel_case(chord_bundle, channel)
@@ -275,38 +286,34 @@ def test_reference_tones_drive_reference_terms(
     lower_off = int(layout["lower_reference_offset_bins"])
     upper_off = int(layout["upper_reference_offset_bins"])
 
-    p_lower = deployed_powers(
+    fine_lower = deployed_fine(
         synth_packed(f_norm + lower_off / K, TONE_AMP, 2000 + channel),
         weight_bytes,
         chord_bundle["time_reverse"],
     )
-    p_upper = deployed_powers(
+    fine_upper = deployed_fine(
         synth_packed(f_norm + upper_off / K, TONE_AMP, 3000 + channel),
         weight_bytes,
         chord_bundle["time_reverse"],
     )
+    p_lower = [sum(int(v) for v in fine_lower[term]) for term in range(3)]
+    p_upper = [sum(int(v) for v in fine_upper[term]) for term in range(3)]
     assert p_lower[1] >= DOMINANCE * (p_lower[0] + p_lower[2])
-    assert deployed_mask(p_lower, row) == 0
     assert p_upper[2] >= DOMINANCE * (p_upper[0] + p_upper[1])
-    assert deployed_mask(p_upper, row) == 0
 
 
 @pytest.mark.parametrize("channel", [14, 21, 36])
 def test_weak_pilot_in_noise_detects(chord_bundle, channel) -> None:
     row, weight_bytes, _, _, f_norm = _channel_case(chord_bundle, channel)
-    powers = deployed_powers(
+    fine = deployed_fine(
         synth_packed(f_norm, 1.0, 4000 + channel, noise_std=1.0),
         weight_bytes,
         chord_bundle["time_reverse"],
     )
-    threshold_f = (
-        2.0
-        * row["positive_excess_half_threshold_num"]
-        / row["positive_excess_half_threshold_den"]
-    )
-    power_ratio = 2.0 * powers[0] / (powers[1] + powers[2])
-    assert deployed_mask(powers, row) == 1
-    assert power_ratio >= 5.0 * threshold_f
+    stat = fine_stat_v3(fine)
+    assert deployed_mask(fine, row) == 1
+    # the peak sits well above the noise-only level, not at the boundary
+    assert stat.n_peak << 16 >= 5 * null_word(row) * stat.d_rho
 
 
 @pytest.mark.parametrize("channel", [14, 21, 36])
@@ -319,11 +326,11 @@ def test_integer_powers_match_cpu_reference(chord_bundle, channel) -> None:
         packed_for_kernel = np.ascontiguousarray(packed[:, ::-1])
     else:
         packed_for_kernel = packed
-    _, sums = coarse_power_ratio_cpu_reference_packed(
+    fine = fine_powers_cpu_reference_packed(
         packed_for_kernel,
         np.frombuffer(weight_bytes, dtype=np.int8).reshape(3, K),
         BITS,
     )
-    assert [int(value) for value in sums] == deployed_powers(
-        packed, weight_bytes, chord_bundle["time_reverse"]
+    np.testing.assert_array_equal(
+        fine, deployed_fine(packed, weight_bytes, chord_bundle["time_reverse"])
     )

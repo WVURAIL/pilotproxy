@@ -15,13 +15,10 @@ import numpy as np
 from pilot_proxy.detector_constants import (
     DEFAULT_DETECTOR_WINDOW_SAMPLES,
     DOT_PRODUCT_COMPONENT_ACCUMULATOR_BITS_TARGET,
-    LOCKED_COARSE_POWER_RATIO_DEFINITION,
-    LOCKED_HOST_MASKING_POLICY,
     LOCKED_INPUT_FORMAT,
     LOCKED_NUM_WEIGHT_TERMS,
     LOCKED_PACKED_COMPLEX_BITS,
     LOCKED_POWER_ACCUMULATOR,
-    LOCKED_RAW_PILOT_EXCESS_DEFINITION,
     LOCKED_REFERENCE_OFFSET_BINS,
     LOCKED_SAMPLE_BITS_PER_COMPONENT,
     LOCKED_SKIPPED_GUARD_BINS,
@@ -47,10 +44,6 @@ _KERNEL_CONTRACT_FIELDS = frozenset(
         "sample_bits_per_component",
         "input_format",
         "power_accumulator",
-        "coarse_power_ratio_definition",
-        "raw_pilot_excess_definition",
-        "host_masking_policy",
-        "per_frequency_threshold",
     }
 )
 _FIXED_POINT_LIMIT_FIELDS = frozenset(
@@ -115,12 +108,6 @@ def _exact_integer(value: object, *, field: str) -> int:
         raise TypeError(f"{field} must be an integer.") from exc
 
 
-def _require_bool(value: Any, field_name: str) -> bool:
-    if not isinstance(value, bool):
-        raise ValueError(f"{field_name} must be a boolean.")
-    return value
-
-
 @dataclass(frozen=True)
 class DetectorCoreProfile:
     """File-backed description of the exact CUDA detector core contract."""
@@ -135,10 +122,6 @@ class DetectorCoreProfile:
     sample_bits_per_component: int
     input_format: str
     power_accumulator: str
-    coarse_power_ratio_definition: str
-    raw_pilot_excess_definition: str
-    host_masking_policy: str
-    per_frequency_threshold: bool
     fixed_point_limits: dict[str, int]
 
     def __post_init__(self) -> None:
@@ -212,29 +195,6 @@ class DetectorCoreProfile:
             raise ValueError(
                 f"power_accumulator must be {LOCKED_POWER_ACCUMULATOR!r}."
             )
-        if (
-            self.coarse_power_ratio_definition
-            != LOCKED_COARSE_POWER_RATIO_DEFINITION
-        ):
-            raise ValueError(
-                "coarse_power_ratio_definition must be "
-                f"{LOCKED_COARSE_POWER_RATIO_DEFINITION!r}."
-            )
-        if (
-            self.raw_pilot_excess_definition
-            != LOCKED_RAW_PILOT_EXCESS_DEFINITION
-        ):
-            raise ValueError(
-                "raw_pilot_excess_definition must be "
-                f"{LOCKED_RAW_PILOT_EXCESS_DEFINITION!r}."
-            )
-        if self.host_masking_policy != LOCKED_HOST_MASKING_POLICY:
-            raise ValueError(
-                "host_masking_policy must be "
-                f"{LOCKED_HOST_MASKING_POLICY!r}."
-            )
-        if self.per_frequency_threshold is not False:
-            raise ValueError("per_frequency_threshold must be false.")
         limits = {
             str(key): _exact_integer(value, field=f"fixed_point_limits.{key}")
             for key, value in self.fixed_point_limits.items()
@@ -334,22 +294,6 @@ class DetectorCoreProfile:
                 kernel_contract["power_accumulator"],
                 "kernel_contract.power_accumulator",
             ),
-            coarse_power_ratio_definition=_require_nonempty_str(
-                kernel_contract["coarse_power_ratio_definition"],
-                "kernel_contract.coarse_power_ratio_definition",
-            ),
-            raw_pilot_excess_definition=_require_nonempty_str(
-                kernel_contract["raw_pilot_excess_definition"],
-                "kernel_contract.raw_pilot_excess_definition",
-            ),
-            host_masking_policy=_require_nonempty_str(
-                kernel_contract["host_masking_policy"],
-                "kernel_contract.host_masking_policy",
-            ),
-            per_frequency_threshold=_require_bool(
-                kernel_contract["per_frequency_threshold"],
-                "kernel_contract.per_frequency_threshold",
-            ),
             fixed_point_limits={
                 key: _require_int(
                     fixed_point_limits[key],
@@ -379,14 +323,6 @@ class DetectorCoreProfile:
                 "sample_bits_per_component": int(self.sample_bits_per_component),
                 "input_format": self.input_format,
                 "power_accumulator": self.power_accumulator,
-                "coarse_power_ratio_definition": (
-                    self.coarse_power_ratio_definition
-                ),
-                "raw_pilot_excess_definition": (
-                    self.raw_pilot_excess_definition
-                ),
-                "host_masking_policy": self.host_masking_policy,
-                "per_frequency_threshold": bool(self.per_frequency_threshold),
             },
             "fixed_point_limits": dict(self.fixed_point_limits),
         }

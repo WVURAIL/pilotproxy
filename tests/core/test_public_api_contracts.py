@@ -9,7 +9,6 @@ import pytest
 from pilot_proxy.config.frequency_plan import frequency_plan_from_mapping
 from pilot_proxy.config.instrument import instrument_readiness
 from pilot_proxy.detector_weights import DetectorWeightBank
-from pilot_proxy.dtv_units import coarse_power_ratio_to_db, power_terms_to_coarse_power_ratio
 from pilot_proxy.fine_reduction import fine_reduce
 from pilot_proxy.integration.detector_core import DetectorCoreProfile
 from pilot_proxy.integration.receiver_profile import (
@@ -152,17 +151,6 @@ def test_public_kernel_metadata_matches_loaded_weight_dimensions(packed, integer
     }
 
 
-def test_raw_power_ratio_db_preserves_units_shape_and_undefined_values():
-    ratio = power_terms_to_coarse_power_ratio(np.array([1, 100, 10_000]), 200)
-    np.testing.assert_allclose(coarse_power_ratio_to_db(ratio), [-20, 0, 20], rtol=0, atol=1e-14)
-    value = coarse_power_ratio_to_db(0.001)
-    assert isinstance(value, float) and value == -30
-    values = coarse_power_ratio_to_db([[0.0, -1.0], [np.nan, np.inf]])
-    assert values.shape == (2, 2)
-    assert np.isnan(values[0]).all() and np.isnan(values[1, 0])
-    assert np.isposinf(values[1, 1])
-
-
 def test_rate_and_fine_bin_properties_match_actual_output_geometry():
     spec = ReferenceChannelizerSpec(n_tap=2, n_sample=32, adc_sample_rate_hz=3200,
                                    band_lower_hz=0, num_channels=16)
@@ -182,7 +170,6 @@ def test_rate_and_fine_bin_properties_match_actual_output_geometry():
     rows[:, ::4, 0] = np.array([3, 1, 2])[:, None]
     reduced = fine_reduce(rows, num_streams=3, windows_per_stream=4, pad_factor=2)
     assert reduced.num_bins == 8
-    np.testing.assert_array_equal(reduced.coarse_power_by_term, [27, 3, 12])
     np.testing.assert_array_equal(reduced.fine_power, np.tile([[27], [3], [12]], (1, 8)))
     np.testing.assert_array_equal(reduced.fine_power.sum(axis=1) / reduced.num_bins, [27, 3, 12])
     np.testing.assert_allclose(reduced.fine_power_ratio, 3.6, rtol=1e-7)

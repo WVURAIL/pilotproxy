@@ -201,7 +201,7 @@ A bin with \(S_l[b]+S_u[b]=0\) has no ratio, and in version 1 of the test it can
 
 \subsection{Decision}
 
-The current test is fine decision v3, \code{fine_decision_v3} (kernel core 4.2.1). The kernel makes no decision. For each block and bound channel it publishes the pair \([n_{\mathrm{peak}},d_\rho]\):
+The current test is fine decision v3, \code{fine_decision_v3} (kernel core 5.0.0). The kernel makes no decision. For each block and bound channel it publishes the pair \([n_{\mathrm{peak}},d_\rho]\):
 \begin{equation}
   n_{\mathrm{peak}}=\max_{0\le b<256} 2\,S_t[b],
   \qquad
@@ -418,8 +418,8 @@ This file is the one an operator reads most. It holds the receiver binding and t
 \pfield{weight_bank_offset_bytes} & Byte offset of the profile in \code{weights.bin}. Offsets must be contiguous from 0, in file order. & \yes\\ \hline
 \pfield{weight_bank_nbytes} & Bytes of the profile: \(3K\), 384 on CHIME and 192 on the Pathfinder. Must match the compiled core. & \yes\\ \hline
 \pfield{target_norm_sq}, \pfield{reference_norm_sum_sq} & Exact squared norms of the target weights and of the two reference weights summed. & \no\\ \hline
-\pfield{null_power_ratio} & \(2\cdot\)\code{target_norm_sq}\(/\)\code{reference_norm_sum_sq}, the frame ratio expected from flat noise. & \no\\ \hline
-\pfield{positive_excess_half_threshold_num}, \pfield{positive_excess_half_threshold_den} & The same norms as a rational pair, for the coarse positive-excess rule of the archive products. & \no\\ \hline
+\pfield{null_power_ratio} & \(2\cdot\)\code{target_norm_sq}\(/\)\code{reference_norm_sum_sq}, the fine ratio expected from flat noise. & \no\\ \hline
+\pfield{positive_excess_half_threshold_num}, \pfield{positive_excess_half_threshold_den} & Only in bundles exported before kernel core 5.0.0: the same norms as a rational pair, for the retired coarse rule. When present they must equal the norms. & \no\\ \hline
 \pfield{reference_placement_status}, \pfield{placement_warnings} & How the reference cells were placed, for example \code{nominal} or \code{edge_wrapped}, and any warning text. & \no\\ \hline
 \pfield{fine_calibration} & The threshold of the channel (Table~\ref{tab:pp_fine}). & \yes\\ \hline
 \end{longtable}
@@ -488,15 +488,13 @@ The contract states the arithmetic the weights were made for. It does not depend
 \hline
 \textbf{Field} & \textbf{Meaning}\\ \hline
 \endhead
-\pfield{schema_version} & \code{pilotproxy_detector_contract_v2}.\\ \hline
+\pfield{schema_version} & \code{pilotproxy_detector_contract_v3}. A bundle exported before kernel core 5.0.0 has revision 2, which is still read.\\ \hline
 \pfield{detector_window_samples} & \(K\): 128 for CHIME, 64 for CHORD.\\ \hline
 \pfield{num_weight_terms} & 3 (locked).\\ \hline
 \pfield{reference_offset_bins}, \pfield{skipped_guard_bins} & 2 and 1 (locked): the reference cells sit two detector bins from the target, with one bin skipped between.\\ \hline
 \pfield{sample_bits_per_component}, \pfield{input_format} & 4 (locked) and \code{complex_int4_packed_int8}.\\ \hline
 \pfield{power_accumulator}, \pfield{power_accumulator_bits} & \code{uint64} and 64 (locked).\\ \hline
-\pfield{combine_mode} & \code{all_rows_summed_before_ratio}: powers are summed over all inputs before any ratio.\\ \hline
-\pfield{coarse_power_ratio_definition}, \pfield{all_rows_coarse_power_ratio_definition} & Text definitions of the frame ratio from the fine powers.\\ \hline
-\pfield{mask_rule}, \pfield{equivalent_mask_rule}, \pfield{mask_source}, \pfield{valid_rule}, \pfield{threshold_mode}, \pfield{per_frequency_threshold} & The coarse positive-excess rule of the archive products. The Kotekan mask comes from the fine decision in \code{pilot_profiles.json} instead.\\ \hline
+\pfield{combine_mode}, \pfield{coarse_power_ratio_definition}, \pfield{all_rows_coarse_power_ratio_definition}, \pfield{mask_rule}, \pfield{equivalent_mask_rule}, \pfield{mask_source}, \pfield{valid_rule}, \pfield{threshold_mode}, \pfield{per_frequency_threshold} & Revision 2 only, with the fixed values that release wrote: the retired coarse ratio and its positive-excess rule. The Kotekan mask comes from the fine decision in \code{pilot_profiles.json}.\\ \hline
 \pfield{weight_coordinate_system}, \pfield{input_coordinate_system}, \pfield{input_preprocessing} & As in \code{pilot_profiles.json}.\\ \hline
 \pfield{reference_placement_summary} & Counts and lists of channels with adaptive, edge-wrapped or DC-shifted reference cells.\\ \hline
 \end{longtable}
@@ -608,7 +606,7 @@ pilot-proxy fixed-words --inputs-dir projects/chime_atsc/fixed_word \
 
 \begin{table}[H]
 \centering
-\caption{Inputs of \code{fixed-words}, each keyed by channel. None is measured from frame powers.}
+\caption{Inputs of \code{fixed-words}, each keyed by channel. None is measured from the data.}
 \label{tab:wordinputs}
 \small
 \begin{tabularx}{\linewidth}{|L{0.24\linewidth}|Y|}

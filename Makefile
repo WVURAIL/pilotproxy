@@ -7,7 +7,7 @@ CUDA_LIB := cuda/libpilotproxy.so
 CACHED_CUDA_LIB := $(CUDA_CACHE_DIR)/libpilotproxy.so
 PYTHON_TEST_ENV := MPLBACKEND=Agg PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PILOT_PROXY_USE_TEX=0 PYTHONPATH=src
 
-.PHONY: build-kernel test-kernel test-python test-gpu test lint generate-atsc audit-atsc detect release-check commit-check code-only-cut release-clean freeze-check clean-cache clean docs docs-specs docs-specs-check
+.PHONY: build-kernel test-kernel test-python test-gpu test lint generate-atsc audit-atsc release-check commit-check code-only-cut release-clean freeze-check clean-cache clean docs docs-specs docs-specs-check
 
 build-kernel:
 	$(MAKE) -C cuda
@@ -107,10 +107,6 @@ audit-atsc:
 	PYTHONPATH=src $(PYTHON) -m pilot_proxy.testbench.audit_atsc_signal \
 	    --input-iq generated/atsc/atsc_8vsb_complex64.cfile \
 	    --fail-on-quality
-
-detect:
-	PYTHONPATH=src $(PYTHON) -m pilot_proxy.detect \
-	    --input-detector-matrix generated/detector_input/detector_matrix_i4.npy
 
 clean-cache:
 	rm -f $(CACHED_CUDA_LIB)

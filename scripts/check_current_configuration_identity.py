@@ -16,8 +16,6 @@ if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
 from pilot_proxy.detector_contract import (
-    ALL_ROWS_DETECTOR_POWER_RATIO_DEFINITION,
-    DETECTOR_POWER_RATIO_DEFINITION,
     WEIGHT_COORDINATE_POST_NYQUIST_ZONE,
     build_detector_contract,
 )
@@ -170,18 +168,8 @@ def main() -> int:
         ):
             errors.append("detector-core Python identity constant is inconsistent")
         core_doc = core.to_dict()["kernel_contract"]
-        if "statistic" in core_doc or "pilot_excess" in core_doc:
-            errors.append("detector-core contract retains ambiguous retired keys")
-        if core_doc.get("coarse_power_ratio_definition") != (
-            "R_coarse = 2 * sum_f S_target[f] / "
-            "(sum_f S_ref_lower[f] + sum_f S_ref_upper[f]); "
-            "S = fxfft256_v1 fine powers"
-        ):
-            errors.append("detector-core coarse power-ratio definition is incorrect")
-        if core_doc.get("raw_pilot_excess_definition") != (
-            "rho_raw = R_coarse - 1 (diagnostic only)"
-        ):
-            errors.append("detector-core raw pilot-excess definition is incorrect")
+        if any("statistic" in key or "excess" in key or "coarse" in key for key in core_doc):
+            errors.append("detector-core contract retains retired keys")
     except Exception as exc:
         errors.append(f"canonical detector-core profile failed to load: {exc}")
 
@@ -192,18 +180,10 @@ def main() -> int:
         num_weight_terms=3,
         weight_coordinate_system=WEIGHT_COORDINATE_POST_NYQUIST_ZONE,
     )
-    if public_contract.get("schema_version") != "pilotproxy_detector_contract_v2":
-        errors.append("public detector contract is not revision 2")
-    if "statistic" in public_contract or "all_rows_statistic" in public_contract:
-        errors.append("public detector contract retains ambiguous statistic keys")
-    if public_contract.get("coarse_power_ratio_definition") != (
-        DETECTOR_POWER_RATIO_DEFINITION
-    ):
-        errors.append("public coarse power-ratio definition is incorrect")
-    if public_contract.get("all_rows_coarse_power_ratio_definition") != (
-        ALL_ROWS_DETECTOR_POWER_RATIO_DEFINITION
-    ):
-        errors.append("public all-rows power-ratio definition is incorrect")
+    if public_contract.get("schema_version") != "pilotproxy_detector_contract_v3":
+        errors.append("public detector contract is not revision 3")
+    if any("statistic" in key or "coarse" in key or "mask" in key for key in public_contract):
+        errors.append("public detector contract retains retired keys")
 
     profiles: dict[str, object] = {}
     profile_dir = ROOT / "configs" / "receiver_profiles"

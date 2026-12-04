@@ -33,7 +33,7 @@ Fixed on 2026-12-03 and not tuned on any outcome: detection probability 0.9, mar
 ## Inputs
 
 `tools/build_fixed_word_inputs.py` writes them into `projects/chime_atsc/fixed_word/` from the records of
-the archive study. None is measured from frame powers.
+the archive study. None is measured from the data.
 
 | File | Content | Changes when |
 | --- | --- | --- |

@@ -16,11 +16,11 @@ fixed integer row, every fixed fine bin, and every frame power are compared
 independently with NumPy. No finite-stream pool or modeled aggregate is used.
 
 The frame powers of each stage (``coarse_by_stage``) are the all-bin sums of
-that stage's fine powers, ``P_r = sum_f S_r[f]``, which is the kernel
-definition in core 3.0.0 and later. For the floating stages, the exact
-transform makes this sum equal to ``L_F * sum_m |z_m|^2``. For the fixed
-stage, it is the uint64 sum of the fixed-point fine powers, and the device's
-frame-power output must equal it.
+that stage's fine powers, ``P_r = sum_f S_r[f]``, formed on the host for the
+comparison of the fine statistic with the coarse ratio. The kernel does not
+form them. For the floating stages, the exact transform makes this sum equal
+to ``L_F * sum_m |z_m|^2``. For the fixed stage, it is the uint64 sum of the
+fixed-point fine powers.
 """
 
 from __future__ import annotations
@@ -38,7 +38,6 @@ from pilot_proxy.detector_reference import (
     unpack_packed_complex,
 )
 from pilot_proxy.fine_decision import fine_mask_decision, pack_bulk_mask
-from pilot_proxy.fine_reduction import frame_powers_from_fine_u64
 from pilot_proxy.fxfft import TWIDDLE_Q15, fine_power_fx
 from pilot_proxy.testbench.sensitivity_study import (
     STAGE_ATSC_FLOAT,
@@ -489,10 +488,8 @@ class FineValidationEngine:
         rows = self.streams * WINDOWS
         fixed_rows = cp.zeros((3, rows, 2), dtype=cp.int32)
         fixed_fine = cp.zeros((3, FINE_BINS), dtype=cp.uint64)
-        fixed_coarse = cp.zeros(3, dtype=cp.uint64)
         handle = self.kernel.create_raw(rows, packed.data.ptr)
         device_mask = None
-        device_frame_powers = False
         try:
             if selected_decision is not None:
                 d_mask = cp.zeros(1, dtype=cp.int32)
@@ -506,23 +503,19 @@ class FineValidationEngine:
                     selected_decision["multiplier_q16"],
                     fixed_fine.data.ptr,
                     d_mask.data.ptr,
-                    fixed_coarse.data.ptr,
                     fixed_rows.data.ptr,
                 )
                 cp.cuda.get_current_stream().synchronize()
                 device_mask = int(cp.asnumpy(d_mask)[0])
-                device_frame_powers = True
-                execution = "fused_fine_frame_power_device_q16_with_exact_row_tap"
+                execution = "fused_fine_device_q16_with_exact_row_tap"
             elif self.kernel.supports_fused_fine():
                 self.kernel.compute_fused_fine_u64(
                     handle,
                     self.packed_weights.ctypes.data,
                     fixed_fine.data.ptr,
-                    fixed_coarse.data.ptr,
                     fixed_rows.data.ptr,
                 )
-                device_frame_powers = True
-                execution = "fused_fine_frame_power_with_exact_row_tap"
+                execution = "fused_fine_with_exact_row_tap"
             else:
                 self.kernel.compute_row_projections_i32(
                     handle, self.packed_weights.ctypes.data, fixed_rows.data.ptr
@@ -530,22 +523,13 @@ class FineValidationEngine:
                 self.kernel.compute_fine_powers_u64(
                     fixed_rows.data.ptr, self.streams, WINDOWS, 1, fixed_fine.data.ptr
                 )
-                execution = "composed_exact_row_fine_frame_power"
+                execution = "composed_exact_row_fine"
             cp.cuda.get_current_stream().synchronize()
             fine[STAGE_FIXED_FLOAT_DECISION] = cp.asnumpy(fixed_fine)
-            # The frame powers are the exact uint64 all-bin sums of the fine
-            # powers. The fused entry points also reduce them on the device,
-            # and the two results must agree.
-            host_frame_powers = fine[STAGE_FIXED_FLOAT_DECISION].sum(
+            # the frame powers are the exact uint64 all-bin sums of the fine powers
+            coarse[STAGE_FIXED_FLOAT_DECISION] = fine[STAGE_FIXED_FLOAT_DECISION].sum(
                 axis=-1, dtype=np.uint64
             )
-            if device_frame_powers and not np.array_equal(
-                cp.asnumpy(fixed_coarse), host_frame_powers
-            ):
-                raise AssertionError(
-                    "device frame powers differ from the all-bin sums of the fine powers"
-                )
-            coarse[STAGE_FIXED_FLOAT_DECISION] = host_frame_powers
             fixed_float_projection = fixed_rows[..., 0].astype(
                 cp.float64
             ) + 1j * fixed_rows[..., 1].astype(cp.float64)
@@ -633,7 +617,7 @@ def audit_against_cpu(engine, result, *, rtol=2e-11, atol=1e-8):
     )
     np.testing.assert_array_equal(rows, data["integer_rows"])
     fixed_fine = fine_power_fx(rows, num_streams=engine.streams)
-    fixed_coarse = frame_powers_from_fine_u64(rows, num_streams=engine.streams)
+    fixed_coarse = fixed_fine.sum(axis=-1, dtype=np.uint64)
     np.testing.assert_array_equal(
         fixed_fine, result["powers_by_stage"][STAGE_FIXED_FLOAT_DECISION]
     )

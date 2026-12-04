@@ -37,7 +37,7 @@ def test_void_kernel_call_surfaces_last_error() -> None:
     wrapper._has_fused_fine_u64 = True
 
     with pytest.raises(RuntimeError, match="handle is null"):
-        wrapper.compute_fused_fine_u64(None, 1, 2, 3)
+        wrapper.compute_fused_fine_u64(None, 1, 2)
 
 
 _CORE_NAMES = {
@@ -59,7 +59,7 @@ def _report_version(major: int, minor: int = 0, patch: int = 0):
     return report
 
 
-def _setup_current_wrapper(monkeypatch, *, major: int = 4) -> SimpleNamespace:
+def _setup_current_wrapper(monkeypatch, *, major: int = 5) -> SimpleNamespace:
     lib = SimpleNamespace(**{name: _Function() for name in _CORE_NAMES})
     lib.PilotProxy_GetVersion = _Function(_report_version(major, 5 if major == 2 else 0))
     wrapper = object.__new__(PilotProxyKernel)
@@ -81,7 +81,7 @@ def test_setup_signatures_refuses_a_library_with_only_the_legacy_api(monkeypatch
         wrapper._setup_signatures()
 
 
-@pytest.mark.parametrize("major", [2, 3, 5])
+@pytest.mark.parametrize("major", [2, 3, 4])
 def test_setup_signatures_refuses_a_library_of_another_core_major(
     monkeypatch, major: int
 ) -> None:
@@ -103,11 +103,11 @@ def test_setup_signatures_marks_void_functions_as_void(monkeypatch) -> None:
 
 
 def test_setup_signatures_does_not_require_the_removed_coarse_entries(monkeypatch) -> None:
-    """A kernel core 3.0.0 library without the coarse entries loads.
+    """A kernel core 5.0.0 library without the coarse entries loads.
 
-    Core 3.0.0 has no float diagnostic or uint64 power entries. The handle
-    constructors take only the packed input and the geometry, with no float
-    output pointer.
+    Core 3.0.0 removed the float diagnostic and uint64 power entries, and core
+    5.0.0 the frame-power outputs. The handle constructors take only the
+    packed input and the geometry, with no float output pointer.
     """
     import ctypes
 
@@ -147,10 +147,10 @@ def test_support_outputs_use_additive_entry_point_in_declared_order():
     calls = []
     wrapper = _support_wrapper(lambda *args: calls.append(args))
     wrapper.compute_fused_fine_mask_with_support_u64(
-        None, 1, 62, 2, [0, 0, 0, 0], 4, 65536, 2, 3, 4, 5, 6, 7)
+        None, 1, 62, 2, [0, 0, 0, 0], 4, 65536, 2, 3, 4, 5, 6)
     assert wrapper.supports_fused_fine_mask_with_support()
     assert len(calls) == 1
-    assert calls[0][7:] == (2, 3, 4, 5, 6, 7)
+    assert calls[0][7:] == (2, 3, 4, 5, 6)
 
 
 @pytest.mark.parametrize("pointers", [(0, 5), (4, 0), (-1, 5), (4, True)])

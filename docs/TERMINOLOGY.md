@@ -6,11 +6,7 @@ to the equations below, and serialized names that differ are listed.
 | Quantity | Definition | Current implementation |
 |---|---|---|
 | Fine power `S_r[f]` | Fixed-point FFT power summed over inputs | `fine_power_u64` |
-| Frame power `P_r` | Sum over every fine bin | `product_contract.frame_powers_from_fine` |
-| Frame ratio `F` | `2 P_0 / (P_1 + P_2)` | `coarse_power_ratio` |
 | Flat-noise normalization `mu_0` | Target/reference integer weight-norm ratio | `null_power_ratio_from_weight_norms` |
-| Normalized ratio `Q` | `F / mu_0` | `normalized_coarse_power_ratio` |
-| Signed pilot excess `e` | `Q - 1` | `normalized_pilot_excess` |
 | Fine ratio `T[f]` | `2 S_0[f] / (S_1[f] + S_2[f])` | Reconstructed from exact fine powers |
 | Detection score `w` | Maximum marker ratio divided by bulk order statistic | `scores.required_eta_q16_by_rank` and `fine_decision` |
 | Rank `rho` | One-based bulk order statistic (v1, v2) | `rho`; C ABI `cfar_rank` is zero-based |
@@ -78,9 +74,10 @@ certified.
 | `deployed*` decision fields | Assigned conditional thresholds; not installed hardware |
 | `fine_score_z63` | Rank-63 fine score for the declared export geometry |
 
-Schema-v5 archives are read through their stored fine spectra, because the
-row-domain powers stored in v5 differ from the frame powers. Other frozen
-records keep their schemas and meanings.
+Kernel core 5.0.0 removed the frame power `P_r = sum_f S_r[f]`, the frame
+ratio `F = 2 P_0 / (P_1 + P_2)`, its normalization `Q = F / mu_0` and the
+pilot excess `e = Q - 1`. Frozen records that carry them keep their schemas
+and meanings.
 
 In RFIsher, the fitted damping variance is denoted `s_NL`, and `sigma_nl`
 denotes the physical damping length. The `_Pres` row stores a residual bias

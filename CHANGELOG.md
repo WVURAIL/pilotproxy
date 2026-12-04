@@ -5,6 +5,11 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- Fixed words bound the leakage of the kept frames: the word flags a pilot at the design shelf `x_d`, the
+  root of `x_d + B L(x_d) = x_tol` with `L` the leakage bound and the observing budget `B = 10` years
+  (`BUDGET_YEARS`), so every channel within budget keeps a mean shelf at or below `x_tol`. Word tables
+  (schema `pilotproxy-fixed-word-v3`) record `design_shelf`, `leakage` and `kept_shelf_bound`; the CHIME
+  words fall by at most 0.43% and equal the dissertation proposal's analytic words.
 - Kernel core 5.0.0: frame powers removed. No compute entry point takes `d_power_out`, and the
   reduction kernel, `pilotproxy_ref_powers_from_fine_u64` and the frame-power overflow bound are gone.
   Every decision reads the fine powers only. The coarse ratio goes with them: `pilot-proxy detect`,

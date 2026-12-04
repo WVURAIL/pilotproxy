@@ -1,5 +1,6 @@
 """The fixed operating word: tolerance, coupling and detector geometry, with no captures."""
 import math
+from pathlib import Path
 
 import pytest
 
@@ -7,13 +8,20 @@ from pilot_proxy import channel_table
 from pilot_proxy.fixed_word import (
     Q16,
     WORST_SCALLOP,
+    _word_at,
     bin_excess,
+    design_shelf,
     fixed_word,
     fixed_words,
+    keep_probability,
+    leakage,
     noise_flag_rate,
     second_test_shelf,
     tolerated_shelf,
+    words_from_inputs,
 )
+
+PROJECT_INPUTS = Path(__file__).resolve().parents[2] / "projects/chime_atsc/fixed_word"
 
 INPUTS = 2048
 # C_s of the CHIME receiver profile: 10^(11.3/10) * 3051.7578125 / 6e6
@@ -131,7 +139,7 @@ def test_noise_flag_rate_is_one_percent_near_the_model_quantile():
 
 @pytest.mark.parametrize("change", [dict(coupling=1.5), dict(coupling=0.0), dict(pilot_passband=-1.0),
                                     dict(power_limit=float("nan")), dict(detection_probability=0.3),
-                                    dict(margin_db=-1.0), dict(null_level=0.0)])
+                                    dict(margin_db=-1.0), dict(null_level=0.0), dict(budget_years=0.0)])
 def test_invalid_inputs_are_refused(change):
     with pytest.raises(ValueError):
         _word(**change)
@@ -158,3 +166,49 @@ def test_every_channel_needs_a_complete_second_test():
         fixed_words(second_test={32: dict(LOOSE, growth_per_power=None)}, **given)
     with pytest.raises(ValueError, match="steady_fraction"):
         fixed_words(second_test={32: dict(LOOSE, test="remainder")}, **given)
+
+
+GEOMETRY = dict(pilot_passband=R_32, shelf_scale=SHELF_SCALE, inputs=INPUTS)
+WORD = dict(GEOMETRY, null_level=1.0, windows=128, scallop=WORST_SCALLOP, detection_probability=0.9)
+
+
+def _kept_bound(design, budget=10.0):
+    word = _word_at(design, **WORD)[0]
+    return design + budget * leakage(design, eta_over_null=word / Q16, **GEOMETRY)[0]
+
+
+def test_design_shelf_is_the_root_of_the_leakage_bound():
+    target = _word()["tolerated_shelf"]
+    design = design_shelf(target, **WORD)
+    assert design < target
+    assert _kept_bound(design) <= target < _kept_bound(design * (1 + 1e-9))
+
+
+def test_design_shelf_is_monotonic_in_the_target_and_the_budget():
+    targets = [1e-5, 2e-5, 2.67e-5, 4e-5, 8e-5]
+    designs = [design_shelf(x, **WORD) for x in targets]
+    assert designs == sorted(designs) and all(d <= x for d, x in zip(designs, targets))
+    budgets = [1.0, 3.0, 10.0, 30.0]
+    designs = [design_shelf(2.67e-5, budget_years=b, **WORD) for b in budgets]
+    assert designs == sorted(designs, reverse=True) and len(set(designs)) == len(designs)
+
+
+def test_word_bounds_the_kept_shelf_at_the_tolerated_shelf():
+    word = _word()
+    assert word["design_shelf"] <= word["tolerated_shelf"]
+    assert word["kept_shelf_bound"] == pytest.approx(word["tolerated_shelf"], rel=1e-9)
+    assert word["kept_shelf_bound"] <= word["tolerated_shelf"] * (1 + 1e-12)
+    assert word["leakage_peak_shelf"] > word["design_shelf"]
+    # the word flags a pilot at the design shelf with probability 0.9, less the floor of the word
+    keep = keep_probability([word["design_shelf"]], eta_over_null=word["word_q16"] / Q16, **GEOMETRY)[0]
+    assert keep == pytest.approx(0.1, abs=1e-3) and keep <= 0.1
+    # a longer budget admits a lower kept fraction, so the word sits lower
+    assert _word(budget_years=20.0)["word_q16"] < word["word_q16"] < _word(budget_years=5.0)["word_q16"]
+
+
+@pytest.mark.parametrize("field, words", [("coupling", {16: 72773, 19: 77469, 32: 78904}),
+                                          ("coupling_upper_84", {16: 72426, 19: 76406, 32: 76279})])
+def test_words_of_the_project_inputs_match_the_proposal(field, words):
+    # data/assembly/analytic/words.json of the dissertation proposal at 874b207
+    table = words_from_inputs(PROJECT_INPUTS, inputs=INPUTS, coupling_field=field)["channels"]
+    assert {c: table[c]["word_q16"] for c in words} == words

@@ -165,4 +165,6 @@ and with one damping per bin (0.83). The six are the channels of the example abo
 - Calibration of the words on data.
 - The phase call of channel 19 is mixed over all captures and noise-like over its current era
   (`phase_call.json` flags it). Repeat the call when a transmitter setup changes.
-- Pathfinder: no forecast applies, and it keeps its existing qualified bundle.
+- Pathfinder: no BAO forecast applies, so no tolerance and no fixed word. It keeps its commissioning bundle, and a
+  threshold sweep (kept and flagged fraction against the word, on the pilot channels and the control) characterizes
+  the detector on CHORD data.

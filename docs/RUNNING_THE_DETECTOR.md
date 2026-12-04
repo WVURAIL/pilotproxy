@@ -36,7 +36,7 @@ The words are written again, and a new bundle is bound, when one of their inputs
 | Pilot passband factor `r_c` and null level | The weights or the F-engine change |
 | Shelf scale, summed inputs | The receiver or the input population changes |
 
-A pilot that moves, or a new line in the reference bins, appears in `dtv_powers` and the fine powers. Neither changes the word. Read them against the spectrograms before a channel is kept in the mask.
+A pilot that moves, or a new line in the reference bins, does not change the word. It shows as a change of the channel's masked fraction. Check that fraction before a channel is kept in the mask.
 
 
 ## Step 1: Build the inputs
@@ -121,20 +121,15 @@ sha256sum -c sha256sums.txt
 
 With `CMAKE_INSTALL_PREFIX=/usr`, the configs go to `/etc/kotekan/` instead, and the bundle path must be changed to match: `dtv_runtime_bundle_dir` on CHIME, and on the Pathfinder the `set` line in `config/chord/dtv.j2` (with kotekan#1924, `dtv_runtime_bundle_dir`).
 
-A new bundle runs detect-only first. The run checks the detector live: the binding, the time per block, and the masked fraction and spectrogram of each channel at its fixed word (see Checking a run). The mask is switched on in a later run, after the checks in `docs/OPERATOR_HANDOFF.md`.
+A new bundle runs detect-only first. The run checks the detector live: the binding, the time per block, and the masked fraction of each channel at its fixed word (see Checking a run). The mask is switched on in a later run, after the checks in `docs/OPERATOR_HANDOFF.md`.
 
 ### CHORD Pathfinder
 
 No forecast applies to the Pathfinder. Its channels have no fixed word, and it keeps its existing qualified bundle.
 
-`config/chord/pathfinder.j2` runs the detector unless it is rendered with `dtv_enabled: false`. That leaves the detector, the DTV mask and the recording out, and n2k then reads the SK mask. On `develop` (kotekan#1919) the bundle path is fixed by the `set` line in `config/chord/dtv.j2`, the installed `pathfinder-commissioning-e2e90219`. A new bundle is named in that line by a Kotekan pull request. With kotekan#1924, `dtv_runtime_bundle_dir` is a render variable of `pathfinder.j2` with that path as its default. `config/chord/telescope.j2` reads two variables for both `pathfinder.j2` and `config/chord/recv.j2`. Render both with the same values:
+`config/chord/pathfinder.j2` runs the detector unless it is rendered with `dtv_enabled: false`. That leaves the detector, the DTV mask and the recording out, and n2k then reads the SK mask. On `develop` (kotekan#1919) the bundle path is fixed by the `set` line in `config/chord/dtv.j2`, the installed `pathfinder-commissioning-e2e90219`. A new bundle is named in that line by a Kotekan pull request. With kotekan#1924, `dtv_runtime_bundle_dir` is a render variable of `pathfinder.j2` with that path as its default. `config/chord/telescope.j2` reads `dtv_enabled` for both `pathfinder.j2` and `config/chord/recv.j2`. Render both with the same value.
 
-```yaml
-dtv_enabled: true
-dtv_calibration_mode: true
-```
-
-Without `dtv_calibration_mode` only the mask is sent, and with kotekan#1924 `dtv_stat` as well (port 11041), in every mode. With it, the powers, fine support and fine powers are sent too. On `develop` the control is decided and recorded like a pilot, and never masked. With kotekan#1924, rendering `pathfinder.j2` with `dtv_mask_control: true` masks it like a pilot, in the detector and in `DtvRfiMask`, for any bundle version.
+The node sends the mask, and with kotekan#1924 `dtv_stat` as well (port 11041). Nothing else is sent. On `develop` the control is decided and recorded like a pilot, and never masked. With kotekan#1924, rendering `pathfinder.j2` with `dtv_mask_control: true` masks it like a pilot, in the detector and in `DtvRfiMask`, for any bundle version.
 
 There is no `dtv_apply_mask` or `dtv_write_enabled` variable on the Pathfinder. The mask and recording switches start off at every start, and either is changed over REST until the next restart:
 
@@ -176,7 +171,7 @@ dtv_write_enabled: true
 dtv_output_dir: /scratch/dtv
 ```
 
-The bundle profiles must use `chime_freq_id`, and the voltage metadata must carry the 16 `coarse_freq` values of each domain. There is no REST switch. The detector runs and writes from startup. The detector drops the inputs flagged by `bufferBadInputs`. It writes only the mask (and with kotekan#1924 `dtv_stat` beside it) unless `dtv_calibration_mode` is set, which adds the powers, fine support and fine powers as on CHORD. The first bundle is `chime-first-56005bb7` (kotekan#1880).
+The bundle profiles must use `chime_freq_id`, and the voltage metadata must carry the 16 `coarse_freq` values of each domain. There is no REST switch. The detector runs and writes from startup. The detector drops the inputs flagged by `bufferBadInputs`. It writes the mask, and with kotekan#1924 `dtv_stat` beside it. The first bundle is `chime-first-56005bb7` (kotekan#1880).
 
 On CHIME, the detector is removed by a restart without `dtv_enabled`, and the rendered config then has no detector stages. A change of bundle, word, or channel list always needs a restart.
 
@@ -189,19 +184,17 @@ The first check is the log. Each pilot must have a `bound ATSC physical channel`
 | Detector time per block, from `/gpu_profile` | Far below 41.9 ms |
 | Voltage ring, from `/buffers` | No backlog |
 | N2 products | No new frame drops |
-| Disk use on CHIME | About 38 GB per hour |
 
-`tools/analyze_dtv_run.py` reads the raw CHIME products and checks equal frame counts, gaps in `fpga_seq_num`, rank support (v1 and v2), and the masked fraction of each channel. With `--bundle-dir`, it decides the v3 channels from `dtv_stat` at each channel's word. To compare the stage with the reference bit for bit, a baseband dump taken during the run is passed through `pilot-proxy replay-fine-capture`. That command reads only CHORD `rawFileWrite` captures in the layout of Kotekan `c81def55`. It cannot yet replay a CHIME run or a run of a current build ([capture replay guide](CAPTURE_FINE_REPLAY.md#supported-capture-format)).
-
-A run with `dtv_calibration_mode` also gives a spectrogram of each bound channel with and without the mask, in 10 s chunks:
+On the Pathfinder, `tools/check_pathfinder_dtv_run.py` reads the recv node's files:
 
 ```bash
-pilot-proxy run-spectrogram --bundle-dir bundle --run "/mnt/cs00/data/dtv/acq_*/dtv_fine_powers*.h5" --channel 18 24 29 37 --output-dir spectrograms
+python tools/check_pathfinder_dtv_run.py --dtv-dir /mnt/cs00/data/dtv --bundle-dir bundle \
+  --vis-dir <visibility acq dir> --output-dir check
 ```
 
-The decision is recomputed from the fine powers and the word the stage applies. The control shows what its word would remove. A chunk with no kept frames is grey. The axis is recorded time, and a gap in the recording does not appear.
+For each channel it reports windows and gaps, missing blocks, valid tests, the masked percent and the visibilities' `frac_dtv_mask_enabled`. It writes the masked percent of each channel by UTC hour to `masked_by_hour.csv` and a figure. With `--bundle-dir`, a v3 channel is decided from its `dtv_stat` rows at the word the stage applies. The control is decided at its own word. Its masked percent is its false-alarm rate. `tools/combine_pathfinder_dtv_run.py` first stacks the per-window files of each acquisition into one file per half and product (`mask` and `stat` by default). `tools/compare_pathfinder_dtv_mask.py` compares the visibilities with the mask on against off, in a run that switches it.
 
-The same command writes `masked_summary.csv`, with the masked percent and the longest masked stretch of each channel. The percent on the control is its false-alarm rate at its word.
+To compare the stage with the reference bit for bit, a baseband dump taken during the run is passed through `pilot-proxy replay-fine-capture`. That command reads only CHORD `rawFileWrite` captures in the layout of Kotekan `c81def55`. It cannot yet replay a CHIME run or a run of a current build ([capture replay guide](CAPTURE_FINE_REPLAY.md#supported-capture-format)).
 
 
 ## Common failures
@@ -213,8 +206,8 @@ The same command writes `masked_summary.csv`, with the masked percent and the lo
 | `missing bundle receiver namespace` | Bundle was made for the other telescope | Use the matching receiver profile |
 | `detector DISABLED` | No bundle pilot on this node | Check the frequency map |
 | N2 falls behind | Detector holds the voltage ring | Stop the detector and report its time per block |
-| High masked percent on the control | The control word is too low, or the control has a line | Check `dtv_powers` and the control's spectrogram, then bind again with a higher control word |
-| A channel masks most of its frames | A strong or rising DTV level on the channel | Read its spectrogram. Leave it out of the next bundle and list it in `dtv_permanent_mask_freq_ids` |
+| High masked percent on the control | The control word is too low, or the control has a line | Check its masked percent by hour, then bind again with a higher control word |
+| A channel masks most of its frames | A strong or rising DTV level on the channel | Check its masked percent by hour. Leave it out of the next bundle and list it in `dtv_permanent_mask_freq_ids` |
 
 
 ## Bad feeds

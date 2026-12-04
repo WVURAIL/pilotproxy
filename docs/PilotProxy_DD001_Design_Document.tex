@@ -305,7 +305,7 @@ it.
 \node[blk,right=of ring] (pack) {Packer\\\scriptsize XOR 0x88, window reverse, bad feeds to 0};
 \node[blk,right=of pack] (core) {Fused core\\\scriptsize fine powers, pair \([n_\text{peak},d_\rho]\)};
 \node[blk,right=of core] (fold) {\code{DtvRfiMask}\\\scriptsize word on the pair, merge into RFImask};
-\node[blk,below=1.3cm of core] (rec) {Recorded products\\\scriptsize pair, powers, fine powers};
+\node[blk,below=1.3cm of core] (rec) {Recorded products\\\scriptsize pair, mask};
 \node[off,left=of rec] (cal) {\code{fixed-words}\\\scriptsize instrument and forecast};
 \node[off,left=of cal] (test) {\code{bind-fixed-words}\\\scriptsize words into a new bundle};
 \node[off,below=1.3cm of fold] (pr) {Kotekan PR\\\scriptsize new bundle directory};
@@ -1091,10 +1091,17 @@ per block:
 \endhead
 \code{dtv_stat} & uint64 \([1,F,2]\), always on (kotekan\#1924) & The v3 pair \([n_\text{peak},d_\rho]\). \((0,2^{64}-1)\) not evaluated, which every word keeps.\\ \hline
 \code{dtv_mask} & int8 \([1,F]\) & v1 and v2: 1 = reject. Zero on unbound frequencies, on the control and on v3 channels.\\ \hline
-\code{dtv_powers} & uint64 \([1,F,3]\) & Target, lower and upper frame powers.\\ \hline
+\code{dtv_powers} & uint64 \([1,F,3]\), optional & Target, lower and upper frame powers.\\ \hline
 \code{dtv_fine_support} & int32 \([1,F,2]\), optional & v1 and v2: \((\text{rank\_valid},n_\text{bulk})\): \((-1,-1)\) not evaluated, \((0,n)\) too few bulk bins, \((1,n)\) valid. \((-1,-1)\) on v3 channels.\\ \hline
 \code{dtv_fine_powers} & uint64 \([1,R,3,256]\), optional & Fine powers of bound channel \(i\) in row \(i\). \code{coarse_freq} names the row, \(-1\) when unused.\\ \hline
 \end{longtable}
+
+The shipped templates wire \code{dtv_stat}, \code{dtv_mask} and, on CHORD,
+\code{dtv_fine_support} for \code{DtvRfiMask}. They no longer wire
+\code{dtv_powers} or \code{dtv_fine_powers}, and no PilotProxy tool reads them.
+With fixed words the live checks need only the pair and the visibilities.
+Capture replay runs recorded baseband through the kernel and the CPU reference
+and checks them bit for bit.
 
 Its main config keys are \code{detector_window_samples},
 \code{receiver_channel_id_namespace}, \code{pilot_profiles_path},
@@ -1124,8 +1131,8 @@ qualification check above.
 \textbf{Product} & \textbf{Definition}\\ \hline
 \endhead
 Archive products of record & Schema v5, detector contract v1: \code{chime_pilots_rebuild_20260829} (core 2.3.0) and the channel 37 control \code{ch37_control_491_20260924}. Never edited. Their readers were removed with threshold calibration (commit 9e4fe2e holds them).\\ \hline
-Detect-only run, CHIME & Raw files \code{dtv_mask}, and with \code{dtv_calibration_mode} also \code{dtv_powers} and \code{dtv_fine_support}, 1024 frames per file; HDF5 \code{dtv_fine_powers}, about 43\,s per file, about 2.3\,MB/s per NUMA domain.\\ \hline
-Detect-only run, Pathfinder & Files on the recv node under \code{/mnt/cs00/data/dtv/acq_<start time>/}, one per NUMA half and window of about 43\,s. A v3 run also records \code{dtv_stat}.\\ \hline
+Detect-only run, CHIME & Raw files \code{dtv_mask}, and with kotekan\#1924 \code{dtv_stat}, 1024 frames per file.\\ \hline
+Detect-only run, Pathfinder & Files on the recv node under \code{/mnt/cs00/data/dtv/acq_<start time>/}, one per NUMA half and window of about 43\,s. A v3 run also records \code{dtv_stat}. Runs recorded before the templates dropped calibration mode, such as the 24-hour run of 24--25 November 2026, also hold \code{dtv_powers}, \code{dtv_fine_support} and \code{dtv_fine_powers}.\\ \hline
 Word table & JSON from \code{fixed-words}, schema \code{pilotproxy-fixed-word-v2}: per channel the word, \(\eta\), both tolerated shelves, the binding test and the policy values, with \code{inputs}, \code{coupling_field} and the SHA-256 of each input file.\\ \hline
 \end{longtable}
 
@@ -1278,7 +1285,7 @@ them (\code{CHIME_DERIVED.md}).
 \code{src/pilot_proxy/runtime_bundle.py} & Bundle export and validation.\\ \hline
 \code{src/pilot_proxy/fixed_word.py} & \code{fixed-words}: the fixed word of each channel.\\ \hline
 \code{src/pilot_proxy/fixed_word_bundle.py} & \code{bind-fixed-words}.\\ \hline
-\code{src/pilot_proxy/run_readers.py}, \code{run_spectrogram.py} & Readers of recorded runs, and spectrograms.\\ \hline
+\code{src/pilot_proxy/run_files.py} & Readers of recorded run files, and their combination.\\ \hline
 \code{src/pilot_proxy/capture_replay.py} & \code{replay-fine-capture}.\\ \hline
 \pathcode{src/pilot_proxy/detectors/narrowband_marker/} & Archive anchors, scores and rescoring.\\ \hline
 \code{src/pilot_proxy/characterization/data/} & The packaged channel table that gives each channel's power scale.\\ \hline

@@ -270,12 +270,12 @@ PilotProxy is installed from a checkout, in a virtual environment, with the extr
 git clone https://github.com/WVURAIL/pilotproxy.git
 cd pilotproxy
 python -m pip install -e ".[test]"          # tests, h5py, matplotlib
-python -m pip install -e ".[n2,plot]"       # read dtv_fine_powers files, plot spectrograms
+python -m pip install -e ".[n2,plot]"       # read run files, plot run checks
 pilot-proxy --help
 \end{lstlisting}
-The \code{n2} extra installs \code{h5py} and \code{hdf5plugin}, which are needed to read the \code{dtv_fine_powers} files of a run. The \code{plot} extra installs Matplotlib for \code{run-spectrogram}. The \code{cuda} extra installs \code{cupy-cuda12x} for the GPU paths of the standalone testbench.
+The \code{n2} extra installs \code{h5py} and \code{hdf5plugin}, which are needed to read the \code{dtv_mask} and \code{dtv_stat} files of a run. The \code{plot} extra installs Matplotlib for the figures of the run check tools. The \code{cuda} extra installs \code{cupy-cuda12x} for the GPU paths of the standalone testbench.
 
-The bundle commands (\code{export-runtime-weight-bundle}, \code{validate-runtime-weight-bundle}, \code{fixed-words}, \code{bind-fixed-words} and \code{run-spectrogram}) use the Python integer path. They need no GPU.
+The bundle commands (\code{export-runtime-weight-bundle}, \code{validate-runtime-weight-bundle}, \code{fixed-words} and \code{bind-fixed-words}) use the Python integer path. They need no GPU.
 
 \subsection{CUDA Kernel}
 
@@ -314,14 +314,13 @@ B=/usr/local/etc/kotekan/chord/dtv_bundles/pathfinder-commissioning-e2e90219
 (cd "$B" && sha256sum -c sha256sums.txt)
 pilot-proxy validate-runtime-weight-bundle --bundle-dir "$B"
 \end{lstlisting}
-  \item Record a detect-only run with \code{dtv_calibration_mode: true} and recording enabled (Section~\ref{sec:pathfinder}).
-  \item Plot each channel with and without the mask at the bundle's words:
+  \item Record a detect-only run with recording enabled (Section~\ref{sec:pathfinder}).
+  \item Check each channel at the bundle's words:
 \begin{lstlisting}[style=shell]
-pilot-proxy run-spectrogram --bundle-dir "$B" \
-  --run "/mnt/cs00/data/dtv/acq_*/dtv_fine_powers*.h5" \
-  --channel 18 24 29 37 --output-dir run1
+python tools/check_pathfinder_dtv_run.py --dtv-dir /mnt/cs00/data/dtv \
+  --bundle-dir "$B" --output-dir run1
 \end{lstlisting}
-  \item Read \code{run1/masked_summary.csv} and the spectrograms (Section~\ref{sec:checkrun}).
+  \item Read \code{run1/check.json} and \code{run1/masked_by_hour.csv} (Section~\ref{sec:checkrun}).
 \end{enumerate}
 
 %======================================================================
@@ -647,7 +646,7 @@ Each channel takes its word from the table as \code{cfar_multiplier_q16}, with s
 \subsection{Step 4: Detect-only Run}
 \label{sec:record}
 
-A run with the mask off checks the detector live at the bound words. It calibrates nothing. Render the node with \code{dtv_calibration_mode: true} and the recording on (Section~\ref{sec:pathfinder}). The fine powers of every block are then written. \code{run-spectrogram} (Section~\ref{sec:checkrun}) then shows what each word would remove, and the control shows the false alarms at its word. The run tools check the bindings, the gaps and the masked percent of each channel.
+A run with the mask off checks the detector live at the bound words. It calibrates nothing. Render the node with the recording on (Section~\ref{sec:pathfinder}). The node then records \code{dtv_mask} and, with kotekan\#1924, \code{dtv_stat}. The run tools (Section~\ref{sec:checkrun}) check the bindings, the gaps and the masked percent of each channel at its word. The control shows the false alarms at its word.
 
 \subsection{Step 5: Deploy and Mask}
 \label{sec:deploy}
@@ -668,7 +667,7 @@ Kotekan reads the bundle from a local path once, at startup. A bundle changes on
   \node[blk] (ring) {Voltage ring\\ \scriptsize\code{voltage} (CHORD), \code{xposed_voltage} (CHIME)};
   \node[blk,below=0.9cm of ring] (det) {\code{cudaPilotProxyDetector}\\ \scriptsize reads \code{pilot_profiles.json}, \code{weights.bin}};
   \node[blk,left=1.2cm of det] (bf) {Bad feed mask ring\\ \scriptsize \code{bufferBadInputs} (\code{bf_mask})};
-  \node[prd,right=0.8cm of det] (prod) {\code{dtv_stat} uint64 [1,F,2] (v3)\\ \code{dtv_mask} int8 [1,F]\\ \code{dtv_fine_support} int32 [1,F,2]\\ \code{dtv_powers} uint64 [1,F,3]\\ \code{dtv_fine_powers} uint64 [1,R,3,256]};
+  \node[prd,right=0.8cm of det] (prod) {\code{dtv_stat} uint64 [1,F,2] (v3)\\ \code{dtv_mask} int8 [1,F]\\ \code{dtv_fine_support} int32 [1,F,2] (CHORD)};
   \node[blk,below=0.9cm of det] (merge) {\code{DtvRfiMask}\\ \scriptsize SK mask \code{rfi_RFImask} \(\to\) \code{dtv_RFImask}};
   \node[blk,below=of merge] (n2) {n2k correlator, counts and \code{RfiMaskSum}};
   \node[prd,right=0.8cm of merge,text width=4.6cm] (rec) {Pathfinder: sent to the recv node\\ CHIME: written under \code{dtv_output_dir}};
@@ -691,11 +690,7 @@ At startup, each detector instance loads the bundle. It checks the schema, the n
 \subsection{CHORD Pathfinder}
 \label{sec:pathfinder}
 
-\code{config/chord/pathfinder.j2} includes \code{config/chord/dtv.j2} unless it is rendered with \code{dtv_enabled: false}, so every node runs the detector and \code{DtvRfiMask}, and every node needs the bundle. The n2k correlator then reads \code{dtv_RFImask}, which is the SK mask while the DTV mask is off. The detector uses \code{detector_window_samples: 64} and the namespace \code{chord_freq_id}. Since kotekan\#1919, \code{config/chord/telescope.j2} reads two variables for both \code{pathfinder.j2} and \code{config/chord/recv.j2}, so both are rendered with the same values:
-\begin{lstlisting}[style=shell]
-dtv_enabled: true
-dtv_calibration_mode: true
-\end{lstlisting}
+\code{config/chord/pathfinder.j2} includes \code{config/chord/dtv.j2} unless it is rendered with \code{dtv_enabled: false}, so every node runs the detector and \code{DtvRfiMask}, and every node needs the bundle. The n2k correlator then reads \code{dtv_RFImask}, which is the SK mask while the DTV mask is off. The detector uses \code{detector_window_samples: 64} and the namespace \code{chord_freq_id}. Since kotekan\#1919, \code{config/chord/telescope.j2} reads \code{dtv_enabled} for both \code{pathfinder.j2} and \code{config/chord/recv.j2}. Both are rendered with the same value.
 
 \begin{longtable}{|L{0.27\linewidth}|L{0.17\linewidth}|L{0.48\linewidth}|}
 \caption{Pathfinder configuration variables.}\label{tab:pfkeys}\\
@@ -706,12 +701,11 @@ dtv_calibration_mode: true
 \textbf{Variable} & \textbf{Default} & \textbf{Effect}\\ \hline
 \endhead
 \pfield{dtv_enabled} & true & False leaves the detector, \code{DtvRfiMask} and the recording out of both templates, and n2k reads the SK mask.\\ \hline
-\pfield{dtv_calibration_mode} & false & Without it only \code{dtv_mask} is sent, and with kotekan\#1924 \code{dtv_stat} as well, in every mode. With it \code{dtv_powers}, \code{dtv_fine_support} and \code{dtv_fine_powers} (2 rows) are sent too.\\ \hline
 \pfield{dtv_runtime_bundle_dir} & \pfield{pathfinder-commissioning-e2e90219}, installed path & With kotekan\#1924, \code{pathfinder.j2} only. The bundle directory. On \code{develop} it is fixed by a \code{set} line in \code{dtv.j2}.\\ \hline
 \pfield{dtv_mask_control} & false & With kotekan\#1924, \code{pathfinder.j2} only. Masks the control, channel 37, like a pilot, in the detector and \code{DtvRfiMask}, for any bundle version. On \code{develop} the control is never masked.\\ \hline
 \end{longtable}
 
-On \code{develop} the bundle directory is the installed \pfield{pathfinder-commissioning-e2e90219}, named by the \code{set} line in \code{dtv.j2}, and a new bundle is named there by a Kotekan pull request. There is no \code{dtv_apply_mask} or \code{dtv_write_enabled} variable on the Pathfinder, and both REST switches start off at every start.
+On \code{develop} the bundle directory is the installed \pfield{pathfinder-commissioning-e2e90219}, named by the \code{set} line in \code{dtv.j2}, and a new bundle is named there by a Kotekan pull request. There is no \code{dtv_apply_mask} or \code{dtv_write_enabled} variable on the Pathfinder, and both REST switches start off at every start. The node sends \code{dtv_mask} and, with kotekan\#1924, \code{dtv_stat}. The detector also writes \code{dtv_fine_support}, which \code{DtvRfiMask} reads and which is not sent.
 
 The two switches are changed over REST until the next restart:
 \begin{lstlisting}[style=shell]
@@ -723,7 +717,7 @@ curl -X POST -H 'Content-Type: application/json' \
 \end{lstlisting}
 A mask change applies from the first frame starting at or after the instrument time \code{valid_at_time_ns}, in \code{DtvRfiMask} and in the fraction that \code{N2Accumulate} records. Post a time a few seconds ahead, as above, so every node switches at the same frame. \code{tools/pathfinder_dtv_switch.py} does this for a list of nodes, and on the live Pathfinder \code{choco set} from the choco host takes the same value (\code{tools/pathfinder_mask_schedule.sh}). With kotekan\#1927 both stages round a posted 0, or a time already passed, up to the next whole 5\,s. An earlier build applies it at each stage's next frame, and \code{N2Accumulate}, downstream, then records the switch up to about a second before the data change. A write change applies to whole frames. A POST sent before the stages start has no effect. The \code{DtvRfiMask} log line \code{DTV mask on} or \code{off} confirms a mask change. \code{N2Accumulate} records the fraction of each bin the mask was on, and \code{hdf5N2Write} writes it as \code{frac_dtv_mask_enabled}.
 
-Each X-engine half packs 1024 blocks (about 43 s) of each sent product into one frame and sends it to the recv node, on ports 11031 (mask), 11033 (powers), 11035 (fine support), 11037 (fine powers) and, with kotekan\#1924, 11041 (\code{dtv_stat}). \code{recv.j2} writes each frame to its own file under \code{/mnt/cs00/data/dtv/acq_<start time>/}, named \code{dtv_<product>.<number>.h5}, with a new directory for each recv start. The numbers follow arrival order. The \code{coarse_freq} attribute identifies the half and \code{fpga_seq_num} gives the start of the window. A block missing from a window is a row of \code{0xFF} bytes.
+Each X-engine half packs 1024 blocks (about 43 s) of each sent product into one frame and sends it to the recv node, on port 11031 (mask) and, with kotekan\#1924, port 11041 (\code{dtv_stat}). \code{recv.j2} writes each frame to its own file under \code{/mnt/cs00/data/dtv/acq_<start time>/}, named \code{dtv_<product>.<number>.h5}, with a new directory for each recv start. The numbers follow arrival order. The \code{coarse_freq} attribute identifies the half and \code{fpga_seq_num} gives the start of the window. A block missing from a window is a row of \code{0xFF} bytes.
 
 \subsection{CHIME Upgrade}
 
@@ -739,13 +733,11 @@ Each X-engine half packs 1024 blocks (about 43 s) of each sent product into one 
 \endhead
 \pfield{dtv_enabled} & false & Adds the detector to each NUMA domain.\\ \hline
 \pfield{dtv_runtime_bundle_dir} & \pfield{data/pilotproxy_bundle} & The bundle directory, for example \pfield{/usr/local/etc/kotekan/chime/dtv_bundles/chime-first-56005bb7}.\\ \hline
-\pfield{dtv_write_enabled} & false & Writes the products under \code{dtv_output_dir}. Without it the mask has no consumer and each frame is dropped.\\ \hline
+\pfield{dtv_write_enabled} & false & Writes the mask, and with kotekan\#1924 \code{dtv_stat}, under \code{dtv_output_dir}. Without it the mask has no consumer and each frame is dropped.\\ \hline
 \pfield{dtv_output_dir} & \code{/scratch/dtv} & Output directory.\\ \hline
-\pfield{dtv_calibration_mode} & false & Adds \code{dtv_powers}, \code{dtv_fine_support} and \code{dtv_fine_powers}. The fine powers are HDF5, about 2.3 MB/s per NUMA domain.\\ \hline
-\pfield{dtv_fine_powers_rows} & \code{num_freq_gpu_buf} & Rows of \code{dtv_fine_powers}. A node that binds more channels than this stops at its first frame.\\ \hline
 \end{longtable}
 
-With \code{dtv_write_enabled}, \code{rawFileWrite} writes \code{dtv_mask<sfx>}, with kotekan\#1924 \code{dtv_stat<sfx>} beside it (and, in calibration mode, \code{dtv_powers<sfx>} and \code{dtv_fine_support<sfx>}) as \code{.raw} files of 1024 frames, and \code{hdf5FileWrite} writes \code{dtv_fine_powers<sfx>} with 1024 frames per file. The detector runs and writes from startup. It is removed by a restart without \code{dtv_enabled}.
+With \code{dtv_write_enabled}, \code{rawFileWrite} writes \code{dtv_mask<sfx>}, and with kotekan\#1924 \code{dtv_stat<sfx>} beside it, as \code{.raw} files of 1024 frames. The detector runs and writes from startup. It is removed by a restart without \code{dtv_enabled}.
 
 \subsection{CHORD F-engine Template}
 
@@ -760,7 +752,7 @@ Since Kotekan pull request \#1906, merged into \code{develop} through \#1914 on 
 
 \subsection{Bad Feeds}
 
-On both telescopes the detector reads the bad feed mask ring of \code{bufferBadInputs} (\code{bf_mask_name: bf_mask}), and a flagged input is packed as zero. On CHORD, \code{bufferBadInputs} also flags the elements outside the main array, so the detector drops the 16 RFI antennas. On CHIME this was added by Kotekan pull request \#1880. \code{dtv_powers} and \code{dtv_fine_powers} fall as inputs are flagged. A word holds for the inputs it was set for. When the bundle records \code{summed_inputs}, as \code{bind-fixed-words} does, the detector of Kotekan pull request \#1906 logs a warning while the count of good inputs differs from it by more than 10\%, and an INFO line when the count returns. If the warning persists, the words are set again for the new count (\code{--summed-inputs}). On the Pathfinder the operators' script changes the mask as feeds misbehave: on 20 November 2026 it moved between 111 and 113 good inputs of 128 about every 14 minutes. The visibility files record it under \code{bad_feed_mask}. \code{tools/pathfinder_input_counts.py} reads it and prints each change.
+On both telescopes the detector reads the bad feed mask ring of \code{bufferBadInputs} (\code{bf_mask_name: bf_mask}), and a flagged input is packed as zero. On CHORD, \code{bufferBadInputs} also flags the elements outside the main array, so the detector drops the 16 RFI antennas. On CHIME this was added by Kotekan pull request \#1880. The summed powers fall as inputs are flagged. A word holds for the inputs it was set for. When the bundle records \code{summed_inputs}, as \code{bind-fixed-words} does, the detector of Kotekan pull request \#1906 logs a warning while the count of good inputs differs from it by more than 10\%, and an INFO line when the count returns. If the warning persists, the words are set again for the new count (\code{--summed-inputs}). On the Pathfinder the operators' script changes the mask as feeds misbehave: on 20 November 2026 it moved between 111 and 113 good inputs of 128 about every 14 minutes. The visibility files record it under \code{bad_feed_mask}. \code{tools/pathfinder_input_counts.py} reads it and prints each change.
 
 %======================================================================
 \section{Checking a Run}
@@ -786,34 +778,21 @@ which is checked against the frequency map of the node. A \code{reject-all limit
 \endhead
 \code{dtv_mask} & int8 [1,F] & 1 rejects the block. Zero for unbound frequencies, for the control unless \code{dtv_mask_control} is set (kotekan\#1924), and for v3 channels, which \code{DtvRfiMask} decides from \code{dtv_stat}.\\ \hline
 \code{dtv_stat} & uint64 [1,F,2] & v3 (kotekan\#1924): the pair \([n_\text{peak}, d_\rho]\). \([0, 2^{64}-1]\) for a row with no test, which every word keeps. A row with \(d_\rho = 0\) has no decision and is masked.\\ \hline
-\code{dtv_fine_support} & int32 [1,F,2] & v1 and v2: \((1,n)\) valid test over \(n\) bulk bins; \((0,n)\) too few bulk bins, and its mask of 0 does not mean clean; \((-1,-1)\) no test (no pilot, permanent mask, detector disabled, the control without \code{dtv_mask_control}, or a v3 channel).\\ \hline
-\code{dtv_powers} & uint64 [1,F,3] & Target, lower and upper frame powers, each the sum of 256 fine powers.\\ \hline
-\code{dtv_fine_powers} & uint64 [1,R,3,256] & Fine powers of the bound channels. Bound channel \(i\) is in row \(i\), and \code{coarse_freq} names each row (\(-1\) for an unused row).\\ \hline
+\code{dtv_fine_support} & int32 [1,F,2] & CHORD only, read by \code{DtvRfiMask} and not recorded. v1 and v2: \((1,n)\) valid test over \(n\) bulk bins; \((0,n)\) too few bulk bins, and its mask of 0 does not mean clean; \((-1,-1)\) no test (no pilot, permanent mask, detector disabled, the control without \code{dtv_mask_control}, or a v3 channel).\\ \hline
 \end{longtable}
 
-Under v1 and v2, a new line in the reference bins or a pilot that moves out of its designated set shows in \code{dtv_powers} and in the spectrograms before the mask changes, and either one calls for a new bundle. Under v3 the median ignores a line in the reference until half the even bins carry lines, and a new line anywhere in the channel raises \(n_{\mathrm{peak}}\), so it shows as a rise of the masked fraction.
-
-\subsection{Spectrograms and Masked Percent}
-
-A run with \code{dtv_calibration_mode} gives a spectrogram of each bound channel, with and without the mask:
-\begin{lstlisting}[style=shell]
-pilot-proxy run-spectrogram --bundle-dir bundle \
-  --run "/mnt/cs00/data/dtv/acq_*/dtv_fine_powers*.h5" \
-  --channel 18 24 29 37 --output-dir spectrograms
-\end{lstlisting}
-The decision is recomputed from the fine powers and the word that \code{DtvRfiMask} applies, so the control shows what its word would remove. Under v3 that word is \code{cfar_multiplier_q16}, or \code{power_limit_multiplier_q16} where an earlier bundle carries one. A block whose test is invalid counts as masked, as in \code{DtvRfiMask}. Chunks are 10 s by default (\code{--chunk-seconds}). A chunk with no kept blocks is grey. The time axis is recorded time, so a gap in the recording does not appear. The command also writes \code{masked_summary.csv} with the masked percent and the longest masked stretch of each channel. The percent on the control is its false-alarm rate at its word.
+Under v1 and v2, a new line in the reference bins or a pilot that moves out of its designated set calls for a new bundle. It shows as a change of the masked fraction. Under v3 the median ignores a line in the reference until half the even bins carry lines, and a new line anywhere in the channel raises \(n_{\mathrm{peak}}\), so it shows as a rise of the masked fraction.
 
 \subsection{Run Check Tools}
 
 \begin{lstlisting}[style=shell]
 python tools/check_pathfinder_dtv_run.py --dtv-dir /mnt/cs00/data/dtv --bundle-dir <bundle> \
   --vis-dir <visibility acq dir> --output-dir check
-python tools/analyze_dtv_run.py --run-dir /scratch/dtv/<run> --bundle-dir <bundle>
 \end{lstlisting}
 \begin{itemize}
-  \item \code{combine_pathfinder_dtv_run.py} stacks the per-window files of each closed acquisition into one file per half and product, \code{dtv_<product>.<half>.combined.h5}, and reads every window back against its source. A day of a calibration-mode run is about 56\,000 files. The run commands and \code{check_pathfinder_dtv_run.py} read either form.
-  \item \code{check_pathfinder_dtv_run.py} reads the recv node's files. For each channel it reports windows and gaps, missing blocks, valid tests, the masked percent, the peak fine bin (against the bundle anchor under v1 and v2), and the visibilities' \code{frac_dtv_mask_enabled}.
-  \item \code{analyze_dtv_run.py} reads the raw CHIME products. It needs all three of \code{dtv_mask}, \code{dtv_powers} and \code{dtv_fine_support}, so the run must have \code{dtv_calibration_mode}. It checks equal frame counts, gaps in \code{fpga_seq_num}, the zero rows of unbound frequencies, rank support (v1 and v2), and the masked fraction of each channel. With \code{--bundle-dir}, it decides the v3 channels from \code{dtv_stat} at each channel's word.
+  \item \code{combine_pathfinder_dtv_run.py} stacks the per-window files of each closed acquisition into one file per half and product, \code{dtv_<product>.<half>.combined.h5}, and reads every window back against its source. It combines \code{mask} and \code{stat} by default (\code{--products}). \code{check_pathfinder_dtv_run.py} reads either form.
+  \item \code{check_pathfinder_dtv_run.py} reads the recv node's files. For each channel it reports windows and gaps, missing blocks, valid tests, the masked percent and the visibilities' \code{frac_dtv_mask_enabled}. It writes \code{check.json}, and the masked percent of each channel by UTC hour to \code{masked_by_hour.csv} and a figure. With \code{--bundle-dir}, a v3 channel is decided from its \code{dtv_stat} rows at the word that \code{DtvRfiMask} applies: \code{cfar_multiplier_q16}, or \code{power_limit_multiplier_q16} where an earlier bundle carries one. The control is decided at its own word. Its masked percent is its false-alarm rate. A block with \(d_\rho=0\) has no valid test and counts as masked, as in \code{DtvRfiMask}.
+  \item \code{compare_pathfinder_dtv_mask.py} compares the visibilities with the mask on against off, in a run that switches it.
   \item \code{pilot-proxy replay-fine-capture} compares the stage with the reference bit for bit, from a raw capture of the voltages and the stage's products: the mask under v1 and v2, and \code{dtv_stat} under v3 (\code{docs/CAPTURE_FINE_REPLAY.md}). Its reader takes only the metadata layout of an older Kotekan build, so it cannot yet replay a capture from a build that writes \code{dtv_stat}.
 \end{itemize}
 
@@ -863,7 +842,6 @@ The CHIME archive scans of record were made with an earlier release; the tag \co
 \code{fine calibration is not deployable} (first frame) & A bound profile is \code{pending_campaign}. & Bind its word with \code{bind-fixed-words}, or drop it from the bundle. The F-engine template can also list its ID in the permanent mask; the Pathfinder templates do not pass that list.\\ \hline
 \code{archive-review-only thresholds} (first frame) & A bound profile's word is for archive review only. & Use a bundle with qualified words.\\ \hline
 \code{does not carry coarse_freq} or \code{coarse_freq entries but num_frequencies} & Voltage metadata without the frequency map, or with the wrong count. & Fix the upstream metadata.\\ \hline
-\code{more than dtv_fine_powers_rows} & More bound channels on the node than fine-power rows. & Raise \code{dtv_fine_powers_rows} or bind fewer channels.\\ \hline
 \code{coarse_freq changed or disappeared after first-frame binding} & The frequency map changed during the run. & Restart.\\ \hline
 \code{DtvRfiMask ... mismatch} & Mask and detector products out of step in time, frequency or layout. & Check the stage configuration and the frame sizes.\\ \hline
 \code{bundle ... is detect-only} & The mask is on, at startup or by a POST, and a \code{calibrated} channel has no \code{mask_qualification}. & Switch the mask off, or deploy a bundle made by \code{bind-fixed-words}.\\ \hline
@@ -881,10 +859,10 @@ The CHIME archive scans of record were made with an earlier release; the tag \co
 \endhead
 \code{detector DISABLED}, all-zero masks & No bundle pilot on this node. & Check the node's frequency map against the bundle's receiver IDs.\\ \hline
 \code{inputs are summed but the bundle was calibrated with} & Many more or fewer inputs flagged than when the words were set. & Check \code{bufferBadInputs}; if it persists, set the words again for the new count.\\ \hline
-No \code{dtv_fine_powers} files & \code{dtv_calibration_mode} not set, or recording off. & Render with \code{dtv_calibration_mode: true}, and on the Pathfinder render \code{recv.j2} with the same value and enable \code{/dtv_write_enabled}.\\ \hline
+No \code{dtv_mask} files & Recording off. & On the Pathfinder enable \code{/dtv_write_enabled}. On CHIME render with \code{dtv_write_enabled: true}.\\ \hline
 REST switch has no effect & POST sent before the stages started. & Send it again after startup.\\ \hline
 N2 falls behind & The detector holds the voltage ring. & Stop the detector and report its time per block from the stage's \code{/gpu_profile} endpoint.\\ \hline
-Many \((0,n)\) support rows (v1, v2) & Too few usable bulk bins. & Check \code{dtv_powers} and the spectrogram for lines; move to a v3 bundle, whose median reference ignores them.\\ \hline
+Many \((0,n)\) support rows (v1, v2) & Too few usable bulk bins. & Move to a v3 bundle, whose median reference ignores them.\\ \hline
 \end{longtable}
 
 \subsection{PilotProxy Tools}
@@ -905,7 +883,7 @@ Many \((0,n)\) support rows (v1, v2) & Too few usable bulk bins. & Check \code{d
 \code{a fixed word is a fine_decision_v3 word} & Export the bundle again with this release, which writes v3.\\ \hline
 \code{has no word in} & The export holds a channel the word table lacks. Export only the channels to mask and the control.\\ \hline
 \code{has no channel to bind besides the control} & Add the channels to mask to the export.\\ \hline
-HDF5 filter error on a \code{dtv_fine_powers} file & Install \code{hdf5plugin} (the \code{n2} extra).\\ \hline
+HDF5 filter error on a run file & Install \code{hdf5plugin} (the \code{n2} extra).\\ \hline
 \end{longtable}
 
 %======================================================================

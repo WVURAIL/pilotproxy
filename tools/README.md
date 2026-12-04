@@ -9,17 +9,16 @@ Run each command with --help. Store new outputs separately from existing data.
 - Estimator checks: validate_fine_detector.py, measure_fine_gain.py,
   generate_settled_atsc.py.
 
-- Bundle workflow: extract_baseband_channels.py, analyze_dtv_run.py.
+- Bundle workflow: extract_baseband_channels.py.
 - Pathfinder runs: pathfinder_dtv_switch.py (mask and recording switches over REST),
-  check_pathfinder_dtv_run.py (per-channel checks and spectrograms from the recv files),
-  combine_pathfinder_dtv_run.py (an acquisition's per-window recv files as one file per half and product),
+  check_pathfinder_dtv_run.py (per-channel windows, gaps, missing blocks and masked percent, by hour too, from the recv files),
+  combine_pathfinder_dtv_run.py (an acquisition's per-window recv files as one file per half and product, mask and stat by default),
   compare_pathfinder_dtv_mask.py (visibilities with the mask on against off, in a run that switches it),
-  pathfinder_preflight.py (read-only check of the nodes before a detect-only run),
+  pathfinder_preflight.py (read-only check of the nodes before a detect-only run: the detector runs, and mask and stat are sent and written),
   pathfinder_mask_schedule.sh (the mask switched in blocks through choco),
-  pathfinder_input_counts.py (good inputs the detector summed, from the visibility files' bad feed mask),
-  make_pathfinder_mock_run.py (synthetic recv files for rehearsals).
-  With a fine_decision_v3 bundle (--bundle-dir), check_pathfinder_dtv_run.py, compare_pathfinder_dtv_mask.py and
-  analyze_dtv_run.py decide the v3 channels from their dtv_stat rows at the word N2 applies.
+  pathfinder_input_counts.py (good inputs the detector summed, from the visibility files' bad feed mask).
+  With a fine_decision_v3 bundle (--bundle-dir), check_pathfinder_dtv_run.py and compare_pathfinder_dtv_mask.py
+  decide the v3 channels from their dtv_stat rows at the word N2 applies.
 - Detector validation, further: prepare_fine_validation_cache.py (phase-preserving fixtures through the reference
   PFB), supplement_fine_campaign_plan.py (a sealed campaign plan for a supplementary channel),
   report_fine_null_validation.py (independent H0 outcomes), report_fine_sensitivity.py (frozen H1 cohorts),

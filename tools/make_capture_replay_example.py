@@ -107,7 +107,7 @@ def make_example(
     """Write a new example directory and return its replay plan path.
 
     The voltage, dtv_mask and dtv_stat frames are written, as Kotekan records them.
-    ``v3_words`` replaces the Q16 words of a fine_decision_v3 calibration.
+    ``v3_words`` replaces the Q16 words of a fine_decision_v3 profile.
     ``control`` adds the channel-37 control row (chord id 3115), bound when 3115 is in ``frequency_ids``.
     """
     if decision_version not in FINE_DECISION_VERSIONS:
@@ -151,7 +151,7 @@ def make_example(
     bundle = json.loads(bundle_path.read_text())
     if decision_version == FINE_DECISION_V3_VERSION:
         # v3 has no search geometry. The stage applies the power-limit word, which flags the first
-        # random block and keeps the second of --valid-only. The default word keeps both.
+        # random block and keeps the second of --valid-only. cfar_multiplier_q16 alone keeps both.
         fields = {"cfar_multiplier_q16": 393216, "power_limit_multiplier_q16": 278528}
         if v3_words is not None:
             fields = dict(v3_words)

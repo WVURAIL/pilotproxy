@@ -434,7 +434,7 @@ int PilotProxy_Supports_FusedFine(void);
  * so the decision is bit-identical to src/pilot_proxy/fine_decision.py by
  * construction. A bin with a zero denominator never fires (zero reference
  * forced to 0, per bin). A frame whose usable bulk has cfar_rank or fewer
- * bins writes mask = 0 (invalid). The calibration inputs are passed in at
+ * bins writes mask = 0 (invalid). The bundle inputs are passed in at
  * run time from the bundle. They are the anchor, the width, the 256-bit
  * bulk mask as 4 uint64 words in bulk_mask_words[0..3] with bin b at word
  * b/64 bit b%64, the rank, and the positive Q16 multiplier in

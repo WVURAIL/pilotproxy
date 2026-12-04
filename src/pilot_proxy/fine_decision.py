@@ -6,7 +6,7 @@ kernel. Fine decision v1 is the fused epilogue of kernel core 4.0.0
 (PilotProxy_Compute_FusedFineMask_U64), and v2 its median-reference form
 (PilotProxy_Compute_FusedFineMaskV2_U64). Fine decision v3 is the statistic
 of kernel core 4.2.0 and later (PilotProxy_Compute_FineStatV3_U64). For the same fine
-powers and calibration constants, the CUDA implementation must return the
+powers and bundle constants, the CUDA implementation must return the
 same mask bit, or under v3 the same statistic. Python's arbitrary-precision
 integers give the reference for the 128-bit and 192-bit products of the
 kernel.
@@ -587,7 +587,7 @@ MISSING_ROW = (1 << 64) - 1          # a block missing from a recorded window is
 def v3_word(calibration: dict) -> int:
     """Return the word that N2 (Kotekan's DtvRfiMask) applies to a fine_decision_v3 channel.
 
-    The power-limit word where calibration wrote one, and the default word otherwise.
+    ``power_limit_multiplier_q16`` where an older bundle carries one, and ``cfar_multiplier_q16`` otherwise.
     """
     return int(calibration.get("power_limit_multiplier_q16", calibration["cfar_multiplier_q16"]))
 
@@ -641,7 +641,7 @@ def calibration_geometry(calibration: dict) -> tuple[np.ndarray, int]:
 
 
 FINE_DECISION_VERSIONS = (FINE_DECISION_VERSION, FINE_DECISION_V2_VERSION, FINE_DECISION_V3_VERSION)
-# New calibrations write version 3, which Kotekan runs since kotekan#1924; a bundle of any version stays valid.
+# New bundles are version 3, which Kotekan runs since kotekan#1924; a bundle of any version stays valid.
 CALIBRATION_DECISION_VERSION = FINE_DECISION_V3_VERSION
 
 

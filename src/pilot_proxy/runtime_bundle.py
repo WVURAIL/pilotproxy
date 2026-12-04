@@ -647,8 +647,8 @@ def _validate_manifest_profile_bindings(
 
 FINE_CALIBRATION_STATUS_PENDING = "pending_campaign"
 FINE_CALIBRATION_STATUS_CALIBRATED = "calibrated"
-# A control block is a complete calibration whose decisions a consumer records
-# and never applies to a mask. It is the noise control, and only channel 37
+# A control block is a complete block whose decisions a consumer records and
+# applies to a mask only with Kotekan's mask_control. It is the noise control, and only channel 37
 # (608-614 MHz, reserved for radio astronomy, no DTV) may carry it. Channel 37
 # is never "calibrated".
 FINE_CALIBRATION_STATUS_CONTROL = "control"
@@ -780,7 +780,7 @@ FIXED_WORD_RECORD_SCHEMA = "pilotproxy-fixed-word-binding-v2"
 
 
 def _validate_fixed_word_record(*, record: object, status: str, field: str, errors: list[dict[str, str]]) -> None:
-    """Check the record of a word bound by ``bind-fixed-words`` rather than calibrated.
+    """Check the record of a fixed word bound by ``bind-fixed-words``.
 
     It names the fixed-word table (pilot-proxy fixed-words) that the word was read from and the word itself, which must be the
     block's ``cfar_multiplier_q16``. That match is checked in :func:`_validate_v3_fine_calibration`.
@@ -805,10 +805,10 @@ def _validate_fixed_word_record(*, record: object, status: str, field: str, erro
 
 def _validate_mask_qualification(*, qualification: object, status: str, field: str,
                                  errors: list[dict[str, str]]) -> None:
-    """Check the record that a person qualified a calibrated channel for masking.
+    """Check the record that a person qualified a bound (``calibrated``) channel for masking.
 
-    Kotekan masks with a bundle only when every channel other than the control
-    carries this record, which ``qualify-bundle`` writes from a passing test report.
+    Kotekan masks with a bundle only when every ``calibrated`` channel carries
+    this record. ``bind-fixed-words`` writes it with the SHA-256 of the word table.
     """
     if status != FINE_CALIBRATION_STATUS_CALIBRATED:
         _add_error(errors, field, "only a calibrated channel can be qualified for masking")
@@ -826,7 +826,7 @@ def _validate_mask_qualification(*, qualification: object, status: str, field: s
 
 
 def _default_fine_calibration_block(decision_version: str = CALIBRATION_DECISION_VERSION) -> dict[str, Any]:
-    """Return the per-channel fine decision calibration, exported as pending_campaign.
+    """Return the per-channel ``fine_calibration`` block, exported as pending_campaign.
 
     These values are passed as runtime arguments to the fused entry points of
     the block's decision version: ``PilotProxy_Compute_FusedFineMask_U64`` and
@@ -835,10 +835,9 @@ def _default_fine_calibration_block(decision_version: str = CALIBRATION_DECISION
     is called by kotekan when its support buffer is bound. A ``fine_decision_v3``
     block has no search geometry and carries only its words. The arithmetic of
     each version is frozen, and the operating point is bundle data. New blocks
-    take the calibration default, version 3.
-    The calibration campaign fills the null fields, sets
-    ``status`` to ``calibrated``, and records the provenance. Until then, a
-    consumer must treat the channel's fine mask path as not deployable.
+    are version 3. ``bind-fixed-words`` fills the word, sets ``status`` to
+    ``calibrated`` and records the provenance. Until then, a consumer must
+    treat the channel's fine mask path as not deployable.
     """
     geometry = {} if decision_version == FINE_DECISION_V3_VERSION else {
         "anchor_bin": None,
@@ -856,9 +855,8 @@ def _default_fine_calibration_block(decision_version: str = CALIBRATION_DECISION
             "null_quantile": None,
             "source_product_sha256": [],
             "note": (
-                "pending calibration campaign: anchors from survey "
-                "on-epochs; rank/multiplier from the verified-null "
-                "quantile program (docs/DESIGN_DECISIONS.md)"
+                "pending: no word yet; bind-fixed-words fills it "
+                "(docs/FIXED_WORD.md)"
             ),
         },
     }
@@ -1656,7 +1654,7 @@ def export_runtime_weight_bundle(
 ) -> dict[str, Path]:
     """Write a compact runtime detector bundle for selected DTV pilots.
 
-    Its profiles are pending under ``decision_version``, the calibration default unless named. A
+    Its profiles are pending under ``decision_version``, version 3 unless named. A
     ``fine_decision_v3`` profile needs the receiver profile's ``metadata.channel_id_map``, since Kotekan maps v3
     words by receiver channel id.
     """
@@ -1750,9 +1748,9 @@ def export_runtime_weight_bundle(
                     layout["reference_placement_status"]
                 ),
                 "placement_warnings": str(layout["placement_warnings"]),
-                # Fine decision calibration (kernel core 2.3.0), with frozen
-                # arithmetic and a data-driven operating point. It is exported
-                # pending until the campaign supplies measured values.
+                # The fine decision block, with frozen arithmetic and the
+                # operating point as data. It is exported pending until
+                # bind-fixed-words fills the word.
                 "fine_calibration": _default_fine_calibration_block(decision_version),
             }
         )

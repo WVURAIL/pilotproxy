@@ -319,7 +319,7 @@ def test_v3_reference_is_the_stat_and_the_decision_at_the_applied_word(geometry)
     flagged = expected_products(raw, strict, weights, geometry=geometry)
     assert flagged.stat_decisions == (1, None)
     assert flagged.masks.tolist() == [0, 0]
-    # without a power-limit word the default word is applied, and a frame it flags still has mask 0
+    # without a power-limit word cfar_multiplier_q16 is applied, and a frame it flags still has mask 0
     default = expected_products(raw, v3_bundle(64, cfar_multiplier_q16=keep - 1), weights, geometry=geometry)
     assert default.stat_decisions == (1, None)
     assert default.masks.tolist() == [0, 0]

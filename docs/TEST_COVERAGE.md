@@ -59,7 +59,7 @@ are active on the instrument.
 ## Limits and remaining work
 
 A passing test suite confirms only the contracts it tests. Line coverage alone
-cannot confirm physical sensitivity, calibration quality, or concurrency safety.
+cannot confirm physical sensitivity, whether a word suits its channel, or concurrency safety.
 The hardware gate must also run
 on the deployment GPU. Compute Sanitizer and a sustained shadow run of the full
 pipeline remain as further hardware checks.

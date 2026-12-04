@@ -44,7 +44,6 @@ WEIGHT_MANIFEST_PATH = (
 )
 WEIGHT_BANK_PATH = ROOT / "weights" / "chime_dtv_weights_k128.bin"
 VERSION_SOURCE_PATH = ROOT / "src" / "pilot_proxy" / "_version.py"
-PRODUCT_CONTRACT_PATH = ROOT / "src" / "pilot_proxy" / "product_contract.py"
 FINE_REDUCTION_PATH = ROOT / "src" / "pilot_proxy" / "fine_reduction.py"
 
 SHORT_DIGEST_HEX_CHARS = 16
@@ -95,18 +94,6 @@ def package_version() -> str:
     if not isinstance(value, str) or not value:
         _die("src/pilot_proxy/_version.py must define a non-empty __version__")
     return value
-
-
-def per_pilot_schema_token() -> str:
-    name = _source_constant(
-        PRODUCT_CONTRACT_PATH, "PER_PILOT_PRODUCT_SCHEMA_NAME"
-    )
-    revision = _source_constant(
-        PRODUCT_CONTRACT_PATH, "PER_PILOT_PRODUCT_SCHEMA_REVISION"
-    )
-    if not isinstance(name, str) or not isinstance(revision, int):
-        _die("per-pilot schema name/revision constants have invalid types")
-    return f"{name}_v{revision}"
 
 
 def kernel_core_version() -> str:
@@ -234,9 +221,6 @@ def render_specs() -> str:
         "% Regenerate with: make docs-specs",
         f"\\newcommand{{\\ppPackageVersion}}{{{package_version()}}}",
         f"\\newcommand{{\\ppKernelCoreVersion}}{{{kernel_core_version()}}}",
-        "\\newcommand{\\ppPerPilotSchema}{"
-        + _tex_escape(per_pilot_schema_token())
-        + "}",
         f"\\newcommand{{\\ppDetectorWindowSamples}}{{{geometry['detector_window_samples']}}}",
         f"\\newcommand{{\\ppCoarseSpacingkHz}}{{{geometry['coarse_rate_hz'] / 1e3:.3f}}}",
         f"\\newcommand{{\\ppDetectorBinHz}}{{{detector_bin_hz:.11g}}}",

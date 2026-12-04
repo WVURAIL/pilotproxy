@@ -23,11 +23,11 @@ import numpy as np
 
 from pilot_proxy.fine_decision import (
     ALWAYS_MASKED_Q16,
+    FINE_BINS,
     MAX_MULTIPLIER_Q16,
     MULTIPLIER_ONE as Q16_SCALE,
     designated_bins,
 )
-from pilot_proxy.products.reader import FINE_BINS
 from pilot_proxy.rank_scores import required_multipliers_by_rank
 
 

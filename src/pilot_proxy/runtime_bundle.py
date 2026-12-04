@@ -686,7 +686,7 @@ def _validate_fine_calibration_provenance(
             f"{provenance_field}.required_fields",
             f"missing required fields: {missing}",
         )
-    unknown = sorted(set(provenance) - required - {"note", "summed_inputs", "mask_qualification"})
+    unknown = sorted(set(provenance) - required - {"note", "summed_inputs", "mask_qualification", "fixed_word"})
     if unknown:
         _add_error(
             errors,
@@ -731,6 +731,10 @@ def _validate_fine_calibration_provenance(
             f"{provenance_field}.summed_inputs",
             "summed_inputs must be a positive integer when present",
         )
+    fixed = "fixed_word" in provenance
+    if fixed:
+        _validate_fixed_word_record(record=provenance["fixed_word"], status=status,
+                                    field=f"{provenance_field}.fixed_word", errors=errors)
     if "mask_qualification" in provenance:
         _validate_mask_qualification(
             qualification=provenance["mask_qualification"], status=status,
@@ -758,7 +762,12 @@ def _validate_fine_calibration_provenance(
             f"{provenance_field}.source_product_sha256",
             "calibrated provenance must include at least one source-product hash",
         )
-    if isinstance(null_quantile, bool) or not isinstance(null_quantile, (int, float)):
+    if fixed:
+        # a fixed word is set from the tolerance and the detector geometry, not from a null quantile
+        if null_quantile is not None:
+            _add_error(errors, f"{provenance_field}.null_quantile",
+                       "a fixed word takes no null quantile: null_quantile must be null")
+    elif isinstance(null_quantile, bool) or not isinstance(null_quantile, (int, float)):
         _add_error(
             errors,
             f"{provenance_field}.null_quantile",
@@ -773,6 +782,32 @@ def _validate_fine_calibration_provenance(
 
 
 MASK_QUALIFICATION_FIELDS = frozenset({"test_report_sha256", "reviewer"})
+FIXED_WORD_RECORD_FIELDS = frozenset({"schema", "words_sha256", "word_q16"})
+FIXED_WORD_RECORD_SCHEMA = "pilotproxy-fixed-word-binding-v2"
+
+
+def _validate_fixed_word_record(*, record: object, status: str, field: str, errors: list[dict[str, str]]) -> None:
+    """Check the record of a word bound by ``bind-fixed-words`` rather than calibrated.
+
+    It names the fixed-word table (pilot-proxy fixed-words) that the word was read from and the word itself, which must be the
+    block's ``cfar_multiplier_q16``. That match is checked in :func:`_validate_v3_fine_calibration`.
+    """
+    if status == FINE_CALIBRATION_STATUS_PENDING:
+        _add_error(errors, field, "a pending channel has no word, so it has no fixed_word record")
+        return
+    if not isinstance(record, dict) or set(record) != FIXED_WORD_RECORD_FIELDS:
+        _add_error(errors, field, f"fields must be {sorted(FIXED_WORD_RECORD_FIELDS)}")
+        return
+    if record["schema"] != FIXED_WORD_RECORD_SCHEMA:
+        _add_error(errors, f"{field}.schema", f"must be {FIXED_WORD_RECORD_SCHEMA!r}")
+    digest = record["words_sha256"]
+    if (not isinstance(digest, str) or len(digest) != 64
+            or any(c not in "0123456789abcdef" for c in digest)):
+        _add_error(errors, f"{field}.words_sha256", "must be a lowercase SHA256 hex digest")
+    word = record["word_q16"]
+    if type(word) is not int or not 0 < word < (1 << 64):
+        _add_error(errors, f"{field}.word_q16", "must be an integer in uint64 range [1, 2**64 - 1]")
+
 
 
 def _validate_mask_qualification(*, qualification: object, status: str, field: str,
@@ -979,6 +1014,10 @@ def _validate_fine_calibration(
         if is_v3:
             _validate_v3_fine_calibration(block=block, field=field, errors=errors)
             continue
+        provenance = block.get("provenance")
+        if isinstance(provenance, dict) and "fixed_word" in provenance:
+            _add_error(errors, f"{field}.provenance.fixed_word",
+                       f"a fixed word is bound only under {FINE_DECISION_V3_VERSION}")
         anchor = _fine_calibration_int(
             block=block,
             key="anchor_bin",
@@ -1070,6 +1109,14 @@ def _validate_v3_fine_calibration(*, block: dict, field: str, errors: list[dict[
         word = _fine_calibration_int(block=block, key=key, field=field, errors=errors)
         if word is not None and not 0 < word < (1 << 64):
             _add_error(errors, f"{field}.{key}", f"must be in uint64 range [1, {(1 << 64) - 1}]: {word}")
+    record = block.get("provenance", {}).get("fixed_word") if isinstance(block.get("provenance"), dict) else None
+    if isinstance(record, dict):
+        if "power_limit_multiplier_q16" in block:
+            _add_error(errors, f"{field}.power_limit_multiplier_q16",
+                       "a fixed word is the channel's only word: it takes no power_limit_multiplier_q16")
+        if record.get("word_q16") != block.get("cfar_multiplier_q16"):
+            _add_error(errors, f"{field}.provenance.fixed_word.word_q16",
+                       "must equal the block's cfar_multiplier_q16")
 
 
 def _coerce_int_metadata(value: object, *, field: str) -> int:

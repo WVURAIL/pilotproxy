@@ -7,8 +7,8 @@ checked by capture replay.
 
 Validation confirms that the declared identities and evidence are
 consistent with each other. Their physical accuracy is not covered here,
-and the operating threshold is selected by
-:mod:`pilot_proxy.characterization.threshold_rule`.
+and no operating threshold is set from them: a channel's word is its fixed
+word (:mod:`pilot_proxy.fixed_word`).
 """
 
 from __future__ import annotations

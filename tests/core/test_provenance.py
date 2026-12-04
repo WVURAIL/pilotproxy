@@ -9,7 +9,8 @@ from pilot_proxy.provenance import (
     file_sha256,
     sidecar_manifest_path,
 )
-from pilot_proxy.product_contract import PER_PILOT_PRODUCT_SCHEMA_TOKEN
+# the schema token of the per-pilot archive products, whose geometry this provenance names
+PER_PILOT_PRODUCT_SCHEMA_TOKEN = "pilotproxy_per_pilot_product_v6"
 
 
 def _ver(version="1.0.0", source="aaa111", kernel="2.1.0", kernel_sha="c85f50dd",

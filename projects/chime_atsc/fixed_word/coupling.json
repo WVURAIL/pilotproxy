@@ -1,0 +1,224 @@
+{
+ "schema": "pilotproxy-coupling-v1",
+ "provenance": {
+  "records": "dissertation-proposal/data/assembly",
+  "sha256": {
+   "temporal_rule.json": "2f9e9e40602d0b15f750fae7f396719860ece1aca2aef0ff5c57a98017022db6",
+   "coupling_bootstrap.json": "5dcf68be0354f77572b0cb3e7e9ce10883f49223291b913995f542ee04ce309c",
+   "pilot_passband.json": "ea4b1e99c7d8fde957301d9dc2b0aa9a04790d1c7c6419ea3abcf81c420690e9",
+   "model_thresholds.json": "a3f63a11e05f40a847a0eb514eb21bc348db677423cf037def443a185bd462b7",
+   "coupling/noise_budget.json": "e9fceb4c867b6378416abbd2a09d09b87d2c68f071ff85b8bb1640ccdbeaecb6",
+   "coupling/remainder_budget.json": "5fc7cccb255c41228fcc7c44c67f8b3d467156ec5f9253ad4c9de38aabd30df5"
+  }
+ },
+ "note": "f_c = min[(gamma s)^2, gamma_tot^2] of temporal_rule.json; the 84% bound multiplies it by K_0.84 of coupling_bootstrap.json.",
+ "channels": {
+  "14": {
+   "coupling": 0.00199577813453894,
+   "coupling_upper_84": 0.0021932632077622262,
+   "redundant_gamma": 0.8588047398855931,
+   "temporal_factor": 0.1357278026909138,
+   "stack_gamma_tot": 0.044674132722851374,
+   "captures": 38,
+   "class": "noise-like"
+  },
+  "15": {
+   "coupling": 0.0005988567422993823,
+   "coupling_upper_84": 0.0007708134313053029,
+   "redundant_gamma": 0.7797291325101121,
+   "temporal_factor": 0.16355331331333925,
+   "stack_gamma_tot": 0.02447154965055099,
+   "captures": 39,
+   "class": "noise-like"
+  },
+  "16": {
+   "coupling": 0.01491763577131146,
+   "coupling_upper_84": 0.016092500046071427,
+   "redundant_gamma": 0.8542085688762355,
+   "temporal_factor": 0.14298355012875205,
+   "stack_gamma_tot": 0.19729884732333322,
+   "captures": 35,
+   "class": "noise-like"
+  },
+  "17": {
+   "coupling": 0.0030095831819249392,
+   "coupling_upper_84": 0.0033868790905479474,
+   "redundant_gamma": 0.22038298640901224,
+   "temporal_factor": 0.6451049620088017,
+   "stack_gamma_tot": 0.054859668080703326,
+   "captures": 32,
+   "class": "mixed"
+  },
+  "18": {
+   "coupling": 0.0006593181018256263,
+   "coupling_upper_84": 0.0009384804370788562,
+   "redundant_gamma": 0.6454506685865602,
+   "temporal_factor": 0.2341292711803392,
+   "stack_gamma_tot": 0.025677190302399254,
+   "captures": 14,
+   "class": "noise-like"
+  },
+  "19": {
+   "coupling": 0.0262511687994358,
+   "coupling_upper_84": 0.03087736775880969,
+   "redundant_gamma": 0.5968366599312205,
+   "temporal_factor": 0.27146811731049736,
+   "stack_gamma_tot": 0.7260224711824462,
+   "captures": 10,
+   "class": "noise-like"
+  },
+  "20": {
+   "coupling": 0.002922287869689327,
+   "coupling_upper_84": 0.007359623718400741,
+   "redundant_gamma": 0.3151451705541721,
+   "temporal_factor": 0.2647808525181151,
+   "stack_gamma_tot": 0.0540581896634481,
+   "captures": 20,
+   "class": "noise-like"
+  },
+  "21": {
+   "coupling": 0.004630918758624395,
+   "coupling_upper_84": 0.005213992054907439,
+   "redundant_gamma": 0.8445583242281804,
+   "temporal_factor": 0.14415502190024906,
+   "stack_gamma_tot": 0.06805085420936606,
+   "captures": 34,
+   "class": "noise-like"
+  },
+  "22": {
+   "coupling": 0.0014852468661853502,
+   "coupling_upper_84": 0.00355291755065471,
+   "redundant_gamma": 0.5515476591741856,
+   "temporal_factor": 0.2824755538504959,
+   "stack_gamma_tot": 0.038538900687297116,
+   "captures": 38,
+   "class": "noise-like"
+  },
+  "23": {
+   "coupling": 0.016444367437444107,
+   "coupling_upper_84": 0.01911316508796486,
+   "redundant_gamma": 0.847832943693511,
+   "temporal_factor": 0.15125101524155,
+   "stack_gamma_tot": 0.1307133916046063,
+   "captures": 34,
+   "class": "noise-like"
+  },
+  "24": {
+   "coupling": 0.0023215471816794694,
+   "coupling_upper_84": 0.0026980364360208475,
+   "redundant_gamma": 0.36320755241151104,
+   "temporal_factor": 0.4540445188167304,
+   "stack_gamma_tot": 0.04818243644399346,
+   "captures": 24,
+   "class": "mixed"
+  },
+  "25": {
+   "coupling": 0.00874807914031892,
+   "coupling_upper_84": 0.009773119120888945,
+   "redundant_gamma": 0.8442817809675649,
+   "temporal_factor": 0.1483418805843922,
+   "stack_gamma_tot": 0.09353116667891469,
+   "captures": 34,
+   "class": "noise-like"
+  },
+  "26": {
+   "coupling": 0.010217912866712302,
+   "coupling_upper_84": 0.012380883338973307,
+   "redundant_gamma": 0.7778733224257588,
+   "temporal_factor": 0.15226643532371684,
+   "stack_gamma_tot": 0.10108369238760673,
+   "captures": 34,
+   "class": "noise-like"
+  },
+  "27": {
+   "coupling": 0.006110268882534386,
+   "coupling_upper_84": 0.007759804176521706,
+   "redundant_gamma": 0.6917745095310092,
+   "temporal_factor": 0.23923269273719747,
+   "stack_gamma_tot": 0.07816820889936257,
+   "captures": 14,
+   "class": "noise-like"
+  },
+  "28": {
+   "coupling": 0.00678773627692996,
+   "coupling_upper_84": 0.008036342033347622,
+   "redundant_gamma": 0.21197399812079207,
+   "temporal_factor": 0.388668987433533,
+   "stack_gamma_tot": 0.09168999788270947,
+   "captures": 80,
+   "class": "mixed"
+  },
+  "29": {
+   "coupling": 0.013753995271539575,
+   "coupling_upper_84": 0.01566411919640488,
+   "redundant_gamma": 0.7738118395324791,
+   "temporal_factor": 0.15155806962607077,
+   "stack_gamma_tot": 0.2545174231059502,
+   "captures": 33,
+   "class": "noise-like"
+  },
+  "30": {
+   "coupling": 0.0033375398208471906,
+   "coupling_upper_84": 0.003941881562379135,
+   "redundant_gamma": 0.24679036180949349,
+   "temporal_factor": 0.49564076213362884,
+   "stack_gamma_tot": 0.05777144468374658,
+   "captures": 24,
+   "class": "mixed"
+  },
+  "31": {
+   "coupling": 0.003567374463825172,
+   "coupling_upper_84": 0.004261222201326659,
+   "redundant_gamma": 0.1957103850643796,
+   "temporal_factor": 0.4221133071806221,
+   "stack_gamma_tot": 0.05972750173768506,
+   "captures": 23,
+   "class": "mixed"
+  },
+  "32": {
+   "coupling": 0.010818329507176804,
+   "coupling_upper_84": 0.015608822130497465,
+   "redundant_gamma": 0.5712681338184024,
+   "temporal_factor": 0.18207071739771558,
+   "stack_gamma_tot": 0.2073573470290937,
+   "captures": 21,
+   "class": "noise-like"
+  },
+  "33": {
+   "coupling": 0.01944393302457375,
+   "coupling_upper_84": 0.02275419895262275,
+   "redundant_gamma": 0.1739291850821972,
+   "temporal_factor": 0.8017142372439681,
+   "stack_gamma_tot": null,
+   "captures": 14,
+   "class": "coherent"
+  },
+  "34": {
+   "coupling": 0.008136124580061707,
+   "coupling_upper_84": 0.012639778112002679,
+   "redundant_gamma": 0.6945306684713567,
+   "temporal_factor": 0.20830719881498744,
+   "stack_gamma_tot": 0.09020046884613021,
+   "captures": 23,
+   "class": "noise-like"
+  },
+  "35": {
+   "coupling": 0.003557140159217228,
+   "coupling_upper_84": 0.004084252732331517,
+   "redundant_gamma": 0.18029976273130954,
+   "temporal_factor": 0.514695272153342,
+   "stack_gamma_tot": 0.0596417652255299,
+   "captures": 33,
+   "class": "mixed"
+  },
+  "36": {
+   "coupling": 0.0002625052152168032,
+   "coupling_upper_84": 0.00037877994969106297,
+   "redundant_gamma": 0.6709836279202293,
+   "temporal_factor": 0.15769527711933515,
+   "stack_gamma_tot": 0.016202012690304968,
+   "captures": 37,
+   "class": "noise-like"
+  }
+ }
+}

@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from pilot_proxy.detectors.narrowband_marker import anchors
-from pilot_proxy.products.reader import FINE_BINS
+from pilot_proxy.fine_decision import FINE_BINS
 
 
 def test_unwrap_bins_is_signed_and_circular():

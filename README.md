@@ -20,10 +20,7 @@ the rank-based detection score, and the conditional forecast quantities.
 | Get a first result in a clean environment | [First-run walkthrough](docs/FIRST_RUN.md) |
 | Understand or reproduce the paper calculations | [Pipeline guide](docs/START_HERE.md), [paper/code map](docs/PAPER_CODE_MAP.md) |
 | Install, build CUDA, or run a synthetic bench | [Installation and usage](docs/USAGE.md) |
-| Compile a receiver policy | [Operating policy](docs/CHANNEL_OPERATING_POLICY.md) |
-| Calibrate, test and run the detector on a telescope | [Running the detector](docs/RUNNING_THE_DETECTOR.md), [user guide](docs/pdf/PilotProxy_UG001_User_Guide.pdf) |
-| Recalibrate Pathfinder | [Pathfinder recalibration](docs/PATHFINDER_RECALIBRATION.md) |
-| Take over the DTV mask: calibrate, deploy, check, recalibrate | [Calibration runbook](docs/CALIBRATION_RUNBOOK.md), [automatic recalibration design](docs/AUTOMATIC_RECALIBRATION.md) |
+| Set the words and run the detector on a telescope | [Fixed words](docs/FIXED_WORD.md), [running the detector](docs/RUNNING_THE_DETECTOR.md), [user guide](docs/pdf/PilotProxy_UG001_User_Guide.pdf) |
 | Commission the kotekan integration | [Operator handoff](docs/OPERATOR_HANDOFF.md) |
 | Read the detector's design and its decisions | [Design document](docs/pdf/PilotProxy_DD001_Design_Document.pdf), [design decisions](docs/DESIGN_DECISIONS.md) |
 | Find an analysis or development utility | [Tools catalog](tools/README.md) |
@@ -73,7 +70,7 @@ of earlier cores are mapped in
 | Location | Purpose |
 |---|---|
 | `cuda/` | Fixed-point detector, C ABI, CPU reference, native tests |
-| `src/pilot_proxy/` | Supported package, CLI, product reader, calibration and policy compiler |
+| `src/pilot_proxy/` | Supported package, CLI, product reader and fixed words |
 | `configs/`, `weights/` | Receiver profiles, layouts and shipped packed weights |
 | `projects/chime_atsc/` | Frequency plan and dated era definitions |
 | `tests/` | Numerical contracts, product integrity, and runtime interface tests |
@@ -94,11 +91,10 @@ open the papers' schema-v5 archives and form the same powers from their stored
 fine spectra. The CHIME archive scans of record were made with an earlier
 release; the tag `pre-purge-2026-11-23` holds the survey, scan and combine code.
 
-The power-limit test of `calibrate-bundle` converts the signed shelf-power proxy,
-corrected by the channel-37 control, to additive covariance units with the RFIsher
-schema-v3 response table. It selects the word that keeps the most frames while the
-upper residual power meets the checked limit. The exposure cost is 1/kappa. Follow
-docs/START_HERE.md.
+Each channel's word is fixed by the residual power the forecast tolerates, the
+measured coupling and the detector geometry (docs/FIXED_WORD.md). No word is
+calibrated on captures or on a run. The RFIsher schema-v3 response table gives the
+power scale that turns a shelf into additive covariance units.
 
 ## Maintainer checks
 

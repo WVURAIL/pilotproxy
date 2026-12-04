@@ -14,12 +14,13 @@ several-frame file is named "<file>#<index>", so plans and records list it as th
 """
 from __future__ import annotations
 
+import glob
 import hashlib
 import os
 from collections import defaultdict
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Iterator, Sequence
 
 import numpy as np
 
@@ -300,8 +301,7 @@ def combine(acq_dir: str | Path, out_dir: str | Path, product: str, verify: bool
             data0 = first[_product(first)]
             shape, dtype, static = data0.shape, data0.dtype, {k: v for k, v in data0.attrs.items() if k not in WINDOW_ATTRS}
         with h5py.File(tmp, "w") as out:
-            # fine powers are read one row (bound channel) at a time, so each row of a window is its own chunk
-            rows = (1, shape[0], 1, *shape[2:]) if product == "fine_powers" else (1, *shape)
+            rows = (1, *shape)
             data = out.create_dataset(f"dtv_{product}", shape=(len(members), *shape), dtype=dtype,
                                       chunks=rows, **_codec())
             for key, value in static.items():
@@ -332,3 +332,41 @@ def combine(acq_dir: str | Path, out_dir: str | Path, product: str, verify: bool
     if several:
         written.append(dict(product=product, skipped_several_frame_files=several))
     return written
+
+
+def expand_paths(paths: Sequence[str]) -> list[str]:
+    """Return the paths with any glob patterns expanded, in sorted order, and combined run files as their windows."""
+    found = []
+    for path in paths:
+        for match in (sorted(glob.glob(path, recursive=True)) if glob.has_magic(path) else [path]):
+            found += windows(match)
+    return found
+
+
+@lru_cache(maxsize=None)
+def _file_info(path: str) -> tuple[int, int | None, list[int]]:
+    """Return the first FPGA sequence number, its time in ns (None if not recorded) and the coarse channels of one run file."""
+    attrs = read_attrs(path)
+    # the attributes are dropped when every row is unused (-1)
+    start = int(attrs.get("fpga_seq_num", 0))
+    time_ns = attrs.get("fpga_seq_time_nsec")
+    return start, None if time_ns is None else int(time_ns), [int(c) for c in attrs.get("coarse_freq", [])]
+
+
+def ordered_run_files(runs: list[str]) -> list[tuple[int | None, list[int], str]]:
+    """Return (first frame time in ns or None, coarse channels, path) of each run file, in recording order.
+
+    The order is by the first frame's time when every file with data records it, so a recording that an
+    F-engine restart split, which resets fpga_seq_num, keeps its order. Otherwise it is by acquisition
+    directory, whose name holds the start time of its Kotekan run, then by file and window within it, the
+    order recv wrote them. fpga_seq_num is not used, since it restarts near zero after an F-engine restart.
+    """
+    infos = [(*_file_info(path), path) for path in expand_paths(runs)]
+    if all(time_ns is not None for _, time_ns, coarse, _ in infos if coarse):
+        def key(item):
+            return (-1 if item[1] is None else item[1], item[3])
+    else:
+        def key(item):
+            file, index = split(item[3])
+            return (str(Path(file).parent), file, -1 if index is None else index)
+    return [(time_ns, coarse, path) for _, time_ns, coarse, path in sorted(infos, key=key)]

@@ -68,7 +68,7 @@ jobs:
       - run: python scripts/check_current_measurement_vocabulary.py
       - run: python scripts/check_current_configuration_identity.py
       - run: python scripts/check_current_schema_identity.py
-      - run: python -c "import pilot_proxy.cli, pilot_proxy.archive_health, pilot_proxy.products.reader, pilot_proxy.characterization.histogram_frames, pilot_proxy.chime.baseband_format"
+      - run: python -c "import pilot_proxy.cli, pilot_proxy.fixed_word, pilot_proxy.fixed_word_bundle, pilot_proxy.run_files, pilot_proxy.chime.frame_adapter"
 
   wheel-resources:
     runs-on: ubuntu-latest

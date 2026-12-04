@@ -109,12 +109,7 @@ the operating documentation in these paths:
 - `configs/` - detector-core, receiver-profile, and stream-map JSON examples for
   standalone and integration workflows.
 - `docs/METHOD_SPEC.md` - equation-first method contract for CHIME products.
-- `docs/PRODUCT_SCHEMA.md` - the only supported per-pilot product contract.
-- `docs/PER_PILOT_PRODUCT_FIELDS.md` - detailed shared-field reference.
-- `docs/FINE_REDUCTION_PRODUCTS.md` - fine-measurement and diagnostic fields.
-- `docs/CHIME_RUN_WORKFLOW.md` - CHIME data contract, weight convention and
-  run products.
-- `docs/DATA_PRODUCTS.md` - emitted file, array, and table definitions.
+- `docs/FIXED_WORD.md` - the fixed word of each channel and how it is bound.
 - `docs/OPERATOR_HANDOFF.md` - runtime-bundle and Kotekan handoff notes.
 - `docs/DESIGN_DECISIONS.md` - recorded detector and integration decisions.
 - `docs/PilotProxy_DD001_Design_Document.tex` - formal design document (build to PDF).
@@ -412,8 +407,9 @@ make test-kernel
 ## CHIME archive scans
 
 The CHIME archive scans of record were made with an earlier release; the tag
-`pre-purge-2026-11-23` holds the survey, scan and combine code. The current
-package reads their per-pilot products (see [product schema](PRODUCT_SCHEMA.md)).
+`pre-purge-2026-11-23` holds the survey, scan and combine code. The readers of
+their per-pilot products were removed with threshold calibration; commit
+9e4fe2e holds them.
 The runtime settings are the
 [receiver profile](../configs/receiver_profiles/chime_dtv_fengine.json),
 [detector core profile](../configs/detector_core/pilotproxy_cuda_local_reference_power_ratio.json)

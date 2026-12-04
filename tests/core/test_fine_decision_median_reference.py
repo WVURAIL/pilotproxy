@@ -133,24 +133,3 @@ def test_a_boundary_past_uint64_is_always_masked():
     assert required_multipliers_by_rank_v2(powers, designated=designated, bulk_mask=bulk)[47] == ALWAYS_MASKED_Q16
 
 
-def test_archive_scorer_gives_the_v2_boundary_and_score():
-    from pilot_proxy.detectors.narrowband_marker.fine_histogram_frames import final_score_arrays
-
-    rng = np.random.default_rng(3)
-    designated, bulk = geometry()
-    rank = (int(bulk.sum()) - 1) // 2
-    powers = np.stack([frame(rng, zeros=int(rng.integers(0, 20)),
-                             line=(int(rng.choice(designated)), int(rng.integers(1, 60) * 10**9)) if i % 2 else None)
-                       for i in range(12)])
-    out = final_score_arrays(powers, np.ones(len(powers), dtype=bool), anchor_bin=ANCHOR, bulk_mask=bulk,
-                             designated_half_width=HALF, rho=rank + 1, decision_version=2)
-    old = final_score_arrays(powers, np.ones(len(powers), dtype=bool), anchor_bin=ANCHOR, bulk_mask=bulk,
-                             designated_half_width=HALF, rho=rank + 1)
-    assert not np.array_equal(out["fine_required_multiplier_q16"], old["fine_required_multiplier_q16"])
-    for i, f in enumerate(powers):
-        ref = fine_required_multiplier_q16_v2(f, anchor_bin=ANCHOR, designated_half_width=HALF, bulk_mask=bulk,
-                                              cfar_rank=rank)
-        assert out["fine_rank_valid"][i] and int(out["fine_required_multiplier_q16"][i]) == ref.multiplier_q16
-        peak = oracle(f, designated, bulk, rank, 1)[1]
-        assert out[f"fine_score_z{rank + 1}"][i] == float(peak)
-        assert ref.multiplier_q16 == -(-(peak * MULTIPLIER_ONE).numerator // (peak * MULTIPLIER_ONE).denominator)

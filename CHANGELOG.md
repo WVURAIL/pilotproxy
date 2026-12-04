@@ -5,6 +5,25 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- Fixed words replace threshold calibration. `pilot-proxy fixed-words` writes each channel's word from the
+  residual tolerance, the coupling and the detector geometry (`fixed_word.py`), with `r_c` and the null level
+  from the channelizer model and the weights, and `bind-fixed-words` binds a word table into an exported
+  bundle with the `mask_qualification` record Kotekan reads. Removed: `calibrate-bundle`, `test-bundle`,
+  `qualify-bundle`, `plan-run`, `process-run`, `run-scores`, `compile-operating-policy`,
+  `validate-operating-policy`, `characterize score-cache`, the default word (control quantile, false
+  discovery rate, night), the threshold rule, the power-limit word and the fixed-word outcome, with their
+  tools, tests and docs. Bundles already qualified, such as the Pathfinder's, still validate. The run readers
+  of `run-spectrogram` and the input counts move to `run_readers.py`. Calibration on data is future work.
+- The calibration products are no longer recorded or read. Kotekan's templates drop `dtv_calibration_mode`. A run
+  records only `dtv_mask` and, with kotekan#1924, `dtv_stat`. Removed: `run-spectrogram`, `run_readers.py` (its path
+  helpers move to `run_files.py`), `tools/analyze_dtv_run.py` and `tools/make_pathfinder_mock_run.py`.
+  `check_pathfinder_dtv_run.py` no longer reads fine powers or fine support or plots spectrograms,
+  `combine_pathfinder_dtv_run.py` combines `mask` and `stat` by default, and `pathfinder_preflight.py` checks for
+  `mask` and `stat` only. Older runs that hold `dtv_powers`, `dtv_fine_support` and `dtv_fine_powers` still combine.
+- Archive frame-power measurement removed: `characterize` (archive, histogram-frames, fine-histogram-frames),
+  `chime-plot`, `validate-products`, the per-pilot product readers and contract, the archive health gate,
+  the era and block code, `tools/audit_per_pilot.py` and the product docs. The detector, its synthetic
+  validation, capture replay and the live-run checks stay.
 - FDR default word follow-ups: with `--night`, a channel whose captures record no frame time uses all its frames
   (`frames_used` `all (no frame time)`, with a warning) instead of stopping the calibration; a channel with no night
   or no decided frames says so in `word_source`; saturated frames are left out of the control null and the channel's

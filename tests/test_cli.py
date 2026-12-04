@@ -492,29 +492,3 @@ def test_validate_runtime_weight_bundle_wrapper(monkeypatch, tmp_path, capsys) -
     assert "valid, num_errors, bundle_dir" in out
 
 
-def test_validate_products_wrapper(monkeypatch, tmp_path) -> None:
-    calls = []
-
-    # noinspection PyShadowingNames
-
-    def fake_run(cmd, *, cwd, env):
-        calls.append((cmd, cwd, env))
-        return SimpleNamespace(returncode=0)
-
-    monkeypatch.setattr(cli.subprocess, "run", fake_run)
-
-    result = cli.main(
-        [
-            "validate-products",
-            "--run-dir",
-            str(tmp_path / "run"),
-            "--output-json",
-            str(tmp_path / "validation.json"),
-        ]
-    )
-
-    assert result == 0
-    cmd = calls[0][0]
-    assert cmd[:3] == [cli.sys.executable, "-m", "pilot_proxy.chime.validate_products"]
-    assert cmd[cmd.index("--run-dir") + 1].endswith("run")
-    assert cmd[cmd.index("--output-json") + 1].endswith("validation.json")

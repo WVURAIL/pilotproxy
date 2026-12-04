@@ -17,10 +17,8 @@ to the equations below, and serialized names that differ are listed.
 | Peak target `n_peak` | Largest `2 S_0[f]` over all 256 fine bins (v3) | `dtv_stat[..., 0]`, `FineStat.n_peak` |
 | Median reference `d_rho` | Median of `S_1[f] + S_2[f]` over the 128 even bins, rank 63 (v3) | `dtv_stat[..., 1]`, `FineStat.d_rho` |
 | Threshold `eta` | Dimensionless limit on `w` | `eta_q16 / 65536` |
-| Default word | Control's 1% word scaled to the channel's null level, for a backend with no word of its own (v3) | `cfar_multiplier_q16` |
-| Power-limit word | Word of the power-limit test, applied by N2 (v3) | `power_limit_multiplier_q16` |
-| Retention `kappa` | Equal-event probability kept | `threshold_rule.sweep` |
-| Shelf proxy `x` | Signed retained mean excess times `C_shelf`, floored after averaging | Sweep `x`; uncertainty in `se` |
+| Fixed word | Word of a channel from the tolerance, the coupling and the detector geometry (v3) | `cfar_multiplier_q16`, `fixed_word.py` |
+| Power-limit word | Word of the removed power-limit test, read where an older v3 bundle carries it | `power_limit_multiplier_q16` |
 | Bias ratio `r` | `a abs(R_DV)` | `bias_over_sigma` |
 
 ## Power ratios and the F distribution
@@ -82,8 +80,7 @@ certified.
 
 Schema-v5 archives are read through their stored fine spectra, because the
 row-domain powers stored in v5 differ from the frame powers. Other frozen
-records keep their schemas and meanings. Readers accept only the documented
-versions (see [PRODUCT_SCHEMA.md](PRODUCT_SCHEMA.md)).
+records keep their schemas and meanings.
 
 In RFIsher, the fitted damping variance is denoted `s_NL`, and `sigma_nl`
 denotes the physical damping length. The `_Pres` row stores a residual bias
@@ -99,21 +96,8 @@ forecast modes. The channel table supplies power_scale in
 a = power_scale*x**2, with a in mK^2. This is a model convention, not a
 measured sky calibration. RFIsher schema-v3 response_dv is per mK^2.
 
-The power-limit word (`power_limit_word.py`) maximizes retention subject to
-f*power_scale*(x + 2 s)^2 <= limit, with x = max(C_s e(u) - o - delta(u), 0)/r_c:
-the kept mean excess less the control's null o and selection shift delta(u),
-floored after averaging, over the pilot passband factor r_c, which also divides s. The plan names the inputs under `power_limit`:
-`table` (the RFIsher channel table, for power_scale), `limits` (a JSON object
-mapping channel numbers to positive powers in mK^2), `coupling` f, `curvature`,
-`margin` and `pilot_passband` r_c (`plan-run` and `process-run` take them through --power-limit).
-The per-channel limit comes from a finite-model check; it has no default and
-must not be copied from an unchecked linear one-sigma tolerance.
-
-The archive study tool `tools/threshold_rule.py` selects by a different rule:
-the upper first-order bias ratio at most one and the upper additive power no
-greater than the limit, with no control corrections. It takes the limits
-through --power-limits.
-
-These are conditional, in-sample selections. The conversion's range and
-uncertainty and an independent evaluation of the frozen configuration are
-needed before reporting a physical operating result.
+The fixed word (`fixed_word.py`) is the word at which a pilot at the tolerated shelf is flagged with
+probability 0.9. The tolerated shelf is the smaller of sqrt(limit/(f*power_scale)) and the shelf of the
+noise or remainder test. The per-channel limit comes from a finite-model check; it has no default and
+must not be copied from an unchecked linear one-sigma tolerance. The word bounds the pilot of each kept
+frame, not the mean shelf of the kept frames, and it assumes the pilot traces the shelf.

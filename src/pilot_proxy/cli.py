@@ -13,13 +13,6 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence, cast
 
 from pilot_proxy.atsc_channels import physical_channel_to_pilot_hz
-from pilot_proxy.bundle_calibration import (
-    DEFAULT_WORD_RULES,
-    THRESHOLDS,
-    calibrate_bundle,
-    qualify_bundle,
-    test_bundle,
-)
 from pilot_proxy.detector_contract import (
     WEIGHT_COORDINATE_POST_NYQUIST_ZONE,
     WEIGHT_COORDINATE_RAW_INPUT,
@@ -32,7 +25,6 @@ from pilot_proxy.dtv_units import (
     PILOT_BELOW_DATA_DB,
     PILOT_CAPTURE_EFFICIENCY,
 )
-from pilot_proxy.fine_decision import FINE_DECISION_VERSIONS
 from pilot_proxy.integration import (
     DEFAULT_DETECTOR_CORE_PROFILE,
     default_reference_receiver_profile,
@@ -51,14 +43,6 @@ from pilot_proxy.paths import (
     GENERATED_DIR,
     SOURCE_CHECKOUT_ROOT,
     resolve_user_path,
-)
-from pilot_proxy.process_run import process_run
-from pilot_proxy.run_plans import CORE_PROFILE, write_run_plans
-from pilot_proxy.run_scores import build_run_scores
-from pilot_proxy.run_spectrogram import (
-    run_spectrogram,
-    write_masked_summary,
-    write_run_spectrogram,
 )
 from pilot_proxy.runtime_bundle import (
     export_runtime_weight_bundle,
@@ -186,22 +170,6 @@ def _add_optional_arg(
 ) -> None:
     if value is not None:
         argv.extend([flag, str(value)])
-
-
-def _cmd_chime_plot(args: argparse.Namespace) -> None:
-    argv = ["--run-dir", str(args.run_dir)]
-    if args.clean_figures:
-        argv.append("--clean-figures")
-    _run_module("pilot_proxy.chime.plots", argv)
-
-
-def _cmd_validate_products(args: argparse.Namespace) -> None:
-    argv = [
-        "--run-dir",
-        str(args.run_dir),
-    ]
-    _add_optional_arg(argv, "--output-json", args.output_json)
-    _run_module("pilot_proxy.chime.validate_products", argv)
 
 
 def _cmd_check_layout(args: argparse.Namespace) -> None:
@@ -359,92 +327,23 @@ def _cmd_validate_runtime_weight_bundle(args: argparse.Namespace) -> None:
         raise SystemExit(1)
 
 
-def _add_threshold_arguments(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("--threshold", choices=THRESHOLDS, default="knee",
-                        help="Word of each channel. knee: the default word, the knee for v1 and v2 and for v3 the word of "
-                             "--default-word-rule. power_limit: the word that keeps the most frames under a "
-                             "checked power limit.")
-    parser.add_argument("--power-limit", type=Path, default=None,
-                        help="For --threshold power_limit: JSON naming the response table and the checked power limits, "
-                             "with the curvature and the pilot passband factor of each channel and the margin.")
-    parser.add_argument("--decision-version", choices=FINE_DECISION_VERSIONS, default=None,
-                        help="Test the words are set for (default: fine_decision_v3). fine_decision_v2 for a Kotekan "
-                             "stage without kotekan#1924, and fine_decision_v1 for one that runs only that test.")
-    parser.add_argument("--night", type=float, nargs=2, default=None, metavar=("LATITUDE_DEG", "LONGITUDE_DEG_EAST"),
-                        help="Take the default word over the frames recorded with the Sun below the horizon at this "
-                             "site, as CHIME's 21 cm analyses use the data. DRAO is 49.3208 -119.6236.")
-    parser.add_argument("--default-word-rule", choices=DEFAULT_WORD_RULES, default=None,
-                        help="Rule of the v3 default word (default: fdr). fdr: the smallest word at which the channel's "
-                             "false discovery rate against the scaled control is at most the plan's fdr_level (1%% by default). "
-                             "control_quantile: the "
-                             "control's 1%% word scaled to the channel, the rule of the Pathfinder runs.")
+def _cmd_fixed_words(args: argparse.Namespace) -> None:
+    from pilot_proxy.fixed_word import words_from_inputs
+
+    if args.output.exists():
+        raise SystemExit(f"{args.output} exists; a word table is never overwritten")
+    table = words_from_inputs(args.inputs_dir, inputs=args.summed_inputs, coupling_field=args.coupling_field)
+    write_json_strict(args.output, table)
+    for channel, row in table["channels"].items():
+        print(f"channel {channel}: word {row['word_q16']} (eta {row['eta']:.4f}), set by the {row['binding_test']} test")
 
 
-def _cmd_plan_run(args: argparse.Namespace) -> None:
-    plans = write_run_plans(bundle_dir=args.bundle_dir, runs=args.run, output_dir=args.output_dir, epoch=args.epoch,
-                            receiver_profile=args.receiver_profile, detector_core_profile=args.detector_core_profile,
-                            null_quantile=args.null_quantile, calibration_share=args.calibration_share,
-                            threshold=args.threshold, power_limit=args.power_limit,
-                            decision_version=args.decision_version, night_site=args.night,
-                            default_word_rule=args.default_word_rule)
-    for channel, paths in plans["calibrate"]["channels"].items():
-        print(f"channel {channel}: {len(paths)} files to calibrate, {len(plans['test']['channels'][channel])} to test")
+def _cmd_bind_fixed_words(args: argparse.Namespace) -> None:
+    from pilot_proxy.fixed_word_bundle import bind_fixed_words
 
-
-def _cmd_process_run(args: argparse.Namespace) -> None:
-    summary = process_run(bundle_dir=args.bundle_dir, runs=args.run, epoch=args.epoch, output_dir=args.output_dir,
-                          calibration_share=args.calibration_share, null_quantile=args.null_quantile,
-                          receiver_profile=args.receiver_profile, detector_core_profile=args.detector_core_profile,
-                          chunk_seconds=args.chunk_seconds, threshold=args.threshold, power_limit=args.power_limit,
-                          decision_version=args.decision_version, night_site=args.night,
-                          default_word_rule=args.default_word_rule, log=lambda line: print(line, flush=True))
-    print((args.output_dir / "summary.md").read_text(), end="")
-    if not summary["passed"]:
-        raise SystemExit(1)
-
-
-def _cmd_run_spectrogram(args: argparse.Namespace) -> None:
-    results = []
-    for channel in args.channel:
-        result = run_spectrogram(bundle_dir=args.bundle_dir, runs=args.run, channel=channel,
-                                 chunk_seconds=args.chunk_seconds)
-        data, figure = write_run_spectrogram(result, args.output_dir)
-        results.append(result)
-        print(f"channel {channel}: {int(result['kept'].sum())} of {int(result['frames'].sum())} frames kept, "
-              f"{data}, {figure}")
-    print(write_masked_summary(results, args.output_dir))
-
-
-def _cmd_run_scores(args: argparse.Namespace) -> None:
-    for channel in args.channel:
-        result = build_run_scores(bundle_dir=args.bundle_dir, runs=args.run, channel=channel, output_dir=args.output_dir,
-                                  event_seconds=args.event_seconds, jobs=args.jobs)
-        print(f"channel {channel}: {result['frames']} frames, {result['events']} events, "
-              f"{result['masked_percent']}% masked at the bundle word")
-
-
-def _cmd_calibrate_bundle(args: argparse.Namespace) -> None:
-    report = calibrate_bundle(plan_path=args.plan, output_dir=args.output_dir)
-    print(f"threshold {report['threshold']}")
-    print(f"floor {report['floor_word_q16']} (eta {report['floor_eta']:.4f}) from {report['floor_source']}")
-    for channel, row in report["channels"].items():
-        print(f"channel {channel}: anchor {row['anchor_bin']} ({row['anchor_source']}), "
-              f"word {row['word_q16']} (eta {row['eta']:.4f}) from {row['word_source']}")
-
-
-def _cmd_test_bundle(args: argparse.Namespace) -> None:
-    report = test_bundle(bundle_dir=args.bundle_dir, plan_path=args.plan, output_json=args.output_json)
-    for row in report["checks"]:
-        print(f"{'PASS' if row['passed'] else 'FAIL'}  {row['check']}: {row['detail']}")
-    if not report["passed"]:
-        raise SystemExit(1)
-
-
-def _cmd_qualify_bundle(args: argparse.Namespace) -> None:
-    summary = qualify_bundle(bundle_dir=args.bundle_dir, test_report=args.test_report,
-                             reviewer=args.reviewer, output_dir=args.output_dir)
+    summary = bind_fixed_words(bundle_dir=args.bundle_dir, words=args.words, reviewer=args.reviewer,
+                               epoch=args.epoch, control_word_q16=args.control_word_q16, output_dir=args.output_dir)
     print(json.dumps(summary, indent=2))
-
 
 def _cmd_list_channels(args: argparse.Namespace) -> None:
     weights = DetectorWeightBank(explicit_path=args.weights_path)
@@ -468,27 +367,6 @@ def _cmd_list_channels(args: argparse.Namespace) -> None:
             f"{bool(adaptive_reference_placement)}"
         )
     _print_adaptive_reference_diagnostics(layouts)
-
-
-# Steps of the characterize group. Each step is a module with its own
-# ``main(argv)``, and the group passes the remaining arguments to it.
-CHARACTERIZE_STEPS = {
-    "archive": "pilot_proxy.characterization.run",
-    "histogram-frames": "pilot_proxy.characterization.histogram_frames",
-    "fine-histogram-frames": "pilot_proxy.detectors.narrowband_marker.fine_histogram_frames",
-    "score-cache": "pilot_proxy.characterization.score_cache",
-}
-
-
-def _cmd_step(steps: dict[str, str]):
-    def run(args: argparse.Namespace) -> None:
-        import importlib
-
-        module = importlib.import_module(steps[args.step])
-        status = module.main(list(args.step_args))
-        if status:
-            raise SystemExit(status)
-    return run
 
 
 def _print_adaptive_reference_diagnostics(
@@ -609,25 +487,6 @@ def _cmd_validate_fine_capture_replay(args: argparse.Namespace) -> None:
         raise SystemExit(1)
 
 
-def _cmd_compile_operating_policy(args: argparse.Namespace) -> None:
-    from pilot_proxy.operating_policy import write_policy
-
-    try:
-        report = write_policy(args.plan, args.output_dir, require_complete=args.require_complete)
-    except (ValueError, OSError) as exc:
-        raise SystemExit(str(exc)) from exc
-    state = "complete" if report["deployment_configuration_complete"] else "pending calibration"
-    print(f"Operating policy written to {args.output_dir}: {state}; activation is not authorized.")
-
-
-def _cmd_validate_operating_policy(args: argparse.Namespace) -> None:
-    from pilot_proxy.operating_policy import validate_policy
-
-    try:
-        validate_policy(args.policy_dir)
-    except (ValueError, OSError) as exc:
-        raise SystemExit(str(exc)) from exc
-    print("Operating policy identities and assignments verified; activation is not authorized.")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -903,91 +762,33 @@ def build_parser() -> argparse.ArgumentParser:
     validate_bundle.add_argument("--output-json", type=Path, default=None)
     validate_bundle.set_defaults(func=_cmd_validate_runtime_weight_bundle)
 
-    calibrate = _add_command(
-        "calibrate-bundle",
-        "Build a detect-only commissioning bundle from captures.",
-    )
-    calibrate.add_argument("--plan", type=Path, required=True,
-                           help="Calibration plan JSON. Its decision_version is fine_decision_v3 unless it names "
-                                "fine_decision_v2 or fine_decision_v1.")
-    calibrate.add_argument("--output-dir", type=Path, required=True, help="New bundle directory.")
-    calibrate.set_defaults(func=_cmd_calibrate_bundle)
 
-    plan_run = _add_command(
-        "plan-run",
-        "Split a detect-only run into calibrate.json and test.json.",
+    words = _add_command(
+        "fixed-words",
+        "Write the fixed word of each channel from the tolerance, the coupling and the detector geometry.",
     )
-    plan_run.add_argument("--bundle-dir", type=Path, required=True, help="Bundle of the run.")
-    plan_run.add_argument("--run", nargs="+", required=True, help="dtv_fine_powers files or glob patterns, such as 'dtv/acq_*/dtv_fine_powers*.h5'.")
-    plan_run.add_argument("--output-dir", type=Path, required=True)
-    plan_run.add_argument("--epoch", required=True, help="When and where the run was recorded.")
-    plan_run.add_argument("--receiver-profile", type=Path, default=None)
-    plan_run.add_argument("--detector-core-profile", type=Path, default=Path(CORE_PROFILE))
-    plan_run.add_argument("--null-quantile", type=float, default=0.99)
-    plan_run.add_argument("--calibration-share", type=float, default=2.0 / 3.0,
-                          help="Share of each channel's files, from the start, used to calibrate. 0.5 splits 48 h by day.")
-    _add_threshold_arguments(plan_run)
-    plan_run.set_defaults(func=_cmd_plan_run)
+    words.add_argument("--inputs-dir", type=Path, required=True,
+                       help="Directory of coupling.json, second_test.json, power_limits.json, pilot_passband.json and "
+                            "null_level.json, as tools/build_fixed_word_inputs.py writes them.")
+    words.add_argument("--summed-inputs", type=int, required=True, help="Inputs the detector sums (2048 on CHIME).")
+    words.add_argument("--coupling-field", default="coupling", choices=("coupling", "coupling_upper_84"),
+                       help="Coupling of record, or its 84%% upper bound.")
+    words.add_argument("--output", type=Path, required=True, help="New word table (JSON).")
+    words.set_defaults(func=_cmd_fixed_words)
 
-    process = _add_command(
-        "process-run",
-        "Split a detect-only run, calibrate, test, plot and summarize it in one step.",
+    bind = _add_command(
+        "bind-fixed-words",
+        "Bind the fixed words of a word table into an exported bundle, qualified for masking.",
     )
-    process.add_argument("--bundle-dir", type=Path, required=True, help="Bundle of the run.")
-    process.add_argument("--run", nargs="+", required=True, help="dtv_fine_powers files or glob patterns, such as 'dtv/acq_*/dtv_fine_powers*.h5'.")
-    process.add_argument("--epoch", required=True, help="When and where the run was recorded.")
-    process.add_argument("--output-dir", type=Path, required=True, help="New or empty directory.")
-    process.add_argument("--calibration-share", type=float, default=2.0 / 3.0,
-                         help="Share of each channel's files, from the start, used to calibrate. 0.5 splits 48 h by day.")
-    process.add_argument("--null-quantile", type=float, default=0.99)
-    process.add_argument("--receiver-profile", type=Path, default=None)
-    process.add_argument("--detector-core-profile", type=Path, default=Path(CORE_PROFILE))
-    process.add_argument("--chunk-seconds", type=float, default=10.0)
-    _add_threshold_arguments(process)
-    process.set_defaults(func=_cmd_process_run)
-
-    spectrogram = _add_command(
-        "run-spectrogram",
-        "Plot the fine powers of a detect-only run with and without the mask.",
-    )
-    spectrogram.add_argument("--bundle-dir", type=Path, required=True, help="Bundle of the run.")
-    spectrogram.add_argument("--run", nargs="+", required=True, help="dtv_fine_powers files or glob patterns, such as 'dtv/acq_*/dtv_fine_powers*.h5'.")
-    spectrogram.add_argument("--channel", type=int, nargs="+", required=True, help="Physical channels.")
-    spectrogram.add_argument("--chunk-seconds", type=float, default=10.0)
-    spectrogram.add_argument("--output-dir", type=Path, required=True)
-    spectrogram.set_defaults(func=_cmd_run_spectrogram)
-
-    scores = _add_command(
-        "run-scores",
-        "Write the threshold rule's score cache from a detect-only run.",
-    )
-    scores.add_argument("--bundle-dir", type=Path, required=True, help="Bundle of the run.")
-    scores.add_argument("--run", nargs="+", required=True, help="dtv_fine_powers files or glob patterns.")
-    scores.add_argument("--channel", type=int, nargs="+", required=True, help="Physical channels.")
-    scores.add_argument("--event-seconds", type=float, default=10.0, help="Chunk that clusters the error.")
-    scores.add_argument("--jobs", type=int, default=1, help="Files scored in parallel.")
-    scores.add_argument("--output-dir", type=Path, required=True)
-    scores.set_defaults(func=_cmd_run_scores)
-
-    test = _add_command(
-        "test-bundle",
-        "Check a bundle on captures it was not made from.",
-    )
-    test.add_argument("--bundle-dir", type=Path, required=True, help="Bundle directory to test.")
-    test.add_argument("--plan", type=Path, required=True, help="Test plan JSON.")
-    test.add_argument("--output-json", type=Path, default=None)
-    test.set_defaults(func=_cmd_test_bundle)
-
-    qualify = _add_command(
-        "qualify-bundle",
-        "Copy a tested bundle with its channels qualified for masking.",
-    )
-    qualify.add_argument("--bundle-dir", type=Path, required=True, help="Bundle that was tested.")
-    qualify.add_argument("--test-report", type=Path, required=True,
-                         help="Passing test-bundle --output-json report of that bundle.")
-    qualify.add_argument("--reviewer", required=True, help="Person who read the report and qualifies the bundle.")
-    qualify.add_argument("--output-dir", type=Path, required=True, help="New bundle directory.")
-    qualify.set_defaults(func=_cmd_qualify_bundle)
+    bind.add_argument("--bundle-dir", type=Path, required=True,
+                      help="Bundle from export-runtime-weight-bundle: the channels to mask and the control.")
+    bind.add_argument("--words", type=Path, required=True, help="Word table from pilot-proxy fixed-words.")
+    bind.add_argument("--reviewer", required=True, help="Person who chose the channels to mask.")
+    bind.add_argument("--epoch", required=True, help="Label of the inputs the words were set from.")
+    bind.add_argument("--control-word-q16", type=int, required=True,
+                      help="Word of the control, recorded; it masks only with Kotekan's mask_control.")
+    bind.add_argument("--output-dir", type=Path, required=True, help="New bundle directory.")
+    bind.set_defaults(func=_cmd_bind_fixed_words)
 
     fine_capture = _add_command(
         "replay-fine-capture",
@@ -1004,60 +805,6 @@ def build_parser() -> argparse.ArgumentParser:
     )
     validate_capture.add_argument("--replay-dir", type=Path, required=True)
     validate_capture.set_defaults(func=_cmd_validate_fine_capture_replay)
-
-    operating_policy = _add_command(
-        "compile-operating-policy",
-        "Compile the threshold rule's decisions into fine thresholds and the permanent mask for offline deployment review.",
-    )
-    operating_policy.add_argument("--plan", type=Path, required=True)
-    operating_policy.add_argument("--output-dir", type=Path, required=True,
-                                  help="New review directory; existing outputs are never overwritten.")
-    operating_policy.add_argument("--require-complete", action="store_true",
-                                  help="Refuse when a deployed channel's bundle profile does not carry its word yet.")
-    operating_policy.set_defaults(func=_cmd_compile_operating_policy)
-
-    validate_operating_policy = _add_command(
-        "validate-operating-policy",
-        "Authenticate and recompile an operating-policy review without activating it.",
-    )
-    validate_operating_policy.add_argument("--policy-dir", type=Path, required=True)
-    validate_operating_policy.set_defaults(func=_cmd_validate_operating_policy)
-
-    chime_plot = _add_command(
-        "chime-plot",
-        "Regenerate the diagnostic figures for a completed CHIME run "
-        "directory.",
-    )
-    chime_plot.add_argument("--run-dir", type=Path, required=True,
-                            help="CHIME run directory.")
-    chime_plot.add_argument(
-        "--clean-figures",
-        action="store_true",
-        help="Delete known CHIME figures before regenerating plots.",
-    )
-    chime_plot.set_defaults(func=_cmd_chime_plot)
-
-    validate_products = _add_command(
-        "validate-products",
-        "Validate a CHIME run directory's products against the current product "
-        "schema.",
-    )
-    validate_products.add_argument("--run-dir", type=Path, required=True,
-                                   help="CHIME run directory.")
-    validate_products.add_argument("--output-json", type=Path, default=None,
-                                   help="Also write the validation report as "
-                                        "JSON.")
-    validate_products.set_defaults(func=_cmd_validate_products)
-
-    characterize = _add_command(
-        "characterize",
-        "Archive characterization: the release the frame exports are keyed to (archive), "
-        "the frame exports and the score cache.",
-    )
-    characterize.add_argument("step", choices=sorted(CHARACTERIZE_STEPS))
-    characterize.add_argument("step_args", nargs=argparse.REMAINDER,
-                              help="arguments of the step (see pilot-proxy characterize STEP --help)")
-    characterize.set_defaults(func=_cmd_step(CHARACTERIZE_STEPS))
 
     return parser
 

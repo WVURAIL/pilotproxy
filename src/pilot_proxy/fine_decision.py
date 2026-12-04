@@ -91,13 +91,10 @@ cuda/pilotproxy_decision.h). masks_from_stat decides recorded rows.
 Words
 -----
 
-calibrate-bundle (bundle_calibration.py) writes the words. Under v1 and v2
-a channel's word is its knee or the floor. With the power-limit threshold it
-is the power-limit word, or the floor where no word passes. Under v3 each
-channel gets a default word, the control's 1% word scaled to the channel.
-With the power-limit threshold each channel also gets a power-limit word
-(power_limit_word.py): its passing word, or the reject word 1, which masks
-the channel whole, where no word passes. v3_word returns the word that
+A v3 channel's word is its fixed word (fixed_word.py), set from the residual
+tolerance, the coupling and the detector geometry and bound into the bundle
+by bind-fixed-words. Words of v1 and v2 bundles, and v3 words already in a
+qualified bundle, are read as they are. v3_word returns the word that
 Kotekan's DtvRfiMask applies to a v3 channel.
 """
 from __future__ import annotations

@@ -1,7 +1,6 @@
 """Recorded fine decision v3 statistics: their decisions, and the Pathfinder tools that read them."""
 import importlib.util
 import json
-import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -147,76 +146,6 @@ def test_compare_tool_counts_a_block_read_twice_once(run):
         assert twice[freq_id][1].tolist() == once[freq_id][1].tolist()
 
 
-def _raw(path, rows, freqs, dtype, seq0=1 << 34):
-    """A rawFileWrite file as analyze_dtv_run.py reads it: per frame, the metadata size, metadata and payload."""
-    tool = _tool("analyze_dtv_run")
-    offset = tool.nfreq_offset()
-    with open(path, "wb") as out:
-        for index, row in enumerate(rows):
-            meta = bytearray(offset + 4 + 4 * len(freqs))
-            struct.pack_into("<q", meta, tool.SEQ_OFFSET, seq0 + index * tool.FRAME_SAMPLES)
-            struct.pack_into("<q", meta, tool.PERIOD_OFFSET, tool.FRAME_SAMPLES)
-            struct.pack_into(f"<i{len(freqs)}i", meta, offset, len(freqs), *freqs)
-            out.write(struct.pack("<I", len(meta)) + bytes(meta) + np.asarray(row, dtype).tobytes())
-
-
-def test_analyze_tool_reads_an_unevaluated_v3_row_as_untested(tmp_path):
-    frames, freqs = 4, [844, 845]
-    run_dir = tmp_path / "run"
-    run_dir.mkdir()
-    _raw(run_dir / "dtv_mask_0.raw", np.zeros((frames, 2)), freqs, np.int8)
-    _raw(run_dir / "dtv_powers_0.raw", np.ones((frames, 2, 3)), freqs, "<u8")
-    _raw(run_dir / "dtv_fine_support_0.raw", np.full((frames, 2, 2), -1), freqs, "<i4")
-    stat = np.zeros((frames, 2, 2), np.uint64)
-    stat[:, 0] = [5, 10]                                  # decided on every frame
-    stat[:, 1] = [0, MISSING_ROW]                         # the detector never evaluated this channel
-    _raw(run_dir / "dtv_stat_0.raw", stat, freqs, "<u8")
-    bundle = tmp_path / "bundle"
-    bundle.mkdir()
-    rows = [dict(receiver_channel_id=f, physical_channel=c, null_power_ratio=1.0,
-                 fine_calibration=dict(status="calibrated", decision_version="fine_decision_v3",
-                                       cfar_multiplier_q16=65536)) for f, c in zip(freqs, (14, 15))]
-    (bundle / "pilot_profiles.json").write_text(json.dumps(dict(profiles=rows)))
-    out = tmp_path / "out.json"
-    subprocess.run([sys.executable, str(ROOT / "tools" / "analyze_dtv_run.py"), "--run-dir", str(run_dir),
-                    "--bundle-dir", str(bundle), "--num-freq", "2", "--json", str(out)], capture_output=True)
-    result = json.loads(out.read_text())
-    assert result["channels"]["14"]["valid"] == frames
-    assert result["channels"]["15"]["valid"] == 0
-    assert result["checks"]["ch15_rank_support_valid_every_frame"] is False
-    # frame counts that differ are reported, not a crash in a reshape
-    _raw(run_dir / "dtv_stat_0.raw", stat[:3], freqs, "<u8")
-    done = subprocess.run([sys.executable, str(ROOT / "tools" / "analyze_dtv_run.py"), "--run-dir", str(run_dir),
-                           "--bundle-dir", str(bundle), "--num-freq", "2"], capture_output=True, text=True)
-    assert done.returncode == 1 and "dtv_stat has 3 frames" in done.stderr
-
-
-def test_analyze_tool_keeps_the_numa_domains_apart(tmp_path):
-    frames, freqs = 2, [844, 845]
-    run_dir = tmp_path / "run"
-    run_dir.mkdir()
-    stat = np.zeros((frames, 2, 2), np.uint64)
-    stat[:, :, 1] = 10
-    for domain, freq_list in (("n0", freqs), ("n1", [900, 901])):
-        for product, rows, dtype in (("mask", np.zeros((frames, 2)), np.int8), ("powers", np.ones((frames, 2, 3)), "<u8"),
-                                     ("fine_support", np.full((frames, 2, 2), -1), "<i4"), ("stat", stat, "<u8")):
-            _raw(run_dir / f"cx01_dtv_{product}_{domain}_0000000.raw", rows, freq_list, dtype)
-    bundle = tmp_path / "bundle"
-    bundle.mkdir()
-    rows = [dict(receiver_channel_id=f, physical_channel=c, null_power_ratio=1.0,
-                 fine_calibration=dict(status="calibrated", decision_version="fine_decision_v3",
-                                       cfar_multiplier_q16=65536)) for f, c in zip(freqs, (14, 15))]
-    (bundle / "pilot_profiles.json").write_text(json.dumps(dict(profiles=rows)))
-    command = [sys.executable, str(ROOT / "tools" / "analyze_dtv_run.py"), "--run-dir", str(run_dir),
-               "--bundle-dir", str(bundle), "--num-freq", "2"]
-    mixed = subprocess.run(command, capture_output=True, text=True)
-    assert mixed.returncode == 1 and "NUMA domains ['n0', 'n1']" in mixed.stderr
-    out = tmp_path / "n0.json"
-    subprocess.run(command + ["--domain", "n0", "--json", str(out)], capture_output=True)
-    result = json.loads(out.read_text())
-    assert result["frames"] == frames and result["frequencies"] == freqs
-
-
 def _run_tool(name, *args):
     return subprocess.run([sys.executable, str(ROOT / "tools" / f"{name}.py"), *map(str, args)],
                           capture_output=True, text=True)
@@ -244,67 +173,3 @@ def test_check_tool_stops_on_two_windows_with_one_sequence_number(run):
     assert done.returncode == 1 and "fpga_seq_num 0 differ" in done.stderr
 
 
-def test_analyze_tool_finds_the_archive_ranges_at_the_words_n2_applies(tmp_path):
-    bundle = _bundle(tmp_path)
-    profiles = json.loads((bundle / "pilot_profiles.json").read_text())
-    for row in profiles["profiles"]:
-        row["null_power_ratio"] = 1.0
-    (bundle / "pilot_profiles.json").write_text(json.dumps(profiles))
-    frames, freqs = 4, [V3, V1]
-    run_dir = tmp_path / "run"
-    run_dir.mkdir()
-    _raw(run_dir / "dtv_mask_0.raw", np.zeros((frames, 2)), freqs, np.int8)
-    _raw(run_dir / "dtv_powers_0.raw", np.ones((frames, 2, 3)), freqs, "<u8")
-    _raw(run_dir / "dtv_fine_support_0.raw", np.ones((frames, 2, 2)), freqs, "<i4")
-    stat = np.zeros((frames, 2, 2), np.uint64)
-    stat[:, 0] = [10, 10]                                 # kept at every word
-    stat[:, 1] = [0, MISSING_ROW]                         # the v1 channel has no statistic
-    _raw(run_dir / "dtv_stat_0.raw", stat, freqs, "<u8")
-
-    def entry(label, words):
-        return {str(c): dict(word_q16=w, monthly_p05=0.0, monthly_p95=1.0, label=label) for c, w in words.items()}
-    # channel 18 carries a power-limit word, which N2 applies, so the ranges at its default word are not this bundle's
-    ranges = {"default": entry("default", {18: 65536, 24: 3 * 65536, 29: 65536, 37: 65536}),
-              "applied": entry("applied", {18: 2 * 65536, 24: 3 * 65536, 29: 65536, 37: 65536})}
-    (tmp_path / "ranges.json").write_text(json.dumps(ranges))
-    out = tmp_path / "out.json"
-    _run_tool("analyze_dtv_run", "--run-dir", run_dir, "--bundle-dir", bundle, "--num-freq", 2,
-              "--ranges", tmp_path / "ranges.json", "--json", out)
-    result = json.loads(out.read_text())
-    assert result["checks"]["archive_ranges_found_for_bundle"]
-    assert {c: r["archive_range"]["label"] for c, r in result["channels"].items()} == {"18": "applied", "29": "applied"}
-
-
-def test_analyze_tool_finds_the_archive_ranges_of_a_v1_bundle_at_its_words(tmp_path):
-    # a v1 bundle has no v3 channel, so the tool reads no dtv_stat and matches each channel at its cfar_multiplier_q16
-    bundle = tmp_path / "bundle"
-    bundle.mkdir()
-    rows = [dict(receiver_channel_id=f, physical_channel=c, null_power_ratio=1.0,
-                 fine_calibration=dict(status="calibrated", decision_version="fine_decision_v1", anchor_bin=141,
-                                       cfar_multiplier_q16=w))
-            for f, c, w in ((V3, 18, 2 * 65536), (V1, 29, 65536))]
-    (bundle / "pilot_profiles.json").write_text(json.dumps(dict(profiles=rows)))
-    frames, freqs = 4, [V3, V1]
-    run_dir = tmp_path / "run"
-    run_dir.mkdir()
-    _raw(run_dir / "dtv_mask_0.raw", np.zeros((frames, 2)), freqs, np.int8)
-    _raw(run_dir / "dtv_powers_0.raw", np.ones((frames, 2, 3)), freqs, "<u8")
-    _raw(run_dir / "dtv_fine_support_0.raw", np.ones((frames, 2, 2)), freqs, "<i4")
-    # without --ranges the mechanics checks alone decide the result
-    out = tmp_path / "plain.json"
-    done = _run_tool("analyze_dtv_run", "--run-dir", run_dir, "--bundle-dir", bundle, "--num-freq", 2, "--json", out)
-    assert done.returncode == 0, done.stdout
-    result = json.loads(out.read_text())
-    assert result["result"] == "PASS" and "archive_ranges_found_for_bundle" not in result["checks"]
-
-    def entry(label, words):
-        return {str(c): dict(word_q16=w, monthly_p05=0.0, monthly_p95=1.0, label=label) for c, w in words.items()}
-    ranges = {"other": entry("other", {18: 65536, 29: 65536}), "bundle": entry("bundle", {18: 2 * 65536, 29: 65536})}
-    (tmp_path / "ranges.json").write_text(json.dumps(ranges))
-    out = tmp_path / "out.json"
-    done = _run_tool("analyze_dtv_run", "--run-dir", run_dir, "--bundle-dir", bundle, "--num-freq", 2,
-                     "--ranges", tmp_path / "ranges.json", "--json", out)
-    assert done.returncode == 0, done.stderr
-    result = json.loads(out.read_text())
-    assert result["checks"]["archive_ranges_found_for_bundle"] and "stat_frames_match" not in result["checks"]
-    assert {c: r["archive_range"]["label"] for c, r in result["channels"].items()} == {"18": "bundle", "29": "bundle"}

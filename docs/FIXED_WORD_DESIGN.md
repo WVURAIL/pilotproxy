@@ -91,20 +91,27 @@ overstates their tolerance.
 2. Fill `projects/chime_atsc/coupling.json` and the null levels. Freeze the policy values.
 3. Run the outcome on the era, on the last 12 months and at the coupling bound. Record it in
    `docs/FIXED_WORD.md`.
-4. Change the bundle contract so a word can be bound without a calibration (see below).
+4. Bind the passing channels with `bind-fixed-words` and run the bundle detect-only, then masked.
 5. Remove the calibration path.
 
-## Why the calibration path is not removed yet
+## How a fixed word reaches Kotekan
 
-- The bundle validator requires every calibrated channel to carry a `null_quantile` in (0, 1), a
-  source-product hash and an epoch, and kotekan masks only when each channel has a `mask_qualification`
-  record naming a passing test report and a reviewer. A fixed word has none of these, so a provenance kind
-  for it is needed in `runtime_bundle.py` and in kotekan before `calibrate-bundle`, `test-bundle` and
-  `qualify-bundle` can go.
-- `bundle_calibration.py` also holds the run readers that `run_scores`, `run_plans`, `run_spectrogram`,
+Kotekan needs no code change. Its detector stage reads the `cfar_multiplier_q16` of a `fine_decision_v3`
+channel with status `calibrated`, and its DtvRfiMask stage masks only when each such channel carries a
+`mask_qualification` record with a 64-hex digest and a reviewer. It does not read what the digest is of.
+`bind-fixed-words` writes the fixed word there, and the digest of the fixed-word outcome report, which is
+the test that qualifies the channel. The validator accepts a calibrated channel with no null quantile only
+when it carries the `fixed_word` record, whose word must equal `cfar_multiplier_q16`.
+
+Before step 5:
+
+- `bundle_calibration.py` holds the run readers that `run_scores`, `run_plans`, `run_spectrogram`,
   `input_counts`, `process_run` and `operating_policy` import. They move to their own module first.
 - The acceptance test (`power_limit_word`, `characterization/threshold_rule`) stays. It is how the outcome
   at a fixed word is read.
+- The Pathfinder has no tolerance, so it has no fixed word. Its existing qualified bundle keeps working;
+  a new Pathfinder word after step 5 needs a binding from a given word (PLACEHOLDER: decide whether
+  `bind-fixed-words` takes given words for a telescope with no forecast).
 
 To be removed in step 5: `calibrate_bundle`, `test_bundle`, `qualify_bundle` and their helpers,
 `false_discovery.py`, `sun.py`, `process_run.py`, `tools/calibration_length.py`, the matching commands and

@@ -44,6 +44,21 @@ Read the acceptance test at the fixed words, on a whole era and on a span of it:
 offset, the selection shift and the margin are read as 0, which reads a channel low: give them for a
 result of record.
 
+Bind the words into a bundle that Kotekan masks with. Export a bundle with only the channels that read
+"within limit" and the control, then bind it from the outcome of record (run with `--corrections`):
+
+    pilot-proxy export-runtime-weight-bundle --receiver-profile configs/receiver_profiles/chime_dtv_fengine.json \
+        --detector-core-profile configs/detector_core/pilotproxy_cuda_local_reference_power_ratio.json \
+        --physical-channel 19 --physical-channel 23 --physical-channel 32 --physical-channel 37 --output-dir exported
+    pilot-proxy bind-fixed-words --bundle-dir exported --outcome outcome_era/outcome.json \
+        --reviewer "<name>" --epoch "<span of the outcome>" --control-word-q16 <word> --output-dir bound
+
+Each bound channel gets its fixed word as `cfar_multiplier_q16`, a `fixed_word` record naming the outcome
+report, and the `mask_qualification` record that Kotekan's DtvRfiMask requires, with the report's digest and
+the reviewer. The control's word is given; it is recorded and masks only with Kotekan's `mask_control`. A
+channel not within the limit is refused: leave it out of the export and list its receiver ID in
+`dtv_permanent_mask_freq_ids`, since Kotekan refuses a bound channel that is pending.
+
 Kept fraction against the word, for a telescope with no forecast:
 
     python tools/threshold_sweep_curve.py --scores scores --channels 18,24,29 --out curves --plot

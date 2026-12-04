@@ -2,9 +2,9 @@
 """Combine the per-window DTV files of a Pathfinder run into one file per product, half and acquisition.
 
     combine_pathfinder_dtv_run.py --acq "/mnt/cs00/data/dtv/acq_2026112*" --out ~/dtv-combined \
-        [--products fine_powers mask powers fine_support stat]
+        [--products mask stat]
 
-recv writes one file per half and ~43 s window, about 56 000 a day for a calibration-mode run of the pilot nodes,
+recv writes one file per half and ~43 s window, about 56 000 a day for a run of the pilot nodes,
 and each costs about 25 ms to open over NFS. This writes <out>/<acquisition>/dtv_<product>.<half>.combined.h5 for
 every half that carries a coarse channel, with the windows in recording order and their fpga_seq_num and
 fpga_seq_time_nsec kept, and reads every window back against its source. The PilotProxy run tools and
@@ -27,7 +27,7 @@ from pathlib import Path
 from pilot_proxy.run_files import COMBINED, combine
 
 # stat is the [n_peak, d_rho] pair of fine decision v3 (dtv_stat), which a v3 run sends in place of the decision
-PRODUCTS = ["fine_powers", "mask", "powers", "fine_support", "stat"]
+PRODUCTS = ["mask", "stat"]
 
 
 def source_names(acq: Path, products: list[str]) -> list[str]:
@@ -40,7 +40,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--acq", nargs="+", required=True, help="Acquisition directories or glob patterns.")
     parser.add_argument("--out", type=Path, required=True, help="Directory for the combined acquisitions.")
-    parser.add_argument("--products", nargs="+", default=PRODUCTS, choices=PRODUCTS)
+    parser.add_argument("--products", nargs="+", default=PRODUCTS,
+                        help="products to combine; older runs also hold powers, fine_support and fine_powers")
     parser.add_argument("--no-verify", action="store_true", help="Skip reading the windows back.")
     parser.add_argument("--settle-minutes", type=float, default=10.0,
                         help="Skip an acquisition with a file changed this recently, as still being written.")

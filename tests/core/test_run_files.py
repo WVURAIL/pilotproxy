@@ -2,9 +2,9 @@ import h5py
 import numpy as np
 import pytest
 
-from pilot_proxy.run_readers import expand_paths as _expand, run_rows
+from pilot_proxy.run_files import expand_paths as _expand
 from pilot_proxy.run_files import combine, iter_windows, read_attrs, split, windows
-from pilot_proxy.run_readers import ordered_run_files
+from pilot_proxy.run_files import ordered_run_files, read_rows
 
 from kotekan_files import write_frames_file
 
@@ -44,7 +44,7 @@ def test_combined_windows_read_as_their_sources(tmp_path):
     assert times == [s * 10**9 for _, s in layout]
     sources = sorted(acq.glob("dtv_fine_powers.*.h5"))[0::2]
     for spec, source in zip(specs, sources):
-        assert np.array_equal(run_rows(spec, 3115), run_rows(source, 3115))
+        assert np.array_equal(read_rows(spec, 3115)[0], read_rows(source, 3115)[0])
     assert [int(a["fpga_seq_num"]) for a, _ in iter_windows(path)] == [s for s, _ in layout]
     assert read_attrs(specs[0])["seq_length_nsec"] == 5120
 
@@ -105,8 +105,8 @@ def test_several_frame_file_reads_as_its_frames(tmp_path):
         for name in ("fpga_seq_num", "fpga_seq_time_nsec", "time_downsampling_fpga", "seq_length_nsec"):
             assert got[name] == want[name], name
         assert list(got["coarse_freq"]) == list(want["coarse_freq"])
-        assert np.array_equal(run_rows(spec, 3115), run_rows(source, 3115))
-        assert np.array_equal(run_rows(spec, 2869), run_rows(source, 2869))
+        assert np.array_equal(read_rows(spec, 3115)[0], read_rows(source, 3115)[0])
+        assert np.array_equal(read_rows(spec, 2869)[0], read_rows(source, 2869)[0])
     assert [int(a["fpga_seq_num"]) for a, _ in iter_windows(path)] == [seq[w] for _, w in order]
     # recording order is by time, whatever the arrival order
     times = [t for t, _, _ in ordered_run_files([path])]
@@ -134,7 +134,7 @@ def test_frames_of_an_idle_half_have_no_channels(tmp_path):
     idle = [write_half(tmp_path / f"i{w}.h5", [-1, -1], 10**9 + w * 4 * 8192, 0) for w in range(2)]
     path = str(write_frames_file(idle, tmp_path / "dtv_fine_powers.00000000.h5"))
     assert all("coarse_freq" not in read_attrs(spec) for spec in windows(path))
-    assert run_rows(f"{path}#0", 3115).shape == (0, 3, 256)
+    assert read_rows(f"{path}#0", 3115)[0] is None
 
 
 def test_file_left_open_by_kotekan_is_read(tmp_path):
@@ -144,7 +144,7 @@ def test_file_left_open_by_kotekan_is_read(tmp_path):
     with pytest.raises(OSError):
         h5py.File(path, "r")
     assert windows(path) == [f"{path}#0", f"{path}#1"]
-    assert np.array_equal(run_rows(f"{path}#1", 3115), run_rows(frames[1], 3115))
+    assert np.array_equal(read_rows(f"{path}#1", 3115)[0], read_rows(frames[1], 3115)[0])
 
 
 def test_frame_whose_rows_are_not_written_yet_is_left_out(tmp_path):

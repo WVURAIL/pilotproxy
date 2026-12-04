@@ -4,10 +4,8 @@
     check_pathfinder_dtv_run.py --dtv-dir /mnt/cs00/data/dtv --bundle-dir <bundle> \
         --vis-dir /mnt/cs00/data/kotekan_vis_files/subset/acq_<...> --output-dir check
 
-For each channel: windows and gaps, missing blocks, valid tests, masked percent, the peak
-fine bin against the bundle anchor, and the visibilities' frac_dtv_mask_enabled. With
-matplotlib and the fine powers, it also plots the target fine powers in chunks, over all
-blocks and over the kept blocks. The masked percent of every channel by UTC hour, from the
+For each channel: windows and gaps, missing blocks, valid tests, masked percent and the
+visibilities' frac_dtv_mask_enabled. The masked percent of every channel by UTC hour, from the
 window times recv writes (fpga_seq_time_nsec), goes to masked_by_hour.csv and a figure.
 A fine_decision_v3 channel of the bundle is decided from its dtv_stat rows at the word N2 applies
 (the control at its own word, so its false alarms show), since its dtv_mask rows hold 0. Such a
@@ -115,15 +113,6 @@ def v3_support(stat):
     return np.stack([valid, np.full(len(valid), 128)], axis=1)
 
 
-def anchors(bundle_dir):
-    if not bundle_dir:
-        return {}
-    bundle = json.load(open(os.path.join(bundle_dir, "pilot_profiles.json")))
-    # a v3 profile has no anchor
-    return {int(p["receiver_channel_id"]): int(p["fine_calibration"]["anchor_bin"]) for p in bundle["profiles"]
-            if "anchor_bin" in p["fine_calibration"]}
-
-
 def vis_fractions(vis_dir, channels):
     """Return the mean frac_dtv_mask_enabled of each channel over the visibility files."""
     sums, counts = defaultdict(float), defaultdict(int)
@@ -139,11 +128,11 @@ def vis_fractions(vis_dir, channels):
     return {c: sums[c] / counts[c] for c in counts}
 
 
-def check_channel(channel, masks, supports, fines, anchor, chunk_blocks):
+def check_channel(channel, masks, supports):
     seqs = sorted(masks)
     report = dict(channel=channel, atsc=PILOTS.get(channel), windows=len(seqs))
     if not seqs:
-        return report, None
+        return report
     window = len(masks[seqs[0]]) * BLOCK_SAMPLES
     steps = np.diff(seqs)
     report.update(minutes=len(seqs) * window * SAMPLE_NS / 6e10,
@@ -158,63 +147,7 @@ def check_channel(channel, masks, supports, fines, anchor, chunk_blocks):
         report.update(valid_test_percent=round(100.0 * np.count_nonzero(support == 1) / max(1, present.sum()), 3),
                       invalid_tests=int(np.count_nonzero(support == 0)))
 
-    if not fines:
-        return report, None
-    target, keep = [], []
-    for seq in sorted(fines):
-        rows = fines[seq][:, 0].astype(np.float64)
-        ok = fines[seq].any(axis=(1, 2)) & ~(fines[seq] == np.iinfo(np.uint64).max).all(axis=(1, 2))
-        target.append(rows[ok])
-        keep.append((masks[seq] == 0)[ok] if seq in masks else np.zeros(ok.sum(), bool))
-    target, keep = np.concatenate(target), np.concatenate(keep)
-    if not target.size:
-        return report, None
-    mean = target.mean(axis=0)
-    mean_kept = target[keep].mean(axis=0) if keep.any() else np.full(target.shape[1], np.nan)
-    peak = int(np.argmax(mean))
-    # near 1 on a channel with no pilot, where the peak bin is noise
-    report.update(peak_bin=peak, peak_over_median=round(float(mean[peak] / np.median(mean)), 2), anchor_bin=anchor,
-                  peak_minus_anchor=None if anchor is None else peak - anchor,
-                  kept_peak_over_median=round(float(mean_kept[peak] / np.median(mean_kept)), 2) if keep.any() else None)
-    chunks = range(0, len(target), chunk_blocks)
-    every = np.stack([target[i:i + chunk_blocks].mean(axis=0) for i in chunks])
-    kept = np.stack([target[i:i + chunk_blocks][keep[i:i + chunk_blocks]].mean(axis=0)
-                     if keep[i:i + chunk_blocks].any() else np.full(target.shape[1], np.nan) for i in chunks])
-    return report, (every, kept, mean, mean_kept)
-
-
-def plot(channel, spectra, anchor, chunk_seconds, path):
-    import matplotlib
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
-
-    every, kept, mean, mean_kept = spectra
-    span = [0, every.shape[1], every.shape[0] * chunk_seconds / 60, 0]
-    low, high = np.nanpercentile(np.log10(every[every > 0]), [1, 99.5])
-    fig = plt.figure(figsize=(10, 9))
-    grid = fig.add_gridspec(2, 2, height_ratios=(2.2, 1))
-    axes = [fig.add_subplot(grid[0, 0])]
-    axes.append(fig.add_subplot(grid[0, 1], sharex=axes[0], sharey=axes[0]))
-    for ax, data, title in zip(axes, (every, kept), ("all blocks (no mask)", "kept blocks (mask applied)")):
-        with np.errstate(divide="ignore"):
-            ax.imshow(np.log10(data), aspect="auto", extent=span, vmin=low, vmax=high, interpolation="nearest")
-        if anchor is not None:
-            ax.plot(anchor + 0.5, 0, "rv", clip_on=False)
-        ax.set(title=title, xlabel="fine bin")
-    axes[0].set_ylabel("minutes")
-    # the time average of each: what the mask removes from the spectrum
-    average = fig.add_subplot(grid[1, :])
-    bins = np.arange(mean.size) + 0.5
-    average.semilogy(bins, mean, color="#1f77b4", label="all blocks (no mask)")
-    average.semilogy(bins, mean_kept, color="#ff7f0e", label="kept blocks (mask applied)")
-    if anchor is not None:
-        average.axvline(anchor + 0.5, color="r", lw=0.8, ls=":", label="bundle anchor")
-    average.set(xlim=(0, mean.size), xlabel="fine bin", ylabel="mean target fine power")
-    average.legend(loc="best", fontsize=8)
-    fig.suptitle(f"freq_id {channel} (ATSC {PILOTS.get(channel, '?')}), log10 target fine power")
-    fig.tight_layout()
-    fig.savefig(path, dpi=120)
-    plt.close(fig)
+    return report
 
 
 def main():
@@ -223,7 +156,6 @@ def main():
     parser.add_argument("--channels", type=int, nargs="+", default=list(PILOTS), help="freq_ids to check.")
     parser.add_argument("--bundle-dir", help="Bundle of the run, for the anchor bins and its v3 words.")
     parser.add_argument("--vis-dir", help="Visibility acquisition of the run.")
-    parser.add_argument("--chunk-seconds", type=float, default=10.0)
     parser.add_argument("--output-dir")
     args = parser.parse_args()
 
@@ -231,7 +163,7 @@ def main():
         # without the bundle a v3 channel would be read from its dtv_mask rows, which hold 0
         sys.exit(f"{args.dtv_dir} holds dtv_stat files: pass --bundle-dir, or its v3 channels read as never masked")
     masks = collect(args.dtv_dir, "mask", args.channels)
-    supports = collect(args.dtv_dir, "fine_support", args.channels)
+    supports = {}
     words = {c: w for c, w in v3_words(args.bundle_dir, mask_control=True).items() if c in args.channels}
     stats = collect(args.dtv_dir, "stat", list(words))
     # windows of a v3 channel recorded in dtv_mask but not in dtv_stat, which would otherwise go uncounted
@@ -241,18 +173,13 @@ def main():
         rows = stats.get(channel, {})
         masks[channel] = {seq: masks_from_stat(stat, words[channel]) for seq, stat in rows.items()}
         supports[channel] = {seq: v3_support(stat) for seq, stat in rows.items()}
-    fines = collect(args.dtv_dir, "fine_powers", args.channels)
-    anchor = anchors(args.bundle_dir)
     fractions = vis_fractions(args.vis_dir, args.channels) if args.vis_dir else {}
-    block_seconds = BLOCK_SAMPLES * SAMPLE_NS * 1e-9
-    chunk_blocks = max(1, round(args.chunk_seconds / block_seconds))
     if args.output_dir:
         os.makedirs(args.output_dir, exist_ok=True)
 
     reports = []
     for channel in args.channels:
-        report, spectra = check_channel(channel, masks.get(channel, {}), supports.get(channel, {}),
-                                        fines.get(channel, {}), anchor.get(channel), chunk_blocks)
+        report = check_channel(channel, masks.get(channel, {}), supports.get(channel, {}))
         if channel in words:
             report["windows_without_dtv_stat"] = without_stat[channel]
             if not stats.get(channel):
@@ -261,12 +188,6 @@ def main():
             report["frac_dtv_mask_enabled"] = round(fractions[channel], 4)
         reports.append(report)
         print(json.dumps(report))
-        if spectra is not None and args.output_dir:
-            try:
-                plot(channel, spectra, anchor.get(channel), chunk_blocks * block_seconds,
-                     os.path.join(args.output_dir, f"spectrogram_{channel}.png"))
-            except ImportError:
-                pass
     times = window_times(args.dtv_dir)
     by_hour = {channel: masked_by_hour(masks.get(channel, {}), times) for channel in args.channels}
     for report in reports:

@@ -14,7 +14,7 @@ from pathlib import Path
 
 import numpy as np
 
-from pilot_proxy.run_readers import expand_paths as _expand
+from pilot_proxy.run_files import expand_paths as _expand
 
 
 def read_good_inputs(vis_paths: Iterable[str], freq_ids: Iterable[int]) -> dict[int, tuple[np.ndarray, np.ndarray]]:

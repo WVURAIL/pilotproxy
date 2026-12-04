@@ -9,12 +9,11 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-PRODUCTS = ["mask", "powers", "fine_support", "fine_powers"]
+PRODUCTS = ["mask"]
 
 
 def node_config(stat):
-    command = dict(name="cudaPilotProxyDetector", dtv_fine_powers_name="dtv_fine_powers",
-                   **({"dtv_stat_name": "dtv_stat"} if stat else {}))
+    command = dict(name="cudaPilotProxyDetector", **({"dtv_stat_name": "dtv_stat"} if stat else {}))
     sent = [f"{p}_{n}" for p in PRODUCTS + (["stat"] if stat else []) for n in (0, 1)]
     return {"run_dtv_detector": {"gpu_0": {"commands": [command]}, "gpu_1": {"commands": [command]}},
             "send_dtv": {name: {} for name in sent}, "dtv_mask_enabled": {"enabled": False},

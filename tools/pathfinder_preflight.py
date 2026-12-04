@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""Check the Pathfinder nodes before a calibration-mode DTV run, without changing anything.
+"""Check the Pathfinder nodes before a DTV run, without changing anything.
 
     pathfinder_preflight.py --nodes cx47 cx42 --recv recv1
 
 Run it on a host that reaches the nodes' REST port (cx50). On each X-engine it checks that Kotekan was
 built from an allowed branch (develop or chord by default: chord is develop plus the CHORD changes, and
 neither has a DTV subtraction or GNSS correlator), that
-no cudaDtvSubtract runs, that the detector writes fine powers and that the node sends the mask, powers,
-fine support and fine powers (dtv_calibration_mode), and dtv_stat when its detector writes it (kotekan#1924);
+no cudaDtvSubtract runs, that the detector runs and that the node sends the mask, and dtv_stat when its
+detector writes it (kotekan#1924);
 it prints the mask and recording switches. On recv it checks that the same products are received and written. A node that does not answer, or answers
 without a running pipeline (a 404 on /config), fails its check, and the others are still checked. Exit
 status 0 when every check passes. Standard library only.
@@ -19,7 +19,7 @@ import sys
 import urllib.error
 import urllib.request
 
-PRODUCTS = ("mask", "powers", "fine_support", "fine_powers")
+PRODUCTS = ("mask",)
 
 
 def get(host, port, path):
@@ -72,8 +72,7 @@ def main():
         check(version.get("branch") in args.branches,
               f"{host}: Kotekan built from {' or '.join(args.branches)} (is {version.get('branch')})")
         detector = [c for c in gpu_commands(config, "run_dtv_detector") if c.get("name") == "cudaPilotProxyDetector"]
-        check(bool(detector) and all(c.get("dtv_fine_powers_name") for c in detector),
-              f"{host}: the detector writes fine powers")
+        check(bool(detector), f"{host}: the detector runs")
         # a fine_decision_v3 channel is decided from dtv_stat alone (kotekan#1924), so a detector that
         # writes it must also send it
         products = PRODUCTS + (("stat",) if any(c.get("dtv_stat_name") for c in detector) else ())

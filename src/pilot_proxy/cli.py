@@ -44,11 +44,6 @@ from pilot_proxy.paths import (
     SOURCE_CHECKOUT_ROOT,
     resolve_user_path,
 )
-from pilot_proxy.run_spectrogram import (
-    run_spectrogram,
-    write_masked_summary,
-    write_run_spectrogram,
-)
 from pilot_proxy.runtime_bundle import (
     export_runtime_weight_bundle,
     validate_runtime_weight_bundle,
@@ -330,18 +325,6 @@ def _cmd_validate_runtime_weight_bundle(args: argparse.Namespace) -> None:
         print(f"ERROR {error['check']}: {error['message']}", flush=True)
     if not report["valid"]:
         raise SystemExit(1)
-
-
-def _cmd_run_spectrogram(args: argparse.Namespace) -> None:
-    results = []
-    for channel in args.channel:
-        result = run_spectrogram(bundle_dir=args.bundle_dir, runs=args.run, channel=channel,
-                                 chunk_seconds=args.chunk_seconds)
-        data, figure = write_run_spectrogram(result, args.output_dir)
-        results.append(result)
-        print(f"channel {channel}: {int(result['kept'].sum())} of {int(result['frames'].sum())} frames kept, "
-              f"{data}, {figure}")
-    print(write_masked_summary(results, args.output_dir))
 
 
 def _cmd_fixed_words(args: argparse.Namespace) -> None:
@@ -779,16 +762,6 @@ def build_parser() -> argparse.ArgumentParser:
     validate_bundle.add_argument("--output-json", type=Path, default=None)
     validate_bundle.set_defaults(func=_cmd_validate_runtime_weight_bundle)
 
-    spectrogram = _add_command(
-        "run-spectrogram",
-        "Plot the fine powers of a detect-only run with and without the mask.",
-    )
-    spectrogram.add_argument("--bundle-dir", type=Path, required=True, help="Bundle of the run.")
-    spectrogram.add_argument("--run", nargs="+", required=True, help="dtv_fine_powers files or glob patterns, such as 'dtv/acq_*/dtv_fine_powers*.h5'.")
-    spectrogram.add_argument("--channel", type=int, nargs="+", required=True, help="Physical channels.")
-    spectrogram.add_argument("--chunk-seconds", type=float, default=10.0)
-    spectrogram.add_argument("--output-dir", type=Path, required=True)
-    spectrogram.set_defaults(func=_cmd_run_spectrogram)
 
     words = _add_command(
         "fixed-words",

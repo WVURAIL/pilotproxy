@@ -16,14 +16,27 @@ by
     delta = M * scallop * e,
 
 with `scallop` the worst response of a bin to a pilot between two bins. The word flags a frame whose
-pilot is at the tolerated shelf, less a margin, with a stated probability:
+pilot is at the design shelf x_d with a stated probability:
 
-    eta = null * (1 + delta - z_p * sigma),    sigma^2 = (1 + 2 delta) / N_in + pi / (4 R N_in),
+    eta = null * (1 + delta(x_d) - z_p * sigma),    sigma^2 = (1 + 2 delta) / N_in + pi / (4 R N_in),
 
 and the word is floor(eta * 2^16), since a frame is kept when n * 2^16 <= word * d.
 
-PLACEHOLDER policy values: DETECTION_PROBABILITY and MARGIN_DB are to be fixed, and recorded, before any
-channel outcome is computed with them. They are not to be tuned on the outcome.
+A frame whose pilot is at a shelf s at or above x_d is still kept, with probability at most
+
+    P_keep(s) = Phi((eta / null - 1 - delta(s)) / sigma(delta(s))),
+
+so the mean shelf of the kept frames is at most x_d + (F_a / kappa) L(x_d), with F_a <= 1 the share of
+frames at or above x_d, kappa the kept fraction and the leakage L(x_d) = max_{s >= x_d} (s - x_d) P_keep(s).
+A channel within the observing budget of B years keeps kappa >= 1 / B. The design shelf is the root of
+
+    x_d + B L(x_d) = x_tol * 10^(-margin / 10),
+
+so every channel within budget keeps a mean shelf at or below the tolerated one (dissertation proposal,
+Section 5.2, and its scripts/analytic_words.py).
+
+Policy values, fixed on 2026-12-03 and not tuned on any outcome: DETECTION_PROBABILITY, MARGIN_DB and the
+observing budget BUDGET_YEARS.
 
 The steady tolerance above is the bias test alone. A second test bounds the part of the kept power that
 wanders in phase and so enters as noise. With b the bias at the limit in statistical errors, the error may
@@ -36,8 +49,8 @@ with G the growth per unit power of the channel's reference forecast and f_n the
 the second solved in closed form for x. The word is set at the smallest of the tolerated shelves. These
 inputs come from the forecast and the coupling measurement, never from the outcome.
 
-The word bounds the pilot of each kept frame, not the mean shelf of the kept frames, and it assumes the
-pilot traces the shelf. Whether a channel is useful at its word (how many frames it keeps, and at what
+The bound assumes the worst scallop for every pilot, the Gaussian law of the fine ratio and a pilot that
+traces the shelf. Whether a channel is useful at its word (how many frames it keeps, and at what
 observing cost) is measured on data, not derived here.
 """
 from __future__ import annotations
@@ -49,15 +62,21 @@ from pathlib import Path
 from statistics import NormalDist
 from typing import Any, Mapping
 
+import numpy as np
+
 Q16 = 1 << 16
 WINDOWS = 128
 REFERENCE_BINS = 128
 # response of a fine bin to a pilot midway to its neighbor, twofold zero padding: sinc^2(1/4)
 WORST_SCALLOP = (math.sin(math.pi / 4) / (math.pi / 4)) ** 2
-# PLACEHOLDER policy values, see the module docstring
+# policy values, fixed on 2026-12-03, see the module docstring
 DETECTION_PROBABILITY = 0.9
 MARGIN_DB = 0.0
-SCHEMA = "pilotproxy-fixed-word-v2"
+BUDGET_YEARS = 10.0
+# the leakage is read on a grid of LEAKAGE_POINTS shelves from x_d to x_d + LEAKAGE_SIGMAS ratio sigmas
+LEAKAGE_SIGMAS = 40
+LEAKAGE_POINTS = 4001
+SCHEMA = "pilotproxy-fixed-word-v3"
 
 
 def _positive(**values: float) -> None:
@@ -120,6 +139,64 @@ def noise_flag_rate(eta_over_null: float, *, inputs: int, bins: int = REFERENCE_
     return 1.0 - NormalDist().cdf(z) ** bins
 
 
+def _word_at(shelf: float, *, pilot_passband: float, null_level: float, shelf_scale: float, inputs: int,
+             windows: int, scallop: float, detection_probability: float) -> tuple[int, float, float]:
+    """Return the word that flags a pilot at `shelf`, its eta/null before the floor, and delta."""
+    delta = bin_excess(shelf, pilot_passband=pilot_passband, shelf_scale=shelf_scale, windows=windows,
+                       scallop=scallop)
+    eta = 1.0 + delta - NormalDist().inv_cdf(detection_probability) * ratio_sigma(delta, inputs=inputs)
+    word = math.floor(null_level * eta * Q16)
+    return word, eta, delta
+
+
+def keep_probability(shelves: Any, *, eta_over_null: float, pilot_passband: float, shelf_scale: float, inputs: int,
+                     windows: int = WINDOWS, scallop: float = WORST_SCALLOP) -> np.ndarray:
+    """Return the bound on the probability that a frame whose pilot is at each shelf is kept."""
+    delta = windows * scallop * pilot_passband * np.asarray(shelves, dtype=float) / shelf_scale
+    sigma = np.sqrt((1 + 2 * delta) / inputs + math.pi / (4 * REFERENCE_BINS * inputs))
+    z = (eta_over_null - 1 - delta) / sigma
+    phi = NormalDist()
+    return np.array([phi.cdf(v) for v in np.atleast_1d(z)])
+
+
+def leakage(design: float, *, eta_over_null: float, pilot_passband: float, shelf_scale: float, inputs: int,
+            windows: int = WINDOWS, scallop: float = WORST_SCALLOP) -> tuple[float, float]:
+    """Return L(x_d) = max over s >= x_d of (s - x_d) P_keep(s), and the shelf s where it peaks."""
+    sigma = ratio_sigma(bin_excess(design, pilot_passband=pilot_passband, shelf_scale=shelf_scale, windows=windows,
+                                   scallop=scallop), inputs=inputs)
+    step = sigma * shelf_scale / (windows * scallop * pilot_passband)  # one ratio sigma, in shelf
+    shelves = design + np.linspace(0, LEAKAGE_SIGMAS * step, LEAKAGE_POINTS)
+    terms = (shelves - design) * keep_probability(shelves, eta_over_null=eta_over_null, pilot_passband=pilot_passband,
+                                                  shelf_scale=shelf_scale, inputs=inputs, windows=windows,
+                                                  scallop=scallop)
+    peak = int(np.argmax(terms))
+    if peak == len(shelves) - 1:
+        raise ValueError("the leakage peaks at the end of its grid")
+    return float(terms[peak]), float(shelves[peak])
+
+
+def design_shelf(target: float, *, budget_years: float = BUDGET_YEARS, **word: Any) -> float:
+    """Return the root x_d of x_d + B L(x_d) = target, by bisection on (0, target].
+
+    `word` holds the keywords of the word other than the shelf (see `fixed_word`). L is read at the floored
+    word of each trial shelf.
+    """
+    _positive(target=target, budget_years=budget_years)
+    geometry = {k: word[k] for k in ("pilot_passband", "shelf_scale", "inputs", "windows", "scallop")}
+    lo, hi = 0.0, target
+    for _ in range(200):
+        mid = 0.5 * (lo + hi)
+        eta_over_null = _word_at(mid, **word)[0] / (word["null_level"] * Q16)
+        if mid + budget_years * leakage(mid, eta_over_null=eta_over_null, **geometry)[0] > target:
+            bounds = (lo, mid)
+        else:
+            bounds = (mid, hi)
+        if bounds == (lo, hi):
+            break  # no float lies between them: every further step repeats this one
+        lo, hi = bounds
+    return lo
+
+
 SECOND_TEST_FIELDS = {"noise": {"test", "bias_at_limit", "growth_per_power", "noise_fraction"},
                       "remainder": {"test", "bias_at_limit", "growth_per_power", "noise_fraction", "steady_fraction"}}
 
@@ -138,11 +215,11 @@ def _second_test(given: Mapping[str, Any] | None, channel: int) -> dict[str, Any
 def fixed_word(*, power_limit: float, power_scale: float, coupling: float, pilot_passband: float, null_level: float,
                shelf_scale: float, inputs: int, second_test: Mapping[str, Any], windows: int = WINDOWS,
                scallop: float = WORST_SCALLOP, detection_probability: float = DETECTION_PROBABILITY,
-               margin_db: float = MARGIN_DB) -> dict[str, Any]:
+               margin_db: float = MARGIN_DB, budget_years: float = BUDGET_YEARS) -> dict[str, Any]:
     """Return the fixed word of one channel with every quantity that set it.
 
     `second_test` holds the inputs of the noise or remainder test (see the module docstring). The smaller of
-    its tolerated shelf and the steady one sets the word.
+    its tolerated shelf and the steady one is x_tol, and the word flags a pilot at the design shelf x_d.
     """
     _positive(null_level=null_level)
     if not 0.5 <= detection_probability < 1:
@@ -155,20 +232,23 @@ def fixed_word(*, power_limit: float, power_scale: float, coupling: float, pilot
     second = second_test_shelf(power_scale=power_scale, power_limit=power_limit, **test)
     shelf = min(steady, second)
     binding = "steady" if steady <= second else test["test"]
-    delta = bin_excess(shelf * 10 ** (-margin_db / 10), pilot_passband=pilot_passband, shelf_scale=shelf_scale,
-                       windows=windows, scallop=scallop)
-    z = NormalDist().inv_cdf(detection_probability)
-    eta = 1.0 + delta - z * ratio_sigma(delta, inputs=inputs)
-    word = math.floor(null_level * eta * Q16)
+    word_inputs = dict(pilot_passband=pilot_passband, null_level=null_level, shelf_scale=shelf_scale, inputs=inputs,
+                       windows=windows, scallop=scallop, detection_probability=detection_probability)
+    design = design_shelf(shelf * 10 ** (-margin_db / 10), budget_years=budget_years, **word_inputs)
+    word, eta, delta = _word_at(design, **word_inputs)
     if word < 1:
         raise ValueError("the word is below 1: no frame would be kept")
+    leak, leak_peak = leakage(design, eta_over_null=word / (null_level * Q16), pilot_passband=pilot_passband,
+                              shelf_scale=shelf_scale, inputs=inputs, windows=windows, scallop=scallop)
     return dict(word_q16=int(word), eta=word / Q16, eta_over_null=eta, shelf_limit=limit_shelf, tolerated_shelf=shelf,
                 tolerated_over_limit=shelf / limit_shelf, steady_tolerated_shelf=steady,
                 second_tolerated_shelf=second, second_test=test["test"], binding_test=binding,
-                bin_excess=delta, coupling=float(coupling),
+                design_shelf=design, design_over_tolerated=design / shelf, leakage=leak, leakage_peak_shelf=leak_peak,
+                kept_shelf_bound=design + budget_years * leak, bin_excess=delta, coupling=float(coupling),
                 pilot_passband=float(pilot_passband), null_level=float(null_level),
                 noise_flag_rate=noise_flag_rate(eta, inputs=inputs),
-                detection_probability=float(detection_probability), margin_db=float(margin_db))
+                detection_probability=float(detection_probability), margin_db=float(margin_db),
+                budget_years=float(budget_years))
 
 
 def fixed_words(*, limits: Mapping[int, float], power_scales: Mapping[int, float], coupling: Mapping[int, float],

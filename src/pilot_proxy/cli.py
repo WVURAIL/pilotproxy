@@ -295,7 +295,8 @@ def _cmd_fixed_words(args: argparse.Namespace) -> None:
     table = words_from_inputs(args.inputs_dir, inputs=args.summed_inputs, coupling_field=args.coupling_field)
     write_json_strict(args.output, table)
     for channel, row in table["channels"].items():
-        print(f"channel {channel}: word {row['word_q16']} (eta {row['eta']:.4f}), set by the {row['binding_test']} test")
+        print(f"channel {channel}: word {row['word_q16']} (eta {row['eta']:.4f}), set by the {row['binding_test']} test, "
+              f"design shelf {row['design_over_tolerated']:.4f} of the tolerated")
 
 
 def _cmd_bind_fixed_words(args: argparse.Namespace) -> None:

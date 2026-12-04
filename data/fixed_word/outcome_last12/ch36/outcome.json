@@ -1,0 +1,89 @@
+{
+  "schema": "pilotproxy-fixed-word-outcome-v1",
+  "words": {
+    "schema": "pilotproxy-fixed-word-v1",
+    "inputs": 2048,
+    "shelf_scale": 0.006861180026202667,
+    "channels": {
+      "36": {
+        "word_q16": 172173,
+        "eta": 2.6271514892578125,
+        "eta_over_null": 2.6548332757055855,
+        "shelf_limit": 1.833095157006172e-06,
+        "tolerated_shelf": 0.00011313996551200504,
+        "tolerated_over_limit": 61.72072686984034,
+        "steady_tolerated_shelf": 0.00011313996551200504,
+        "binding_test": "steady",
+        "bin_excess": 1.7144710937813492,
+        "coupling": 0.0002625052152168032,
+        "pilot_passband": 1.0021038453274143,
+        "null_level": 0.9895734406294157,
+        "noise_flag_rate": 0.0,
+        "detection_probability": 0.9,
+        "margin_db": 0.0
+      }
+    }
+  },
+  "inputs": {
+    "scores": "<RAIL library>/RFIM/Datasets/v3-rerun-2026-11-23-gate2/scores",
+    "start": 1756684800.0,
+    "stop": 1788220800.0,
+    "coupling_field": "coupling",
+    "table_provenance": {
+      "rfisher": {
+        "version": "1.0.0",
+        "commit": "7418adcd8df403b6b674f7686a572db6fc7ee68f+dirty"
+      },
+      "radiofisher": {
+        "version": "1.1.0",
+        "commit": "9f82569509345107b88bbc9c7674f152b76bcf61+dirty"
+      },
+      "pk_table": {
+        "name": "pk_cmbspa2026.dat",
+        "sha256": "4703b937f8bb1c6a80391a9e0e91f6ee9b3d44d3291a312495e7dbba41501c81"
+      },
+      "baseline_density": {
+        "name": "nx_CHIME_inter.dat",
+        "sha256": "00708acf2497bfa38cc1d3f682ef868a0fd5b961772c98ca21627e7a6fd400d0"
+      },
+      "python": "3.12.3",
+      "numpy": "2.5.2",
+      "scipy": "1.18.1",
+      "normalization": {
+        "model": "flat-temperature-variance-v1",
+        "source_sha256": {
+          "RFIsher/src/rfisher/residual.py": "88e17f1a93ab8c4b9ce58db20835ae8f4547cbbec9206db37c47508491b9e565",
+          "RFIsher/src/rfisher/forecast.py": "fe7319142f06b199529ce1ac7bcd3b4a3d79b42924d556cdce1f03255e523d2f",
+          "RadioFisher/src/radiofisher/baofisher.py": "bed67af66f364ac0fcf00d382bba48003023336fd284c741dac9915eaef92571",
+          "RadioFisher/src/radiofisher/quadrature.py": "31bfc10939e7d56308170fa02523c6cbc915493528a96c17796d8cc5bb8362da",
+          "pilotproxy/src/pilot_proxy/characterization/threshold_rule.py": "de2899fb312d9d5b983de2f56ba32ff7b6cf4420218748e7000fca308799e767",
+          "pilotproxy/src/pilot_proxy/product_contract.py": "33c267e4616b5708f5c295f518010002c8216f10479f042319fec55b9760510c",
+          "dissertation/scripts/assemble_model.py": "eb32836f9b470b7893a14b0091379e65f2c6fd5c95f5deec0b63d3b80720b36e"
+        },
+        "integration": "analytic supported mode volume; independently tested against adaptive quadrature"
+      }
+    },
+    "corrections": "given"
+  },
+  "test": "steady test at the fixed word; the noise test is not read here",
+  "channels": [
+    {
+      "channel": 36,
+      "word_q16": 172173,
+      "eta": 2.6271514892578125,
+      "coupling": 0.0002625052152168032,
+      "power_limit": 2.256945438225189e-10,
+      "frames": 13383,
+      "outcome": "fewer than 30 captures kept",
+      "kappa": 0.0013012048192771084,
+      "exposure_years_per_kept_year": 768.5185185185185,
+      "kept_frames": 16,
+      "kept_captures": 4,
+      "x": 4.9747628145837804e-05,
+      "upper_shelf": 0.0001086639224986046,
+      "upper_power_over_limit": 0.9224411569744672,
+      "binding_test": "steady",
+      "tolerated_over_limit": 61.72072686984034
+    }
+  ]
+}

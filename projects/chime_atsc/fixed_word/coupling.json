@@ -1,8 +1,8 @@
 {
  "schema": "pilotproxy-coupling-v1",
  "provenance": {
-  "records": "/home/djgormley/code/dissertation-proposal/data/assembly",
-  "scores": "/mnt/c/Users/dylan/OneDrive - West Virginia University/RAIL - Documents/RFIM/Datasets/v3-rerun-2026-11-23-gate2/scores",
+  "records": "dissertation-proposal/data/assembly",
+  "scores": "v3-rerun-2026-11-23-gate2",
   "sha256": {
    "temporal_rule.json": "2f9e9e40602d0b15f750fae7f396719860ece1aca2aef0ff5c57a98017022db6",
    "coupling_bootstrap.json": "5dcf68be0354f77572b0cb3e7e9ce10883f49223291b913995f542ee04ce309c",

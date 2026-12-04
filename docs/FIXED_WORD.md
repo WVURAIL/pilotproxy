@@ -26,7 +26,7 @@ removed once the results below are recorded.
 
 Inputs: `projects/chime_atsc/fixed_word/`, written by `tools/build_fixed_word_inputs.py` from the records of
 the archive study (dissertation-proposal `data/assembly`, with their SHA-256 in `coupling.json`) and the score
-cache `v3-rerun-2026-11-23-gate2`. Read with `--corrections`. Each cell is the steady test at the word, as
+cache `v3-rerun-2026-11-23-gate2`. Read with `--corrections`; the reports are in `data/fixed_word/`. Each cell is the steady test at the word, as
 upper power over the limit; below 1 passes. "Last 12 months" is the last 12 months of each channel's era.
 
 **The noise test is not read** by `fixed_word_outcome.py`, and `shelf_cap` is null. The words of the

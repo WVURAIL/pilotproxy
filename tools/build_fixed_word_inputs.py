@@ -118,7 +118,7 @@ def main(argv=None):
         return out
 
     args.out.mkdir(parents=True, exist_ok=True)
-    provenance = dict(records=str(r.resolve()), scores=str(args.scores.resolve()),
+    provenance = dict(records=f"{r.resolve().parent.parent.name}/{r.parent.name}/{r.name}", scores=args.scores.resolve().parent.name,
                       sha256={n: _sha(r / n) for n in sources})
     meas = dict(schema="pilotproxy-coupling-v1", provenance=provenance,
                 note="f_c = min[(gamma s)^2, gamma_tot^2] of temporal_rule.json; the 84% bound multiplies it by "

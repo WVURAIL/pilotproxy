@@ -14,8 +14,10 @@ All by channel:
                       has the steady fraction f_s = 1 - 1/N (1/N if it is called noise-like).
   second_test.json    the template projects/chime_atsc/second_test.template.json with its null fields
                       filled: growth_per_power G = growth / noise power of the reference noise forecast
-                      (coupling/noise_budget.json "s_meas" for the noise test, coupling/remainder_budget.json
-                      growth_ref / P_mK2 for the remainder test), and f_n and f_s of the coupling rule.
+                      (coupling/noise_budget.json "s_meas" for the noise test; for the remainder test
+                      analytic/inputs/remainder_reference.json, the forecast at the rule power
+                      P_ref = a_lim/(N - 1), the wandering part of a kept power whose steady part 1 - 1/N
+                      reaches a_lim), and f_n and f_s of the coupling rule.
   power_limits.json   checked power limit a_lim (model_thresholds.json)
   pilot_passband.json r_c of the channelizer model: tone gain x line factor / model noise gain at the pilot
                       (pilot_passband.json "model")
@@ -41,7 +43,7 @@ RECEIVER = CONFIGS_DIR / "receiver_profiles" / "chime_dtv_fengine.json"
 CORE = CONFIGS_DIR / "detector_core" / "pilotproxy_cuda_local_reference_power_ratio.json"
 TEMPLATE = Path(__file__).resolve().parents[1] / "projects" / "chime_atsc" / "second_test.template.json"
 SOURCES = ("coupling/phase_call.json", "pilot_passband.json", "model_thresholds.json", "coupling/noise_budget.json",
-           "coupling/remainder_budget.json")
+           "analytic/inputs/remainder_reference.json")
 
 
 # noise-like when the temporal factor is within floor / 0.886, 1/sqrt(N) for unit phasors: a steady part that
@@ -98,17 +100,20 @@ def main(argv=None):
     ap.add_argument("--template", type=Path, default=TEMPLATE)
     args = ap.parse_args(argv)
     r = args.records
-    phase, passband, thresholds, noise_budget, remainder_budget = (_rows(r / name) for name in SOURCES)
+    phase, passband, thresholds, noise_budget, remainder_reference = (_rows(r / name) for name in SOURCES)
     template = json.loads(args.template.read_text())
 
     second, coupling = {}, {}
     for c, given in template["channels"].items():
         row = dict(given)
-        n, m = noise_budget.get(int(c)), remainder_budget.get(int(c))
+        n, m = noise_budget.get(int(c)), remainder_reference.get(int(c))
         if row["test"] == "noise" and n is not None:
             row["growth_per_power"] = n["s_meas"]["growth"] / n["s_meas"]["P_d_mK2"]
         elif row["test"] == "remainder" and m is not None:
-            row["growth_per_power"] = m["growth_ref"] / m["P_mK2"]
+            if int(c) in phase and m["N"] != phase[int(c)]["N"]:
+                raise ValueError(f"channel {c}: remainder_reference.json has N = {m['N']}, phase_call.json "
+                                 f"{phase[int(c)]['N']}")
+            row["growth_per_power"] = m["growth_per_power"]
         if int(c) in phase:
             ph = phase[int(c)]
             if phase_call(ph["s"], ph["floor"]) != ph["call"]:

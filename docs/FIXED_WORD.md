@@ -30,7 +30,9 @@ checked power limit and `power_scale` from the RFIsher channel table. The second
 Section 5.4, Appendix C.5) tolerates a shelf of its own. For a noise-test channel the forecast error grows
 by `g = G f_n beta u^2`, and the test passes when `g <= sqrt(1 + b^2) - 1`, so `x_n = sqrt(A / (G f_n beta))`.
 A remainder-test channel passes when `(1 + g)^2 + b_s^2 <= 1 + b^2`, with `b_s = b f_s beta u^2 / a_lim`,
-which also has a closed-form shelf. The steady test acts on the mean kept shelf and the second test, which
+which also has a closed-form shelf. Its `G` comes from a reference forecast at the rule power
+`P_ref = a_lim / (N - 1)`, the wandering part of a kept power whose steady part `1 - 1/N` reaches `a_lim`
+(dissertation-proposal `analytic/inputs/remainder_reference.json`). The steady test acts on the mean kept shelf and the second test, which
 adds powers, on its mean square. `binding_test` names the test with the smaller shelf, `x = min(x_s, x_2)`.
 
 A pilot at the shelf `s` raises the fine ratio of its bin by `delta(s) = 128 * scallop * r_c * s / C_s`,
@@ -123,7 +125,7 @@ From the inputs in this repository. `x_s` and `x_2` are the steady and second-te
 | 14 | noise-like | 38 | 1/38 | steady | 6.2 | 1.08 | 0.99996 | 0.92818 | mean | 83217 | 1.2698 | 66566 |
 | 15 | mixed | 39 | 1 | steady | 1.0 | 2.56 | 0.99998 | 0.38993 | mean | 65784 | 1.0038 | 65784 |
 | 16 | noise-like | 35 | 1/35 | noise | 5.9 | 0.43 | 0.42632 | 0.99992 | mean square | 71261 | 1.0874 | 66440 |
-| 17 | mixed | 34 | 1 | steady | 1.0 | 1.01 | 0.99994 | 0.98771 | mean | 66574 | 1.0158 | 66574 |
+| 17 | mixed | 34 | 1 | steady | 1.0 | 1.01 | 0.99994 | 0.98772 | mean | 66574 | 1.0158 | 66574 |
 | 18 | noise-like | 16 | 1/16 | steady | 4.0 | 2.42 | 0.99994 | 0.41285 | mean | 71798 | 1.0956 | 65729 |
 | 19 | mixed | 70 | 1 | steady | 1.0 | 24.03 | 0.99964 | 0.04161 | mean | 65864 | 1.0050 | 65864 |
 | 20 | mixed | 22 | 1 | steady | 1.0 | 15.73 | 0.99986 | 0.06386 | mean | 64220 | 0.9799 | 64220 |
@@ -136,12 +138,12 @@ From the inputs in this repository. `x_s` and `x_2` are the steady and second-te
 | 27 | noise-like | 15 | 1/15 | steady | 3.9 | 2.34 | 0.99994 | 0.42699 | mean | 69167 | 1.0554 | 64439 |
 | 28 | mixed | 80 | 1 | steady | 1.0 | 1.01 | 0.99973 | 0.99629 | mean | 65428 | 0.9984 | 65428 |
 | 29 | noise-like | 33 | 1/33 | noise | 5.7 | 0.67 | 0.67049 | 0.99994 | mean square | 71592 | 1.0924 | 65426 |
-| 30 | mixed | 24 | 1 | remainder | 1.0 | 0.92 | 0.91557 | 0.99995 | mean square | 65632 | 1.0015 | 65867 |
-| 31 | mixed | 23 | 1 | steady | 1.0 | 1.01 | 0.99982 | 0.98819 | mean | 66154 | 1.0094 | 66154 |
+| 30 | mixed | 24 | 1 | remainder | 1.0 | 0.92 | 0.91485 | 0.99968 | mean square | 65630 | 1.0014 | 65867 |
+| 31 | mixed | 23 | 1 | steady | 1.0 | 1.01 | 0.99982 | 0.98827 | mean | 66154 | 1.0094 | 66154 |
 | 32 | noise-like | 21 | 1/21 | steady | 4.6 | 1.58 | 0.99999 | 0.63195 | mean | 70498 | 1.0757 | 64696 |
-| 33 | coherent | 15 | 1 | steady | 1.0 | 1.03 | 0.99986 | 0.96973 | mean | 65912 | 1.0057 | 65912 |
+| 33 | coherent | 15 | 1 | steady | 1.0 | 1.03 | 0.99986 | 0.96974 | mean | 65912 | 1.0057 | 65912 |
 | 34 | noise-like | 23 | 1/23 | steady | 4.8 | 2.28 | 0.99991 | 0.43917 | mean | 73392 | 1.1199 | 65595 |
-| 35 | mixed | 35 | 1 | steady | 1.0 | 1.01 | 0.90101 | 0.99966 | mean square | 63974 | 0.9762 | 64099 |
+| 35 | mixed | 35 | 1 | steady | 1.0 | 1.01 | 0.90101 | 0.99967 | mean square | 63974 | 0.9762 | 64099 |
 | 36 | noise-like | 37 | 1/37 | steady | 6.1 | 2.33 | 0.99996 | 0.42865 | mean | 73145 | 1.1161 | 64283 |
 
 ## Archive check (removed)

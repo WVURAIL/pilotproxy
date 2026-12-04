@@ -213,10 +213,10 @@ def test_noise_widening_lowers_the_word():
     assert word["word_q16"] < _word(width_factor=1.0)["word_q16"]
 
 
-@pytest.mark.parametrize("worst_case, words", [(False, {16: 71261, 19: 65864, 32: 70498, 33: 65912}),
+@pytest.mark.parametrize("worst_case, words", [(False, {16: 71261, 19: 65864, 30: 65630, 32: 70498, 33: 65912}),
                                                (True, {16: 66440, 19: 65864, 32: 64696})])
 def test_words_of_the_project_inputs_match_the_proposal(worst_case, words):
-    # data/assembly/analytic/words.json of the dissertation proposal at c6ebef4: "measured" and "worst_case"
+    # data/assembly/analytic/words.json of the dissertation proposal at 3f75ce7: "measured" and "worst_case"
     table = words_from_inputs(PROJECT_INPUTS, inputs=INPUTS, worst_case=worst_case)
     assert table["worst_case"] is worst_case
     assert {c: table["channels"][c]["word_q16"] for c in words} == words

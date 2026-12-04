@@ -602,7 +602,7 @@ Every profile of the export is \code{pending_campaign} and \code{fine_decision_v
 pilot-proxy fixed-words --inputs-dir projects/chime_atsc/fixed_word \
   --summed-inputs 2048 --output words.json
 \end{lstlisting}
-\code{--summed-inputs} is the number of inputs the detector sums, 2048 on CHIME. \code{--coupling-field coupling_upper_84} gives the words at the 84\% bound of the coupling, with the noise and steady fractions of the second test scaled by the same factor. The command refuses an existing output file and prints each channel's word, its \(\eta\) and the test that set it. For CHIME, \code{tools/build_fixed_word_inputs.py} writes the inputs (Table~\ref{tab:wordinputs}). The power scale of each channel comes from the channel table packaged with PilotProxy, and the shelf scale \(C_s\) is a constant of the code.
+\code{--summed-inputs} is the number of inputs the detector sums, 2048 on CHIME. \code{--worst-case} gives the words at \(f_c=1\) with the steady test alone. The command refuses an existing output file and prints each channel's word, its \(\eta\) and the test that set it. For CHIME, \code{tools/build_fixed_word_inputs.py} writes the inputs (Table~\ref{tab:wordinputs}). The power scale of each channel comes from the channel table packaged with PilotProxy, and the shelf scale \(C_s\) is a constant of the code.
 
 \begin{table}[H]
 \centering
@@ -612,7 +612,7 @@ pilot-proxy fixed-words --inputs-dir projects/chime_atsc/fixed_word \
 \begin{tabularx}{\linewidth}{|L{0.24\linewidth}|Y|}
 \hline
 \textbf{File} & \textbf{Holds}\\ \hline
-\code{coupling.json} & The coupling \(f_c\), the fraction of the kept shelf power that reaches the map, as \code{coupling}, and its 84\% bound as \code{coupling_upper_84}.\\ \hline
+\code{coupling.json} & The coupling \(f_c\), the fraction of the kept shelf power that reaches the map, as \code{coupling}: \(1/N\) for a channel called noise-like over its \(N\) captures and 1 otherwise, with the call and \(N\).\\ \hline
 \code{second_test.json} & The second test of the channel: \code{test} (\code{noise} for a noise-like channel, \code{remainder} for a mixed or coherent one), \code{bias_at_limit}, \code{growth_per_power}, \code{noise_fraction}, and for the remainder test \code{steady_fraction}.\\ \hline
 \code{power_limits.json} & The checked power limit of the channel, in mK\(^2\).\\ \hline
 \code{pilot_passband.json} & The pilot passband factor \(r_c\) of the channelizer model.\\ \hline
@@ -620,15 +620,11 @@ pilot-proxy fixed-words --inputs-dir projects/chime_atsc/fixed_word \
 \end{tabularx}
 \end{table}
 
-For each channel the tool takes the smaller of two tolerated shelves. The steady test tolerates \(x_s=\sqrt{L/(f_c\,P)}\), with \(L\) the power limit and \(P\) the power scale. The second test tolerates \(x_2\), the shelf at which the noise test or the remainder test uses its whole allowance. The smaller shelf \(x\) gives the fine-bin excess and the threshold:
+For each channel the tool takes the smaller of two tolerated shelves. The steady test tolerates \(x_s=\sqrt{L/(f_c\,P)}\), with \(L\) the power limit and \(P\) the power scale. The second test tolerates \(x_2\), the shelf at which the noise test or the remainder test uses its whole allowance. With \(x\) the smaller shelf, a pilot at the shelf \(s\) raises the fine ratio of its bin by \(\delta(s)=128\,s_{\mathrm{w}}\,r_c\,s/C_s\), and a word \(W\) keeps such a frame with probability at most
 \begin{equation}
-  \delta = \frac{128\, s_{\mathrm{w}}\, r_c\, x}{C_s},
-  \qquad
-  \eta_0 = 1+\delta-z_{0.9}\,\sigma(\delta),
-  \qquad
-  W=\left\lfloor \mu\,\eta_0\,2^{16}\right\rfloor,
+  P_{\mathrm{keep}}(s;W)=\Phi\!\left(\frac{W/(\mu\,2^{16})-1-\delta(s)}{w\,\sigma(\delta(s))}\right),
 \end{equation}
-where \(s_{\mathrm{w}}\) is the worst scallop of a fine bin, \(\sigma(\delta)\) the standard deviation of the fine ratio for the summed inputs, \(z_{0.9}\) the normal quantile of the detection probability, and \(\mu\) the null level. The threshold is \(\eta=W/2^{16}\approx\mu\,\eta_0\). The policy values are a detection probability of 0.9 and a margin of 0\,dB. They were fixed before any outcome was computed. The word table records, for each channel, \code{word_q16}, \code{eta}, both tolerated shelves, \code{binding_test}, \code{bin_excess} and the policy values, and at the top level \code{inputs}, \code{coupling_field} and the SHA-256 of every input file. \code{docs/FIXED_WORD.md} gives the derivation of the second test.
+where \(s_{\mathrm{w}}\) is the worst scallop of a fine bin, \(\sigma(\delta)\) the standard deviation of the fine ratio for the summed inputs, \(w=1.25\) the noise widening and \(\mu\) the null level. The word is the largest integer \(W\) with \(\min_{x_{\mathrm{ref}}\le x}\,[x_{\mathrm{ref}}+B\max_{s\ge x_{\mathrm{ref}}}(s-x_{\mathrm{ref}})P_{\mathrm{keep}}(s;W)]\le x\), for the observing budget \(B=10\) years: every channel within budget then keeps a mean shelf of at most \(x\). The policy values are \(w\) and \(B\). The word table records, for each channel, \code{word_q16}, \code{eta}, both tolerated shelves, \code{binding_test}, the reference shelf, the kept-shelf bound and the detection probability at \(x\), and at the top level \code{inputs}, \code{worst_case} and the SHA-256 of every input file. \code{docs/FIXED_WORD.md} gives the coupling rule and the derivation of the second test.
 
 \subsection{Step 3: Bind}
 \label{sec:bind}

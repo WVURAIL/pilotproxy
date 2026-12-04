@@ -82,7 +82,7 @@ GRID_SIGMA = 0.01
 REACH_SIGMA = 40.0
 BELOW_SIGMA = 80.0
 REF_STRIDE = 5
-SCHEMA = "pilotproxy-fixed-word-v4"
+SCHEMA = "pilotproxy-fixed-word-v5"
 
 
 def _positive(**values: float) -> None:
@@ -247,23 +247,24 @@ def _second_test(given: Mapping[str, Any] | None, channel: int) -> dict[str, Any
 
 
 def fixed_word(*, power_limit: float, power_scale: float, coupling: float, pilot_passband: float, null_level: float,
-               shelf_scale: float, inputs: int, second_test: Mapping[str, Any], windows: int = WINDOWS,
+               shelf_scale: float, inputs: int, second_test: Mapping[str, Any] | None, windows: int = WINDOWS,
                scallop: float = WORST_SCALLOP, budget_years: float = BUDGET_YEARS,
                width_factor: float = WIDTH_FACTOR) -> dict[str, Any]:
     """Return the fixed word of one channel with every quantity that set it.
 
     `second_test` holds the inputs of the noise or remainder test (see the module docstring). The smaller of
     its tolerated shelf and the steady one is x_tol, and the word is the loosest one whose kept-shelf bound
-    stays at or below x_tol.
+    stays at or below x_tol. With `second_test=None` the steady test alone sets x_tol, as in the worst case
+    f_c = 1, where the second test scales with the coupling.
     """
     _positive(null_level=null_level, budget_years=budget_years, pilot_passband=pilot_passband, shelf_scale=shelf_scale,
               inputs=inputs, windows=windows, scallop=scallop)
     if not isinstance(width_factor, (int, float)) or not math.isfinite(width_factor) or width_factor < 1:
         raise ValueError("width_factor must be finite and at least 1")
-    test = _second_test(second_test, -1)
+    test = None if second_test is None else _second_test(second_test, -1)
     limit_shelf = tolerated_shelf(power_limit=power_limit, power_scale=power_scale, coupling=1.0)
     steady = tolerated_shelf(power_limit=power_limit, power_scale=power_scale, coupling=coupling)
-    second = second_test_shelf(power_scale=power_scale, power_limit=power_limit, **test)
+    second = math.inf if test is None else second_test_shelf(power_scale=power_scale, power_limit=power_limit, **test)
     shelf = min(steady, second)
     binding = "steady" if steady <= second else test["test"]
     geometry = dict(pilot_passband=pilot_passband, shelf_scale=shelf_scale, inputs=inputs, windows=windows,
@@ -276,7 +277,8 @@ def fixed_word(*, power_limit: float, power_scale: float, coupling: float, pilot
     keep = float(keep_probability(np.array([shelf]), eta_over_null=eta_over_null, **geometry)[0])
     return dict(word_q16=int(word), eta=word / Q16, eta_over_null=eta_over_null, shelf_limit=limit_shelf,
                 tolerated_shelf=shelf, tolerated_over_limit=shelf / limit_shelf, steady_tolerated_shelf=steady,
-                second_tolerated_shelf=second, second_test=test["test"], binding_test=binding,
+                second_tolerated_shelf=None if test is None else second,
+                second_test=None if test is None else test["test"], binding_test=binding,
                 reference_shelf=bound["reference_shelf"], reference_over_tolerated=bound["reference_shelf"] / shelf,
                 leakage=bound["leakage"], leakage_peak_shelf=bound["leakage_peak_shelf"],
                 kept_shelf_bound=bound["bound"], bin_excess_at_tolerated=delta,
@@ -288,11 +290,12 @@ def fixed_word(*, power_limit: float, power_scale: float, coupling: float, pilot
 
 def fixed_words(*, limits: Mapping[int, float], power_scales: Mapping[int, float], coupling: Mapping[int, float],
                 pilot_passband: Mapping[int, float], null_level: Mapping[int, float], shelf_scale: float, inputs: int,
-                second_test: Mapping[int, Mapping[str, Any]], **policy: Any) -> dict[str, Any]:
+                second_test: Mapping[int, Mapping[str, Any]] | None, **policy: Any) -> dict[str, Any]:
     """Return the fixed word of every channel that has a checked limit.
 
     Every channel needs its own coupling, passband factor, null level and second test. None is defaulted:
-    a missing coupling would otherwise fall to a value that nobody measured.
+    a missing coupling would otherwise fall to a value that nobody measured. `second_test=None` sets every
+    word by the steady test alone (the worst case).
     """
     channels: dict[int, dict[str, Any]] = {}
     for channel in sorted(limits):
@@ -300,7 +303,7 @@ def fixed_words(*, limits: Mapping[int, float], power_scales: Mapping[int, float
                             ("pilot_passband", pilot_passband), ("null_level", null_level)):
             if channel not in given or given[channel] is None:
                 raise ValueError(f"channel {channel} has no {name} entry")
-        test = _second_test(second_test.get(channel), channel)
+        test = None if second_test is None else _second_test(second_test.get(channel), channel)
         channels[channel] = fixed_word(
             power_limit=limits[channel], power_scale=power_scales[channel], coupling=coupling[channel],
             pilot_passband=pilot_passband[channel], null_level=null_level[channel], shelf_scale=shelf_scale,
@@ -317,30 +320,26 @@ def _by_channel(path: Path, field: str | None = None) -> dict[int, Any]:
     return {int(c): (v if field is None else v[field]) for c, v in given.items()}
 
 
-def words_from_inputs(directory: str | Path, *, inputs: int, coupling_field: str = "coupling",
+def words_from_inputs(directory: str | Path, *, inputs: int, worst_case: bool = False,
                       table: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Return the fixed words of the channels of an inputs directory, with the SHA-256 of every input.
 
-    The directory holds INPUT_FILES as tools/build_fixed_word_inputs.py writes them. With
-    ``coupling_field="coupling_upper_84"`` the words are those of the 84% bound of the coupling, and the noise
-    and steady fractions of the second test scale with it.
+    The directory holds INPUT_FILES as tools/build_fixed_word_inputs.py writes them. With ``worst_case`` every
+    channel takes f_c = 1 and the steady test alone, as no coherence loss is assumed.
     """
     from pilot_proxy.channel_table import SHELF, load_table, power_scale
 
     directory = Path(directory)
     table = load_table() if table is None else table
     limits = {c: float(v) for c, v in _by_channel(directory / "power_limits.json").items()}
-    coupling = _by_channel(directory / "coupling.json", coupling_field)
-    second = _by_channel(directory / "second_test.json")
-    if coupling_field != "coupling":
-        point = _by_channel(directory / "coupling.json", "coupling")
-        scale = {c: coupling[c] / point[c] for c in limits if coupling.get(c) and point.get(c)}
-        second = {c: {k: (x * scale[c] if k in ("noise_fraction", "steady_fraction") and x is not None else x)
-                      for k, x in v.items()} for c, v in second.items() if c in scale}
+    coupling = _by_channel(directory / "coupling.json", "coupling")
+    second: dict[int, Any] | None = _by_channel(directory / "second_test.json")
+    if worst_case:
+        coupling, second = {c: 1.0 for c in limits}, None
     words = fixed_words(limits=limits, power_scales={c: power_scale(table, c) for c in limits}, coupling=coupling,
                         pilot_passband=_by_channel(directory / "pilot_passband.json"),
                         null_level=_by_channel(directory / "null_level.json"), shelf_scale=SHELF, inputs=inputs,
                         second_test=second)
-    words["coupling_field"] = coupling_field
+    words["worst_case"] = bool(worst_case)
     words["input_sha256"] = {name: hashlib.sha256((directory / name).read_bytes()).hexdigest() for name in INPUT_FILES}
     return words

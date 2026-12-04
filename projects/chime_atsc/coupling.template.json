@@ -1,9 +1,14 @@
 {
-  "schema": "pilotproxy-coupling-v1",
-  "note": "PLACEHOLDER template. Copy to coupling.json and fill every field from the coupling measurement. A null value is refused by fixed_words.",
-  "measurement": {"captures_digest": null, "code_commit": null, "gain_solution_max_age_hours": 48},
+  "schema": "pilotproxy-coupling-v2",
+  "note": "PLACEHOLDER template. Copy to coupling.json and fill every field from the phase call. A null value is refused by fixed_words.",
   "channels": {
-    "32": {"coupling": null, "coupling_upper_84": null, "redundant_gamma": null, "temporal_factor": null,
-           "temporal_floor": null, "captures": null, "class": null, "shelf_cap": null, "epochs": []}
+    "32": {
+      "coupling": null,
+      "noise_fraction": null,
+      "captures": null,
+      "temporal_factor": null,
+      "temporal_floor": null,
+      "class": null
+    }
   }
 }

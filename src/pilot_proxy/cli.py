@@ -292,7 +292,7 @@ def _cmd_fixed_words(args: argparse.Namespace) -> None:
 
     if args.output.exists():
         raise SystemExit(f"{args.output} exists; a word table is never overwritten")
-    table = words_from_inputs(args.inputs_dir, inputs=args.summed_inputs, coupling_field=args.coupling_field)
+    table = words_from_inputs(args.inputs_dir, inputs=args.summed_inputs, worst_case=args.worst_case)
     write_json_strict(args.output, table)
     for channel, row in table["channels"].items():
         print(f"channel {channel}: word {row['word_q16']} (eta {row['eta']:.4f}), set by the {row['binding_test']} test, "
@@ -686,8 +686,8 @@ def build_parser() -> argparse.ArgumentParser:
                        help="Directory of coupling.json, second_test.json, power_limits.json, pilot_passband.json and "
                             "null_level.json, as tools/build_fixed_word_inputs.py writes them.")
     words.add_argument("--summed-inputs", type=int, required=True, help="Inputs the detector sums (2048 on CHIME).")
-    words.add_argument("--coupling-field", default="coupling", choices=("coupling", "coupling_upper_84"),
-                       help="Coupling of record, or its 84%% upper bound.")
+    words.add_argument("--worst-case", action="store_true",
+                       help="Words at f_c = 1 with the steady test alone, instead of the coupling of record.")
     words.add_argument("--output", type=Path, required=True, help="New word table (JSON).")
     words.set_defaults(func=_cmd_fixed_words)
 

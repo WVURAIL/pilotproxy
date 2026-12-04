@@ -65,9 +65,9 @@ Every input describes the instrument, the forecast or the coupling. None is meas
 pilot-proxy fixed-words --inputs-dir projects/chime_atsc/fixed_word --summed-inputs 2048 --output words.json
 ```
 
-`--summed-inputs` is the number of inputs the detector sums (2048 on CHIME). `--coupling-field coupling_upper_84` writes the words at the 84% upper bound of the coupling instead. The table gives each channel its Q16 word, its eta, the tolerated shelf and the test that set it (`binding_test`).
+`--summed-inputs` is the number of inputs the detector sums (2048 on CHIME). `--worst-case` writes the words at `f_c = 1` with the steady test alone instead. The table gives each channel its Q16 word, its eta, the tolerated shelf and the test that set it (`binding_test`).
 
-The table does not say whether a channel is useful at its word, that is how many frames it keeps and at what observing cost. That was read on the CHIME archive by a check that has since been removed. Its recorded result, at pilotproxy 63e2e27: 8 channels passed within a 10-year budget on the whole era, 6 (16, 19, 21, 23, 25 and 32) at the 84% coupling bound, and none on the last 12 months, because the faint DTV level rose. That drift is future work. The reviewer chooses the channels to bind from this record and the word table.
+The table does not say whether a channel is useful at its word, that is how many frames it keeps and at what observing cost. The dissertation proposal reads it on the CHIME archive (see the archive section of [FIXED_WORD.md](FIXED_WORD.md)). The reviewer chooses the channels to bind from that record and the word table.
 
 
 ## Step 3: Export and bind

@@ -8,7 +8,7 @@ All by channel:
 
   coupling.json       the coupling rule, from the capture count N and the phase call of coupling/phase_call.json
                       (all captures of the channel, no era restriction; coherent if s > 0.7, noise-like if
-                      s <= 2 x the random-phase floor, mixed otherwise). Geometry bounds gamma at 1, and a phase
+                      s <= floor / 0.886 = 1/sqrt(N) for unit phasors, mixed otherwise; checked here). Geometry bounds gamma at 1, and a phase
                       random between N captures leaves 1/N of the power: a noise-like channel has f_c = f_n = 1/N,
                       a mixed or coherent one f_c = 1. The noise fraction is f_n = 1/N, and a remainder channel
                       has the steady fraction f_s = 1 - 1/N (1/N if it is called noise-like).
@@ -42,6 +42,17 @@ CORE = CONFIGS_DIR / "detector_core" / "pilotproxy_cuda_local_reference_power_ra
 TEMPLATE = Path(__file__).resolve().parents[1] / "projects" / "chime_atsc" / "second_test.template.json"
 SOURCES = ("coupling/phase_call.json", "pilot_passband.json", "model_thresholds.json", "coupling/noise_budget.json",
            "coupling/remainder_budget.json")
+
+
+# noise-like when the temporal factor is within floor / 0.886, 1/sqrt(N) for unit phasors: a steady part that
+# passes then leaves at most 1/N of the power (T_CALL of the proposal's coupling/phase_call.py)
+T_CALL = 1 / 0.886
+COHERENT = 0.7
+
+
+def phase_call(s: float, floor: float) -> str:
+    """Return the phase call of a channel from its temporal factor s and random-phase floor."""
+    return "coherent" if s > COHERENT else "noise-like" if s <= T_CALL * floor else "mixed"
 
 
 def coupling_rule(captures: int, call: str, test: str) -> dict:
@@ -100,6 +111,8 @@ def main(argv=None):
             row["growth_per_power"] = m["growth_ref"] / m["P_mK2"]
         if int(c) in phase:
             ph = phase[int(c)]
+            if phase_call(ph["s"], ph["floor"]) != ph["call"]:
+                raise ValueError(f"channel {c}: phase_call.json calls {ph['call']}, not the call of T_CALL")
             rule = coupling_rule(ph["N"], ph["call"], row["test"])
             row.update({k: v for k, v in rule.items() if k != "coupling"})
             coupling[c] = dict(rule, captures=ph["N"], temporal_factor=ph["s"], temporal_floor=ph["floor"],

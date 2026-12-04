@@ -139,11 +139,14 @@ shelf and the bound `x_ref + B L`; the table records each as `reference_shelf`, 
 
 Before the calibration and validation code was removed, the words were read on the CHIME baseband archive
 (pilotproxy `fixed-word` 63e2e27, tag `fixed-word-archive-check`). The dissertation proposal repeats that check
-and reads only the kept fraction `kappa` from the scores. Its results at the words of the coupling rule are
-pending. At the earlier words of the measured coupling (dissertation-proposal a581434), 9 channels passed on
-the whole era within the 10-year budget. A rising DTV level lowers `kappa`, so drift costs exposure, not
-bias. The example above binds 14, 16, 23, 25, 26, 29 and 32, the seven that pass on the era in the proposal's
-rerun at these words; its tables are not yet regenerated.
+and reads only the kept fraction `kappa` from the scores (dissertation-proposal 88f968f). At the words of the
+coupling rule, 7 channels pass on the whole era within the 10-year budget: 14, 16, 23, 25, 26, 29 and 32, at
+2.5 to 9.9 observing years. The largest factor by which `f_c` can grow with a channel still within budget is
+3.62 on 14, 1.65 on 25, 1.57 on 29, 1.34 on 23, 1.24 on 16, 1.11 on 32 and 1.003 on 26. On the last 12 months
+of each era and on night frames alone, 6 stay within budget (26 goes over); with paired frames, 4 do (14, 23,
+25, 29). A rising DTV level lowers `kappa`, so drift costs exposure, not bias. The tolerance is the lenient
+maximum `|b| <= sigma` (z = 1); at z = 0.5 only channel 14 stays within budget. The seven are the channels of
+the example above.
 
 ## Open items
 

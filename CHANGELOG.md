@@ -5,6 +5,15 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- Fixed words use the coupling rule: from the phase call and capture count `N` over all captures
+  (`coupling/phase_call.json`), a noise-like channel has `f_c = f_n = 1/N` and a mixed or coherent one
+  `f_c = 1`, with `f_n = 1/N` and the remainder `f_s = 1 - 1/N`. `tools/build_fixed_word_inputs.py` writes
+  coupling.json (schema `pilotproxy-coupling-v2`) and second_test.json from it and no longer reads the
+  capture gamma, temporal factor, stack epochs or bootstrap. Removed: the 84% coupling bound
+  (`coupling_upper_84`, `--coupling-field`, `words_upper_84.json`). `fixed-words --worst-case` writes the
+  words at `f_c = 1` with the steady test alone (`words_worst_case.json`). Word tables are schema
+  `pilotproxy-fixed-word-v5` (`worst_case` replaces `coupling_field`). The CHIME words equal the
+  dissertation proposal's analytic words.
 - Fixed words are the loosest words the guarantee allows: the largest integer `u` with
   `min over x_ref of [x_ref + B L(x_ref; u)] <= x_tol`, by bisection, on the shelf grid of the dissertation
   proposal. `DETECTION_PROBABILITY` and `MARGIN_DB` are removed, with `design_shelf` and `leakage`; the

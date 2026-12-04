@@ -1,4 +1,5 @@
 """The fixed operating word: tolerance, coupling and detector geometry, with no captures."""
+import importlib.util
 import json
 import math
 from pathlib import Path
@@ -212,21 +213,44 @@ def test_noise_widening_lowers_the_word():
     assert word["word_q16"] < _word(width_factor=1.0)["word_q16"]
 
 
-@pytest.mark.parametrize("field, words", [("coupling", {16: 72555, 19: 77238, 32: 78670}),
-                                          ("coupling_upper_84", {16: 72210, 19: 76179, 32: 76053})])
-def test_words_of_the_project_inputs_match_the_proposal(field, words):
-    # data/assembly/analytic/words.json of the dissertation proposal at 2afa38e
-    table = words_from_inputs(PROJECT_INPUTS, inputs=INPUTS, coupling_field=field)["channels"]
-    assert {c: table[c]["word_q16"] for c in words} == words
+@pytest.mark.parametrize("worst_case, words", [(False, {16: 71261, 19: 65864, 32: 70498, 33: 65912}),
+                                               (True, {16: 66440, 19: 65864, 32: 64696})])
+def test_words_of_the_project_inputs_match_the_proposal(worst_case, words):
+    # data/assembly/analytic/words.json of the dissertation proposal at c6ebef4: "measured" and "worst_case"
+    table = words_from_inputs(PROJECT_INPUTS, inputs=INPUTS, worst_case=worst_case)
+    assert table["worst_case"] is worst_case
+    assert {c: table["channels"][c]["word_q16"] for c in words} == words
 
 
-def test_worst_case_word_of_channel_32_matches_the_proposal():
-    # f_c = 1: worst_case of the same record
-    limit = json.loads((PROJECT_INPUTS / "power_limits.json").read_text())
-    limit = limit.get("channels", limit)["32"]
-    given = {name: json.loads((PROJECT_INPUTS / f"{name}.json").read_text()) for name in ("pilot_passband", "null_level")}
-    given = {name: v.get("channels", v)["32"] for name, v in given.items()}
-    tolerated = tolerated_shelf(power_limit=float(limit), power_scale=channel_table.power_scale(channel_table.load_table(), 32),
-                                coupling=1.0)
-    assert loosest_word(tolerated, null_level=given["null_level"], pilot_passband=given["pilot_passband"],
-                        shelf_scale=channel_table.SHELF, inputs=INPUTS) == 64696
+def test_worst_case_takes_full_coupling_and_the_steady_test_alone():
+    table = words_from_inputs(PROJECT_INPUTS, inputs=INPUTS, worst_case=True)["channels"]
+    assert all(r["coupling"] == 1.0 and r["second_test"] is None and r["binding_test"] == "steady"
+               and r["tolerated_over_limit"] == 1.0 for r in table.values())
+
+
+def test_project_inputs_follow_the_coupling_rule():
+    coupling = json.loads((PROJECT_INPUTS / "coupling.json").read_text())["channels"]
+    second = json.loads((PROJECT_INPUTS / "second_test.json").read_text())["channels"]
+    for c, k in coupling.items():
+        n = k["captures"]
+        assert k["coupling"] == (1.0 / n if k["class"] == "noise-like" else 1.0)
+        assert second[c]["noise_fraction"] == k["noise_fraction"] == 1.0 / n
+        if second[c]["test"] == "remainder":
+            assert second[c]["steady_fraction"] == (1.0 - 1.0 / n if k["class"] != "noise-like" else 1.0 / n)
+    # channel 19 is mixed with a noise test: f_c = 1 and f_n = 1/N
+    assert coupling["19"]["class"] == "mixed" and second["19"]["test"] == "noise" and coupling["19"]["coupling"] == 1.0
+
+
+def test_coupling_rule_of_the_inputs_builder():
+    spec = importlib.util.spec_from_file_location("build_fixed_word_inputs_tested",
+                                                  PROJECT_INPUTS.parents[2] / "tools/build_fixed_word_inputs.py")
+    builder = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(builder)
+    assert builder.coupling_rule(20, "noise-like", "noise") == dict(coupling=0.05, noise_fraction=0.05)
+    assert builder.coupling_rule(20, "mixed", "noise") == dict(coupling=1.0, noise_fraction=0.05)
+    assert builder.coupling_rule(20, "coherent", "remainder") == dict(coupling=1.0, noise_fraction=0.05,
+                                                                      steady_fraction=0.95)
+    with pytest.raises(ValueError):
+        builder.coupling_rule(0, "mixed", "noise")
+    with pytest.raises(ValueError):
+        builder.coupling_rule(20, "unknown", "noise")

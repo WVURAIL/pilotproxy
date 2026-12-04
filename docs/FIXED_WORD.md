@@ -1,25 +1,34 @@
 # Fixed operating word
 
-Each DTV channel has one threshold word, set from the residual power the BAO forecast tolerates, the
-measured coupling of the DTV and the detector geometry (`pilot_proxy.fixed_word`). No word is calibrated
-on captures, on a run or on the control, and the word does not change when the interference level
-changes. Calibrating words on data is future work.
+Each DTV channel has one threshold word, set from the residual power the BAO forecast tolerates, a
+coupling rule for the DTV and the detector geometry (`pilot_proxy.fixed_word`). No word is calibrated on
+captures, on a run or on the control, and the word does not change when the interference level changes.
+Calibrating words on data is future work.
+
+## Coupling
+
+`f_c` is the fraction of the kept shelf power that reaches the map. Geometry bounds the coherence `gamma`
+of the DTV across the array at 1. A phase that is random between captures leaves `1/N` of the power after
+`N` captures. The rule therefore takes, from the phase call and the capture count `N` of each channel over
+all its captures (dissertation-proposal `coupling/phase_call.json`; coherent if `s > 0.7`, noise-like if
+`s <= 2` times the random-phase floor, mixed otherwise):
+
+- noise-like: `f_c = f_n = 1/N`;
+- mixed or coherent: `f_c = 1`. The remainder test takes `f_n = 1/N` and `f_s = 1 - 1/N`, and channel 19
+  (mixed, noise test) keeps `f_n = 1/N` in its noise test.
+
+`1/N` over the captures is conservative: the survey averages far more independent phases than one capture
+set holds. No capture coherence, temporal-factor amplitude, stacked bound or bootstrap factor enters.
 
 ## The word
 
 The steady test tolerates the kept shelf `x_s = sqrt(a_lim / (f_c * power_scale))`, with `a_lim` the
-checked power limit, `f_c` the coupling fraction and `power_scale` from the RFIsher channel table.
-`f_c = min[(gamma s)^2, gamma_tot_max^2]`: `gamma` and `s` come from the captures, and `gamma_tot_max` is
-the largest stacked bound over the epochs of CHIME stacked data we have (`coupling/tier2_epochs.json`),
-because the stack term moved between epochs while the capture term did not. No geometric model predicts
-the coupling (CHIME's stacking gives every plane wave one phase), so it is the one measured input. The
-second test (dissertation Section 5.4, Appendix C.5) tolerates a shelf of its own. For a noise-like channel
-the coupled noise power is `f_n = gamma^2 <s_b^2>`, the forecast error grows by `g = G f_n beta u^2`, and
-the test passes when `g <= sqrt(1 + b^2) - 1`, so `x_n = sqrt(A / (G f_n beta))`. A mixed or coherent
-channel uses the remainder test, with noise fraction `gamma^2 / N` and steady fraction
-`min(gamma^2 (s^2 - 1/N), gamma_tot_max^2)`: it passes when `(1 + g)^2 + b_s^2 <= 1 + b^2`, with
-`b_s = b f_s beta u^2 / a_lim`, which also has a closed-form shelf. The smaller of the two shelves, `x`,
-sets the word, and `binding_test` names the test.
+checked power limit and `power_scale` from the RFIsher channel table. The second test (dissertation
+Section 5.4, Appendix C.5) tolerates a shelf of its own. For a noise-test channel the forecast error grows
+by `g = G f_n beta u^2`, and the test passes when `g <= sqrt(1 + b^2) - 1`, so `x_n = sqrt(A / (G f_n beta))`.
+A remainder-test channel passes when `(1 + g)^2 + b_s^2 <= 1 + b^2`, with `b_s = b f_s beta u^2 / a_lim`,
+which also has a closed-form shelf. The smaller of the two shelves, `x`, sets the word, and `binding_test`
+names the test.
 
 A pilot at the shelf `s` raises the fine ratio of its bin by `delta(s) = 128 * scallop * r_c * s / C_s`,
 with `scallop` the worst response of a bin to a pilot midway between two bins and `r_c` the pilot passband
@@ -62,8 +71,8 @@ the archive study. None is measured from the data.
 | File | Content | Changes when |
 | --- | --- | --- |
 | `power_limits.json` | checked power limit `a_lim` | the forecast changes |
-| `coupling.json` | `f_c` and its 84% bound | a transmitter or the array layout changes, or a new stack epoch reads higher |
-| `second_test.json` | bias `b` at the limit, growth `G`, noise and steady fractions | the forecast or the coupling changes |
+| `coupling.json` | `N`, the phase call, `f_c`, `f_n` and the remainder `f_s` | a transmitter setup changes the call or new captures change `N` |
+| `second_test.json` | bias `b` at the limit, growth `G`, `f_n` and the remainder `f_s` | the forecast or the coupling changes |
 | `pilot_passband.json` | `r_c` of the channelizer model | the weights or the F-engine change |
 | `null_level.json` | `mu_0` of the weights times the model noise-gain ratio | the weights or the F-engine change |
 
@@ -75,16 +84,16 @@ the archive study. None is measured from the data.
         --out projects/chime_atsc/fixed_word
     pilot-proxy fixed-words --inputs-dir projects/chime_atsc/fixed_word --summed-inputs 2048 \
         --output projects/chime_atsc/fixed_word/words.json
-    pilot-proxy fixed-words ... --coupling-field coupling_upper_84 --output .../words_upper_84.json
+    pilot-proxy fixed-words ... --worst-case --output .../words_worst_case.json
 
 Bind the words into a bundle that Kotekan masks with. Export a bundle with the channels to mask and the
 control, then bind it:
 
     pilot-proxy export-runtime-weight-bundle --receiver-profile configs/receiver_profiles/chime_dtv_fengine.json \
         --detector-core-profile configs/detector_core/pilotproxy_cuda_local_reference_power_ratio.json \
-        --physical-channel 14 --physical-channel 16 --physical-channel 19 --physical-channel 21 \
-        --physical-channel 23 --physical-channel 25 --physical-channel 26 --physical-channel 29 \
-        --physical-channel 32 --physical-channel 37 --output-dir exported
+        --physical-channel 14 --physical-channel 16 --physical-channel 23 --physical-channel 25 \
+        --physical-channel 26 --physical-channel 29 --physical-channel 32 --physical-channel 37 \
+        --output-dir exported
     pilot-proxy bind-fixed-words --bundle-dir exported --words projects/chime_atsc/fixed_word/words.json \
         --reviewer "<name>" --epoch "<label of the inputs>" --control-word-q16 <word> --output-dir bound
 
@@ -100,49 +109,46 @@ From the inputs in this repository. `x_tol` is the tolerated shelf `x`, `x_ref` 
 shelf and the bound `x_ref + B L`; the table records each as `reference_shelf`, `kept_shelf_bound` and
 `detection_probability_at_tolerated`.
 
-| Channel | Class | Binding test | x_tol / limit | x_ref / x_tol | Bound / x_tol | P_d at x_tol | Word (Q16) | eta | Word at the 84% bound |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 14 | noise-like | noise | 7.6 | 0.942 | 0.99999 | 0.9001 | 87910 | 1.3414 | 86775 |
-| 15 | noise-like | noise | 2.6 | 0.854 | 0.99997 | 0.9000 | 70466 | 1.0752 | 69558 |
-| 16 | noise-like | noise | 2.9 | 0.874 | 0.99991 | 0.9001 | 72555 | 1.1071 | 72210 |
-| 17 | mixed | remainder | 17.1 | 0.969 | 0.99999 | 0.9000 | 118905 | 1.8143 | 115703 |
-| 18 | noise-like | noise | 13.4 | 0.948 | 0.99997 | 0.9001 | 90973 | 1.3881 | 86546 |
-| 19 | noise-like | steady | 6.2 | 0.912 | 0.99993 | 0.9001 | 77238 | 1.1786 | 76179 |
-| 20 | noise-like | steady | 14.7 | 0.948 | 0.99996 | 0.9001 | 90011 | 1.3735 | 79752 |
-| 21 | noise-like | steady | 8.2 | 0.845 | 0.99991 | 0.9001 | 71147 | 1.0856 | 70704 |
-| 22 | noise-like | steady | 15.6 | 0.947 | 0.99999 | 0.9001 | 88549 | 1.3512 | 79664 |
-| 23 | noise-like | steady | 7.8 | 0.890 | 0.99999 | 0.9000 | 73761 | 1.1255 | 72974 |
-| 24 | mixed | remainder | 20.0 | 0.946 | 1.00000 | 0.9000 | 88883 | 1.3562 | 87027 |
-| 25 | noise-like | steady | 8.0 | 0.898 | 0.99994 | 0.9001 | 75353 | 1.1498 | 74694 |
-| 26 | noise-like | steady | 8.4 | 0.904 | 0.99995 | 0.9001 | 76949 | 1.1741 | 75739 |
-| 27 | noise-like | noise | 11.6 | 0.929 | 0.99999 | 0.9001 | 81997 | 1.2512 | 79828 |
-| 28 | mixed | steady | 12.1 | 0.945 | 0.99996 | 0.9001 | 87745 | 1.3389 | 85770 |
-| 29 | noise-like | noise | 4.8 | 0.882 | 0.99996 | 0.9001 | 73737 | 1.1251 | 73077 |
-| 30 | mixed | remainder | 6.2 | 0.928 | 0.99996 | 0.9001 | 80354 | 1.2261 | 78971 |
-| 31 | mixed | steady | 12.9 | 0.958 | 0.99999 | 0.9000 | 99440 | 1.5173 | 96359 |
-| 32 | noise-like | steady | 9.6 | 0.921 | 0.99995 | 0.9001 | 78670 | 1.2004 | 76053 |
-| 33 | coherent | steady | 7.2 | 0.923 | 0.99995 | 0.9001 | 80393 | 1.2267 | 79118 |
-| 34 | noise-like | steady | 6.9 | 0.913 | 0.99993 | 0.9001 | 77750 | 1.1864 | 74936 |
-| 35 | mixed | remainder | 13.3 | 0.922 | 0.99996 | 0.9001 | 79747 | 1.2168 | 78615 |
-| 36 | noise-like | noise | 17.8 | 0.952 | 0.99998 | 0.9001 | 93641 | 1.4288 | 88412 |
+| Channel | Call | N | f_c | Binding test | x_tol / limit | x_ref / x_tol | Bound / x_tol | Word (Q16) | eta | Word at f_c = 1 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 14 | noise-like | 38 | 1/38 | steady | 6.2 | 0.933 | 0.99996 | 83217 | 1.2698 | 66566 |
+| 15 | noise-like | 39 | 1/39 | noise | 2.6 | 0.845 | 0.99993 | 70429 | 1.0747 | 65784 |
+| 16 | noise-like | 35 | 1/35 | noise | 2.5 | 0.852 | 0.99993 | 71261 | 1.0874 | 66440 |
+| 17 | mixed | 33 | 1 | steady | 1.0 | 0.662 | 0.99994 | 66574 | 1.0158 | 66574 |
+| 18 | noise-like | 15 | 1/15 | steady | 3.9 | 0.847 | 0.99990 | 71540 | 1.0916 | 65729 |
+| 19 | mixed | 46 | 1 | steady | 1.0 | 0.508 | 0.99964 | 65864 | 1.0050 | 65864 |
+| 20 | noise-like | 21 | 1/21 | steady | 4.6 | 0.868 | 0.99994 | 70927 | 1.0823 | 64220 |
+| 21 | noise-like | 34 | 1/34 | steady | 5.8 | 0.789 | 0.99995 | 68914 | 1.0515 | 64385 |
+| 22 | noise-like | 38 | 1/38 | steady | 6.2 | 0.878 | 0.99993 | 73383 | 1.1197 | 65083 |
+| 23 | noise-like | 34 | 1/34 | steady | 5.8 | 0.861 | 0.99992 | 71024 | 1.0837 | 64318 |
+| 24 | mixed | 24 | 1 | steady | 1.0 | 0.155 | 0.99944 | 64620 | 0.9860 | 64620 |
+| 25 | noise-like | 34 | 1/34 | steady | 5.8 | 0.871 | 0.99994 | 72055 | 1.0995 | 64672 |
+| 26 | noise-like | 34 | 1/34 | steady | 5.8 | 0.873 | 0.99990 | 72863 | 1.1118 | 65324 |
+| 27 | noise-like | 14 | 1/14 | steady | 3.7 | 0.823 | 0.99985 | 68950 | 1.0521 | 64439 |
+| 28 | mixed | 80 | 1 | steady | 1.0 | 0.464 | 0.99973 | 65428 | 0.9984 | 65428 |
+| 29 | noise-like | 33 | 1/33 | noise | 3.9 | 0.856 | 0.99994 | 71592 | 1.0924 | 65426 |
+| 30 | mixed | 24 | 1 | remainder | 0.9 | 0.576 | 0.99997 | 65632 | 1.0015 | 65867 |
+| 31 | mixed | 23 | 1 | steady | 1.0 | 0.599 | 0.99982 | 66154 | 1.0094 | 66154 |
+| 32 | noise-like | 21 | 1/21 | steady | 4.6 | 0.842 | 0.99999 | 70498 | 1.0757 | 64696 |
+| 33 | coherent | 14 | 1 | steady | 1.0 | 0.555 | 0.99986 | 65912 | 1.0057 | 65912 |
+| 34 | noise-like | 23 | 1/23 | steady | 4.8 | 0.883 | 0.99991 | 73392 | 1.1199 | 65595 |
+| 35 | mixed | 34 | 1 | steady | 1.0 | 0.154 | 0.99967 | 64099 | 0.9781 | 64099 |
+| 36 | noise-like | 37 | 1/37 | steady | 6.1 | 0.892 | 0.99996 | 73145 | 1.1161 | 64283 |
 
 ## Archive check (removed)
 
 Before the calibration and validation code was removed, the words were read on the CHIME baseband archive
 (pilotproxy `fixed-word` 63e2e27, tag `fixed-word-archive-check`). The dissertation proposal repeats that check
-with the words above and reads only the kept fraction `kappa` from the scores (dissertation-proposal a581434).
-On the whole era, 9 channels pass within the 10-year budget: 14, 16, 19, 21, 23, 25, 26, 29 and 32, at 2.0 to
-5.2 observing years. At the 84% bound of the coupling all 9 stay within budget; with paired frames 8 do (21
-goes over); on the last 12 months of each era, 8 do (26 goes over); with night frames alone, all 9 do. A
-rising DTV level lowers `kappa`, so drift costs exposure, not bias. The joint test of the nine passes with the
-damping shared across redshift bins (0.80 sigma) and fails with one damping per bin (1.21 sigma) unless one of
-channels 23, 25 or 26 is also masked. The nine are the channels of the example above.
+and reads only the kept fraction `kappa` from the scores. Its results at the words of the coupling rule are
+pending. At the earlier words of the measured coupling (dissertation-proposal a581434), 9 channels passed on
+the whole era within the 10-year budget. A rising DTV level lowers `kappa`, so drift costs exposure, not
+bias. The example above binds 14, 16, 23, 25, 26, 29 and 32, the seven that pass on the era in the proposal's
+rerun at these words; its tables are not yet regenerated.
 
 ## Open items
 
 - Drift: the kept fraction falls as the faint DTV level rises; the cause is not identified.
 - Calibration of the words on data.
-- Re-measuring `f_c`: the capture term was stable across years on the passing channels (lower at night, so
-  the daytime record is on the safe side); the stacked bound was not, hence its largest epoch. Re-measure with
-  20 to 40 captures over day and night per transmitter setup, and read each new stack epoch.
+- The phase call of channel 19 is mixed over all captures and noise-like over its current era
+  (`phase_call.json` flags it). Repeat the call when a transmitter setup changes.
 - Pathfinder: no forecast applies, and it keeps its existing qualified bundle.

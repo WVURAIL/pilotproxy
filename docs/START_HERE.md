@@ -1,12 +1,12 @@
 # Detector-to-threshold workflow
 
-Each channel's word is fixed. It is set from the residual power the BAO forecast tolerates, the measured
-coupling of the DTV and the detector geometry, and it is never calibrated on captures or on a run.
+Each channel's word is fixed. It is set from the residual power the BAO forecast tolerates, the coupling
+rule of the DTV and the detector geometry, and it is never calibrated on captures or on a run.
 [FIXED_WORD.md](FIXED_WORD.md) gives the formula, the inputs and the commands, and
 [RUNNING_THE_DETECTOR.md](RUNNING_THE_DETECTOR.md) the steps on a telescope.
 
-1. Write the inputs with `tools/build_fixed_word_inputs.py`: the coupling and its 84% bound, the second
-   test, the checked power limits, and the pilot passband factor and null level of the channelizer model and
+1. Write the inputs with `tools/build_fixed_word_inputs.py`: the coupling rule (`f_c` from the phase call and
+   `N`), the second test, the checked power limits, and the pilot passband factor and null level of the channelizer model and
    the deployed weights.
 2. Write the word table with `pilot-proxy fixed-words`.
 3. Export a bundle of the channels to mask and the channel-37 control with `export-runtime-weight-bundle`, and

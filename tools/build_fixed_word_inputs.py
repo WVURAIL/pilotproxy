@@ -6,17 +6,16 @@
 Every input describes the instrument, the forecast or the coupling. None is measured from frame powers.
 All by channel:
 
-  coupling.json       f_c = min[(gamma_c s_c)^2, gamma_tot_max^2], with gamma_c and s_c from temporal_rule.json and
-                      gamma_tot_max the largest stacked bound over the epochs of coupling/tier2_epochs.json (the
-                      stack term moved between epochs; the capture term did not), its 84% bound f_c K_0.84
-                      (coupling_bootstrap.json, both factors one-sided), and the class
+  coupling.json       the coupling rule, from the capture count N and the phase call of coupling/phase_call.json
+                      (all captures of the channel, no era restriction; coherent if s > 0.7, noise-like if
+                      s <= 2 x the random-phase floor, mixed otherwise). Geometry bounds gamma at 1, and a phase
+                      random between N captures leaves 1/N of the power: a noise-like channel has f_c = f_n = 1/N,
+                      a mixed or coherent one f_c = 1. The noise fraction is f_n = 1/N, and a remainder channel
+                      has the steady fraction f_s = 1 - 1/N (1/N if it is called noise-like).
   second_test.json    the template projects/chime_atsc/second_test.template.json with its null fields
                       filled: growth_per_power G = growth / noise power of the reference noise forecast
                       (coupling/noise_budget.json "s_meas" for the noise test, coupling/remainder_budget.json
-                      growth_ref / P_mK2 for the remainder test), and the noise-like noise_fraction
-                      gamma^2 <s_b^2> (noise_budget.json gamma2 * s2). The remainder steady fraction is
-                      min[gamma^2 (s^2 - floor^2), gamma_tot_max^2] to four significant figures, with the floor of
-                      coupling/temporal.json over 0.886.
+                      growth_ref / P_mK2 for the remainder test), and f_n and f_s of the coupling rule.
   power_limits.json   checked power limit a_lim (model_thresholds.json)
   pilot_passband.json r_c of the channelizer model: tone gain x line factor / model noise gain at the pilot
                       (pilot_passband.json "model")
@@ -41,14 +40,18 @@ CONTROL = 37
 RECEIVER = CONFIGS_DIR / "receiver_profiles" / "chime_dtv_fengine.json"
 CORE = CONFIGS_DIR / "detector_core" / "pilotproxy_cuda_local_reference_power_ratio.json"
 TEMPLATE = Path(__file__).resolve().parents[1] / "projects" / "chime_atsc" / "second_test.template.json"
-SOURCES = ("temporal_rule.json", "coupling_bootstrap.json", "pilot_passband.json", "model_thresholds.json",
-           "coupling/noise_budget.json", "coupling/remainder_budget.json", "coupling/tier2_epochs.json",
-           "coupling/temporal.json")
-FLOOR = 0.886  # mean resultant length of N random unit phasors, times sqrt(N)
+SOURCES = ("coupling/phase_call.json", "pilot_passband.json", "model_thresholds.json", "coupling/noise_budget.json",
+           "coupling/remainder_budget.json")
 
 
-def _sig4(v):
-    return float(f"{v:.4g}")
+def coupling_rule(captures: int, call: str, test: str) -> dict:
+    """Return f_c, f_n and, for the remainder test, f_s of a channel with N captures and its phase call."""
+    if captures < 1 or call not in ("noise-like", "mixed", "coherent"):
+        raise ValueError(f"no coupling rule for N = {captures} and call {call!r}")
+    rule = dict(coupling=1.0 / captures if call == "noise-like" else 1.0, noise_fraction=1.0 / captures)
+    if test == "remainder":
+        rule["steady_fraction"] = 1.0 - 1.0 / captures if call != "noise-like" else 1.0 / captures
+    return rule
 
 
 def _rows(path: Path) -> dict[int, dict]:
@@ -84,44 +87,31 @@ def main(argv=None):
     ap.add_argument("--template", type=Path, default=TEMPLATE)
     args = ap.parse_args(argv)
     r = args.records
-    temporal, boot, passband, thresholds = (_rows(r / name) for name in SOURCES[:4])
-    noise_budget, remainder_budget = (_rows(r / name) for name in SOURCES[4:6])
+    phase, passband, thresholds, noise_budget, remainder_budget = (_rows(r / name) for name in SOURCES)
     template = json.loads(args.template.read_text())
-    epochs = {int(e["channel"]): e for e in json.loads((r / SOURCES[6]).read_text())["channels"]}
-    floors = {int(f["channel"]): f["floor_longest"] for f in json.loads((r / SOURCES[7]).read_text())}
-    for c, t in temporal.items():
-        if t.get("gamma_tot") is not None and c in epochs:
-            t["gamma_tot"] = epochs[c]["gamma_tot_max"]
 
-    second = {}
+    second, coupling = {}, {}
     for c, given in template["channels"].items():
         row = dict(given)
         n, m = noise_budget.get(int(c)), remainder_budget.get(int(c))
         if row["test"] == "noise" and n is not None:
             row["growth_per_power"] = n["s_meas"]["growth"] / n["s_meas"]["P_d_mK2"]
-            row["noise_fraction"] = n["gamma2"] * n["s2"]
         elif row["test"] == "remainder" and m is not None:
             row["growth_per_power"] = m["growth_ref"] / m["P_mK2"]
-        if row["test"] == "remainder" and temporal.get(int(c), {}).get("gamma_tot") is not None:
-            t = temporal[int(c)]
-            floor = floors[int(c)] / FLOOR
-            row["steady_fraction"] = _sig4(min(t["gamma_uq"] ** 2 * (t["s"] ** 2 - floor ** 2), t["gamma_tot"] ** 2))
+        if int(c) in phase:
+            ph = phase[int(c)]
+            rule = coupling_rule(ph["N"], ph["call"], row["test"])
+            row.update({k: v for k, v in rule.items() if k != "coupling"})
+            coupling[c] = dict(rule, captures=ph["N"], temporal_factor=ph["s"], temporal_floor=ph["floor"],
+                               **{"class": ph["call"]})
         second[c] = row
     complete = {int(c) for c, v in second.items()
                 if all(v.get(k) is not None for k in fixed_word.SECOND_TEST_FIELDS[v["test"]])}
-    channels = sorted(c for c in thresholds if c != CONTROL and c in temporal and c in complete)
+    channels = sorted(c for c in thresholds if c != CONTROL and c in phase and c in complete)
 
     mu0 = weight_nulls(channels)
-    coupling, null, rc, limits = {}, {}, {}, {}
+    null, rc, limits = {}, {}, {}
     for c in channels:
-        t = temporal[c]
-        redundant = (t["gamma_uq"] * t["s"]) ** 2
-        stack = t.get("gamma_tot")
-        f = min(redundant, stack ** 2) if stack is not None and np.isfinite(stack) else redundant
-        k84 = boot[c]["K_0.84"]["K"] if c in boot else None
-        coupling[str(c)] = dict(coupling=f, coupling_upper_84=None if k84 is None else min(f * k84, 1.0),
-                                redundant_gamma=t["gamma_uq"], temporal_factor=t["s"], stack_gamma_tot=stack,
-                                captures=boot.get(c, {}).get("captures"), **{"class": t["call"]})
         model = passband[c]["model"]
         rc[str(c)] = model["r_c"]
         null[str(c)] = mu0[c] * model["noise_gain_target"] / model["noise_gain_reference"]
@@ -130,10 +120,10 @@ def main(argv=None):
     provenance = dict(records="dissertation-proposal/data/assembly",
                       sha256={n: hashlib.sha256((r / n).read_bytes()).hexdigest() for n in SOURCES})
     files = {
-        "coupling.json": dict(schema="pilotproxy-coupling-v1", provenance=provenance,
-                              note="f_c = min[(gamma s)^2, gamma_tot_max^2], gamma_tot_max from coupling/tier2_epochs.json; the 84% bound "
-                                   "multiplies it by K_0.84 of coupling_bootstrap.json.",
-                              channels=coupling),
+        "coupling.json": dict(schema="pilotproxy-coupling-v2", provenance=provenance,
+                              note="Coupling rule: noise-like call f_c = f_n = 1/N; mixed or coherent f_c = 1, f_n = 1/N, "
+                                   "remainder f_s = 1 - 1/N. N and the call over all captures (coupling/phase_call.json).",
+                              channels={str(c): coupling[str(c)] for c in channels}),
         "second_test.json": dict(template, channels={str(c): second[str(c)] for c in channels},
                                  note=template["note"] + " Filled by tools/build_fixed_word_inputs.py.",
                                  provenance=provenance),

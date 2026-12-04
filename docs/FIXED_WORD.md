@@ -119,13 +119,13 @@ leakage bound at the budget; the table records each, with `kept_shelf_bound = x_
 
 Before the calibration and validation code was removed, the words were read on the CHIME baseband archive
 (pilotproxy `fixed-word` 63e2e27, tag `fixed-word-archive-check`). The dissertation proposal repeats that check
-with the words above and reads only the kept fraction `kappa` from the scores. On the whole era, 9 channels
-pass within the 10-year budget: 14, 16, 19, 21, 23, 25, 26, 29 and 32, at 1.9 to 5.0 observing years. All
-nine stay within budget at the 84% bound of the coupling, on the last 12 months (2.1 to 9.9 years) and with
-paired frames. A rising DTV level lowers `kappa`, so drift costs exposure, not bias. The joint test of the
-nine passes with the damping shared across redshift bins (0.80 sigma) and fails with one damping per bin
-(1.21 sigma) unless one of channels 23, 25 or 26 is also masked. The nine are the channels of the example
-above.
+with the words above and reads only the kept fraction `kappa` from the scores (dissertation-proposal 0d2ee05).
+On the whole era, 9 channels pass within the 10-year budget: 14, 16, 19, 21, 23, 25, 26, 29 and 32, at 2.0 to
+6.3 observing years. At the 84% bound of the coupling and with paired frames, 8 stay within budget (21 goes
+over); on the last 12 months of each era, 7 do (21 and 26 go over); with night frames alone, all 9 do. A
+rising DTV level lowers `kappa`, so drift costs exposure, not bias. The joint test of the nine passes with the
+damping shared across redshift bins (0.80 sigma) and fails with one damping per bin (1.21 sigma) unless one of
+channels 23, 25 or 26 is also masked. The nine are the channels of the example above.
 
 ## Open items
 

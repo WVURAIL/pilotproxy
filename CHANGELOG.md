@@ -5,6 +5,9 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- Fixed words widen the noise: `sigma` is `WIDTH_FACTOR = 1.25` times the white-input model in the word,
+  in `P_keep` and the grid of the leakage bound, and in the modeled noise flag rate. Word tables record
+  `width_factor`. The CHIME words fall by 0.74 to 0.84% and equal the dissertation proposal's analytic words.
 - Fixed words bound the leakage of the kept frames: the word flags a pilot at the design shelf `x_d`, the
   root of `x_d + B L(x_d) = x_tol` with `L` the leakage bound and the observing budget `B = 10` years
   (`BUDGET_YEARS`), so every channel within budget keeps a mean shelf at or below `x_tol`. Word tables

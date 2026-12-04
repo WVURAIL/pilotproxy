@@ -11,6 +11,7 @@ from pilot_proxy.fixed_word import (
     fixed_word,
     fixed_words,
     noise_flag_rate,
+    second_test_shelf,
     tolerated_shelf,
 )
 
@@ -21,11 +22,13 @@ SHELF_SCALE = 10 ** 1.13 * 3051.7578125 / 6.0e6
 LIMIT_32 = 4.124e-10
 R_32 = 0.594
 SCALE_32 = threshold_rule.power_scale(threshold_rule.load_table(), 32)
+# a noise test that does not bind on channel 32: b = 0.797 (Table A.6), growth small
+LOOSE = dict(test="noise", bias_at_limit=0.797, growth_per_power=1.0e6, noise_fraction=0.001)
 
 
 def _word(**changes):
     given = dict(power_limit=LIMIT_32, power_scale=SCALE_32, coupling=0.011, pilot_passband=R_32, null_level=1.0,
-                 shelf_scale=SHELF_SCALE, inputs=INPUTS)
+                 shelf_scale=SHELF_SCALE, inputs=INPUTS, second_test=LOOSE)
     given.update(changes)
     return fixed_word(**given)
 
@@ -79,14 +82,42 @@ def test_margin_and_detection_probability_lower_the_word():
     assert _word(detection_probability=0.99)["word_q16"] < base
 
 
-def test_noise_cap_binds_when_it_is_the_smaller():
+def test_noise_test_binds_when_it_tolerates_less():
     steady = _word()
-    assert steady["binding_test"] == "steady"
-    capped = _word(shelf_cap=0.5 * steady["tolerated_shelf"])
+    assert steady["binding_test"] == "steady" and steady["second_test"] == "noise"
+    tight = dict(LOOSE, growth_per_power=1.0e10)
+    capped = _word(second_test=tight)
     assert capped["binding_test"] == "noise" and capped["word_q16"] < steady["word_q16"]
     assert capped["steady_tolerated_shelf"] == pytest.approx(steady["tolerated_shelf"])
-    loose = _word(shelf_cap=2.0 * steady["tolerated_shelf"])
-    assert loose["binding_test"] == "steady" and loose["word_q16"] == steady["word_q16"]
+    assert capped["tolerated_shelf"] == pytest.approx(capped["second_tolerated_shelf"])
+
+
+def test_noise_shelf_meets_its_allowance_exactly():
+    x = second_test_shelf(power_scale=SCALE_32, power_limit=LIMIT_32, **dict(LOOSE, growth_per_power=1.0e10))
+    growth = 1.0e10 * LOOSE["noise_fraction"] * SCALE_32 * x**2
+    assert growth == pytest.approx(math.sqrt(1 + 0.797**2) - 1)
+
+
+def test_remainder_shelf_meets_its_loss_exactly():
+    given = dict(test="remainder", bias_at_limit=0.639, growth_per_power=3.0e9, noise_fraction=0.002,
+                 steady_fraction=0.003)
+    x = second_test_shelf(power_scale=SCALE_32, power_limit=LIMIT_32, **given)
+    power = SCALE_32 * x**2
+    growth = 3.0e9 * 0.002 * power
+    steady_bias = 0.639 * 0.003 * power / LIMIT_32
+    assert (1 + growth) ** 2 + steady_bias**2 == pytest.approx(1 + 0.639**2)
+    # with no steady part the remainder reduces to the noise test
+    alone = second_test_shelf(power_scale=SCALE_32, power_limit=LIMIT_32, **dict(given, steady_fraction=0.0))
+    noise = second_test_shelf(power_scale=SCALE_32, power_limit=LIMIT_32,
+                              **{k: v for k, v in given.items() if k != "steady_fraction"} | dict(test="noise"))
+    assert alone == pytest.approx(noise)
+
+
+@pytest.mark.parametrize("change", [dict(test="other"), dict(noise_fraction=2.0), dict(growth_per_power=0.0),
+                                    dict(test="remainder")])
+def test_invalid_second_tests_are_refused(change):
+    with pytest.raises(ValueError):
+        second_test_shelf(power_scale=SCALE_32, power_limit=LIMIT_32, **dict(LOOSE, **change))
 
 
 def test_null_level_scales_the_word():
@@ -109,10 +140,21 @@ def test_invalid_inputs_are_refused(change):
 def test_every_channel_needs_its_own_coupling():
     given = dict(limits={32: LIMIT_32, 16: 1.756e-10}, power_scales={32: SCALE_32, 16: 36.1175},
                  pilot_passband={32: R_32, 16: 0.976}, null_level={32: 1.0, 16: 1.0}, shelf_scale=SHELF_SCALE,
-                 inputs=INPUTS)
+                 inputs=INPUTS, second_test={32: LOOSE, 16: LOOSE})
     with pytest.raises(ValueError, match="channel 16 has no coupling"):
         fixed_words(coupling={32: 0.011}, **given)
     with pytest.raises(ValueError, match="channel 16 has no coupling"):
         fixed_words(coupling={32: 0.011, 16: None}, **given)
     table = fixed_words(coupling={32: 0.011, 16: 0.015}, **given)
     assert sorted(table["channels"]) == [16, 32]
+
+
+def test_every_channel_needs_a_complete_second_test():
+    given = dict(limits={32: LIMIT_32}, power_scales={32: SCALE_32}, coupling={32: 0.011}, pilot_passband={32: R_32},
+                 null_level={32: 1.0}, shelf_scale=SHELF_SCALE, inputs=INPUTS)
+    with pytest.raises(ValueError, match="channel 32 needs a second test"):
+        fixed_words(second_test={}, **given)
+    with pytest.raises(ValueError, match=r"channel 32 has no \['growth_per_power'\]"):
+        fixed_words(second_test={32: dict(LOOSE, growth_per_power=None)}, **given)
+    with pytest.raises(ValueError, match="steady_fraction"):
+        fixed_words(second_test={32: dict(LOOSE, test="remainder")}, **given)

@@ -86,3 +86,48 @@ def test_kept_curve_rises_to_one():
 def test_invalid_inputs_are_refused(change):
     with pytest.raises(ValueError):
         o.outcome_at_word(frames(), 90000, **dict(GIVEN, **change))
+
+
+NOISE = dict(test="noise", bias_at_limit=0.797, growth_per_power=2.0e7, noise_fraction=0.01)
+
+
+def test_second_test_ratio_is_growth_over_allowance():
+    at = o.second_test_at(2.0e-5, power_scale=53.634, power_limit=4.124e-10, **NOISE)
+    growth = 2.0e7 * 0.01 * 53.634 * 4e-10
+    assert at["growth"] == pytest.approx(growth)
+    assert at["second_ratio"] == pytest.approx(growth / (np.sqrt(1 + 0.797**2) - 1))
+    assert at["second_passes"] == (at["second_ratio"] <= 1)
+
+
+def test_remainder_ratio_reduces_to_the_noise_loss_without_a_steady_part():
+    rem = o.second_test_at(2.0e-5, power_scale=53.634, power_limit=4.124e-10,
+                           **dict(NOISE, test="remainder", steady_fraction=0.0))
+    assert rem["second_ratio"] == pytest.approx(((1 + rem["growth"]) ** 2 - 1) / 0.797**2)
+    more = o.second_test_at(2.0e-5, power_scale=53.634, power_limit=4.124e-10,
+                            **dict(NOISE, test="remainder", steady_fraction=0.5))
+    assert more["second_ratio"] > rem["second_ratio"] and more["steady_bias"] > 0
+
+
+def test_full_outcome_passes_both_tests_and_reports_the_cost():
+    f = frames()
+    word = int(np.quantile(f.required, 0.6))
+    full = o.full_outcome(f, word, second_test=NOISE, budget_years=10.0, **GIVEN)
+    steady = o.outcome_at_word(f, word, **GIVEN)
+    assert full["steady_outcome"] == steady["outcome"] == "within limit"
+    assert full["outcome"] == "passes" and full["within_budget"]
+    assert full["cost_years"] == pytest.approx((1 + full["growth"]) ** 2 / steady["kappa"])
+
+
+def test_full_outcome_reports_a_failed_second_test_and_the_budget():
+    f = frames()
+    word = int(np.quantile(f.required, 0.6))
+    failed = o.full_outcome(f, word, second_test=dict(NOISE, growth_per_power=1e12), budget_years=10.0, **GIVEN)
+    assert failed["steady_outcome"] == "within limit" and failed["outcome"] == "fails the noise test"
+    assert not failed["within_budget"]
+    over = o.full_outcome(f, word, second_test=NOISE, budget_years=1.0, **GIVEN)
+    assert over["outcome"] == "passes" and not over["within_budget"]
+
+
+def test_full_outcome_with_nothing_kept_has_no_second_test():
+    at = o.full_outcome(frames(), 1000, second_test=NOISE, budget_years=10.0, **GIVEN)
+    assert at["outcome"] == "no frame kept" and not at["within_budget"] and "second_ratio" not in at

@@ -1,6 +1,7 @@
 # Design note: from calibrated thresholds to a fixed word
 
-Status: proposed, December 2026. Results are PLACEHOLDER until `tools/fixed_word_outcome.py` has been run.
+Status: proposed, December 2026. The steady test has been run (2026-12-03); the full results wait for the
+run with the second test.
 
 ## The problem
 
@@ -37,7 +38,7 @@ only usable because of the coupling measurement, and most of that comes from the
 | Input | Measured how often | Notes |
 | --- | --- | --- |
 | coupling `f_c` and its bound | once, then when a transmitter or the array changes | a few dozen baseband captures with gain solutions |
-| noise-test cap `shelf_cap` | with `f_c` | PLACEHOLDER input until the noise test has a closed form |
+| second test: `G`, noise and steady fractions | with `f_c` | `b` from the forecast (Table A.6); closed form in `second_test_shelf` |
 | pilot passband factor `r_c`, null level | when weights or the F-engine change | from the control spectrum and the weights |
 
 What is no longer needed for a threshold: the threshold sweep as a selection, the era rule, the default
@@ -82,15 +83,35 @@ From the values printed in the dissertation, with every null level set to 1 and 
 | 25 | 1.224 | 1.404 | steady |
 | 32 | 1.203 | 1.256 | steady |
 
-Channels 14, 16, 18, 27 and 29 are bound by the noise test and need `shelf_cap`; the steady formula alone
-overstates their tolerance.
+Channels 14, 16, 18, 27 and 29 were bound by the noise test when the words were selected on the archive.
+The word now takes the second test's shelf in closed form (`second_test_shelf`), so those channels are no
+longer read at the steady formula alone.
+
+## First run: the steady test (2026-12-03)
+
+At detection probability 0.9 and margin 0 dB, on the pooled era, channels 19, 21, 23, 25 and 32 passed the
+steady test (19: eta 1.186, 47.7% of frames kept). On the last 12 months:
+
+- 19 and 32 stay within the limit on the point estimate (0.63 and 0.68 of it) and fail only on the margin
+  at the upper bound; 21 sits at 0.97.
+- 23 and 25 go over on the point estimate (1.56 and 1.33). Their faint DTV level rose, and a word that
+  bounds each kept frame's pilot does not bound the mean of many faint frames. "Met by construction"
+  holds for the strong frames only; a channel whose faint population drifts up still fails.
+- 14, 16 and 29 pass the steady test (upper 0.75 to 0.83), but their noise test had not been read, and
+  their words are above the archive-selected ones where that test was limiting.
+- 17 and 35 keep about 1% of frames, which is over any budget; 18 sits at 0.997 and fails at the coupling
+  bound.
+
+Possible guards for drift, to be decided before they are tried, not after: a lower word on the faint
+population (a second detection probability), or a running mean of the kept shelf as a monitor that takes a
+channel out of the mask.
 
 ## Order of work
 
 1. Apply the fixed-word patches (module, outcome tool, sweep curve, documents). Nothing is removed.
 2. Fill `projects/chime_atsc/coupling.json` and the null levels. Freeze the policy values.
-3. Run the outcome on the era, on the last 12 months and at the coupling bound. Record it in
-   `docs/FIXED_WORD.md`.
+3. Fill `projects/chime_atsc/second_test.json`. Run the outcome, with the second test and the budget, on
+   the era, on the last 12 months and at the coupling bound. Record it in `docs/FIXED_WORD.md`.
 4. Bind the passing channels with `bind-fixed-words` and run the bundle detect-only, then masked.
 5. Remove the calibration path.
 

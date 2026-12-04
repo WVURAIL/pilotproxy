@@ -55,7 +55,11 @@ def run(tmp_path):
             coupling=dict(schema="pilotproxy-coupling-v1", channels={
                 "32": dict(coupling=0.011, coupling_upper_84=0.02, shelf_cap=None),
                 "19": dict(coupling=0.026, coupling_upper_84=0.05, shelf_cap=None)}),
-            passband={"32": 0.594, "19": 0.998}, null={"32": 1.0, "19": 1.0}).items():
+            passband={"32": 0.594, "19": 0.998}, null={"32": 1.0, "19": 1.0},
+            second=dict(schema="pilotproxy-second-test-v1", channels={
+                "32": dict(test="noise", bias_at_limit=0.797, growth_per_power=1.0e6, noise_fraction=0.007),
+                "19": dict(test="remainder", bias_at_limit=0.809, growth_per_power=1.0e6, noise_fraction=0.007,
+                           steady_fraction=0.02)})).items():
         files[name] = tmp_path / f"{name}.json"
         files[name].write_text(json.dumps(content))
     return files
@@ -66,7 +70,7 @@ def _outcome(run, out, *extra):
     return _tool("fixed_word_outcome").main([
         "--scores", str(run["scores"]), "--out", str(out), "--table", str(table), "--power-limits", str(run["limits"]),
         "--coupling", str(run["coupling"]), "--pilot-passband", str(run["passband"]), "--null-level", str(run["null"]),
-        "--inputs", "2048", *extra])
+        "--second-test", str(run["second"]), "--inputs", "2048", *extra])
 
 
 def test_outcome_tool_reads_each_channel_at_its_fixed_word(run, tmp_path):
@@ -76,8 +80,9 @@ def test_outcome_tool_reads_each_channel_at_its_fixed_word(run, tmp_path):
     for channel, row in rows.items():
         assert row["word_q16"] == result["words"]["channels"][channel]["word_q16"]
         assert row["binding_test"] == "steady" and 0 < row["kappa"] <= 1
+        assert row["second_test"] == ("noise" if channel == 32 else "remainder") and "cost_years" in row
     written = json.loads((tmp_path / "out" / "outcome.json").read_text())
-    assert written["schema"] == "pilotproxy-fixed-word-outcome-v1"
+    assert written["schema"] == "pilotproxy-fixed-word-outcome-v2"
     with (tmp_path / "out" / "outcome.csv").open() as stream:
         assert [int(r["channel"]) for r in csv.DictReader(stream)] == [19, 32]
 
@@ -88,6 +93,9 @@ def test_outcome_tool_reads_a_span_and_the_coupling_bound(run, tmp_path):
     assert late["frames"] == 1000 and whole["frames"] == 3000 and late["word_q16"] == whole["word_q16"]
     bound = _outcome(run, tmp_path / "bound", "--channels", "32", "--coupling-field", "coupling_upper_84")["channels"][0]
     assert bound["word_q16"] < whole["word_q16"] and bound["coupling"] == 0.02
+    # the bound scales the noise fraction with the coupling, so the same shelf grows the error more
+    assert bound["growth"] / bound["upper_shelf"] ** 2 == pytest.approx(
+        whole["growth"] / whole["upper_shelf"] ** 2 * 0.02 / 0.011)
 
 
 def test_outcome_tool_never_overwrites_and_needs_every_coupling(run, tmp_path):
@@ -99,6 +107,16 @@ def test_outcome_tool_never_overwrites_and_needs_every_coupling(run, tmp_path):
     run["coupling"].write_text(json.dumps(given))
     with pytest.raises(ValueError, match="channel 19 has no coupling"):
         _outcome(run, tmp_path / "other")
+
+
+def test_outcome_tool_needs_every_second_test_field(run, tmp_path):
+    given = json.loads(run["second"].read_text())
+    given["channels"]["32"]["growth_per_power"] = None
+    run["second"].write_text(json.dumps(given))
+    with pytest.raises(ValueError, match=r"channel 32 has no \['growth_per_power'\]"):
+        _outcome(run, tmp_path / "out")
+    with pytest.raises(ValueError, match=r"channel 32 has no \['growth_per_power'\]"):
+        _outcome(run, tmp_path / "bound", "--coupling-field", "coupling_upper_84")
 
 
 def test_sweep_curve_tool_writes_one_curve_per_channel(run, tmp_path):

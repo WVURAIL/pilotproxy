@@ -10,7 +10,8 @@ removed once the results below are recorded.
 | Input | Source | Changes when |
 | --- | --- | --- |
 | checked power limit, power scale | RFIsher channel table and limits | the forecast changes |
-| coupling `f_c`, `shelf_cap` | `projects/chime_atsc/coupling.json` | a transmitter or the array layout changes |
+| coupling `f_c` and its 84% bound | `projects/chime_atsc/coupling.json` | a transmitter or the array layout changes |
+| second test: bias `b`, growth `G`, noise and steady fractions | `projects/chime_atsc/second_test.json` | the forecast, the coupling or the temporal rule changes |
 | pilot passband factor `r_c`, null level | weights and channelizer passband | the weights or the F-engine change |
 | shelf scale `C_s`, inputs, windows | receiver profile | the telescope changes |
 
@@ -19,10 +20,33 @@ removed once the results below are recorded.
 `DETECTION_PROBABILITY` and `MARGIN_DB` are fixed before any outcome is computed and are not tuned on it.
 
 - Detection probability: 0.9
-- Margin (dB): 0.0
-- Frozen 2026-12-03 at the values of `fixed_word.py` (commit 9e8876f), before the first outcome below.
+- Margin (dB): 0
+- Frozen 2026-12-03; first steady-test run at pilotproxy `fixed-word` 3900c01
 
-## Results at the fixed words, 2026-12-03
+## Results at the fixed words (pending the run with the second test)
+
+| Channel | Word (Q16) | eta | Binding test | Kept (%) | Kept shelf / tolerated | Cost (yr) | Outcome |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| PLACEHOLDER | | | | | | | |
+
+Pooled era, last 12 months and the 84% coupling bound are reported separately. A channel passes when
+its kept shelf passes the steady test and its second test, and its cost is within the observing budget.
+
+## The second test and the cost
+
+Each word is the smaller of two: the steady test's tolerated shelf, and the shelf at which the second test
+(dissertation Section 5.4, Appendix C.5) uses its whole allowance. For a noise-like channel the coupled
+noise power is `f_n = gamma^2 <s_b^2>`, the forecast error grows by `g = G f_n beta u^2`, and it passes
+when `g <= sqrt(1 + b^2) - 1`, so the shelf is `x_n = sqrt(A / (G f_n beta))`. A mixed or coherent channel
+uses the remainder test, with noise fraction `gamma^2 / N` and steady fraction
+`min(gamma^2 (s^2 - 1/N), gamma_tot^2)`: it passes when `(1 + g)^2 + b_s^2 <= 1 + b^2`, with
+`b_s = b f_s beta u^2 / a_lim`, which has a closed-form shelf as well. `binding_test` names the test that set
+the word. The observing cost is `(1 + g)^2 / kappa` survey lengths, against a budget of 10 years by default
+(`--budget-years`). The 84% bound scales the noise and steady fractions with the coupling.
+
+## First run, steady test only (2026-12-03, superseded)
+
+Read with schema v1 at 3900c01, before the second test; `bind-fixed-words` refuses these reports.
 
 Inputs: `projects/chime_atsc/fixed_word/`, written by `tools/build_fixed_word_inputs.py` from the records of
 the archive study (dissertation-proposal `data/assembly`, with their SHA-256 in `coupling.json`) and the score
@@ -72,16 +96,18 @@ Read the acceptance test at the fixed words, on a whole era and on a span of it:
 
     python tools/fixed_word_outcome.py --scores scores --table channel_table.json --power-limits limits.json \
         --coupling projects/chime_atsc/coupling.json --pilot-passband pilot_passband.json \
-        --null-level null_level.json --inputs 2048 --out outcome_era
+        --second-test projects/chime_atsc/second_test.json --null-level null_level.json \
+        --corrections corrections.json --inputs 2048 --budget-years 10 --out outcome_era
     python tools/fixed_word_outcome.py ... --start <t0> --stop <t1> --out outcome_last_year
-    python tools/fixed_word_outcome.py ... --coupling-field coupling_upper_84 --out outcome_bound
+    python tools/fixed_word_outcome.py ... --coupling-field coupling_upper_84 \
+        --corrections corrections_upper_84.json --out outcome_bound
 
 `--start` and `--stop` are in the units of the score cache's frame time. Without `--corrections` the
 offset, the selection shift and the margin are read as 0, which reads a channel low: give them for a
 result of record.
 
 Bind the words into a bundle that Kotekan masks with. Export a bundle with only the channels that read
-"within limit" and the control, then bind it from the outcome of record (run with `--corrections`):
+"passes" within the budget and the control, then bind it from the outcome of record (run with `--corrections`):
 
     pilot-proxy export-runtime-weight-bundle --receiver-profile configs/receiver_profiles/chime_dtv_fengine.json \
         --detector-core-profile configs/detector_core/pilotproxy_cuda_local_reference_power_ratio.json \
@@ -92,7 +118,7 @@ Bind the words into a bundle that Kotekan masks with. Export a bundle with only 
 Each bound channel gets its fixed word as `cfar_multiplier_q16`, a `fixed_word` record naming the outcome
 report, and the `mask_qualification` record that Kotekan's DtvRfiMask requires, with the report's digest and
 the reviewer. The control's word is given; it is recorded and masks only with Kotekan's `mask_control`. A
-channel not within the limit is refused: leave it out of the export and list its receiver ID in
+channel that does not pass within the budget is refused: leave it out of the export and list its receiver ID in
 `dtv_permanent_mask_freq_ids`, since Kotekan refuses a bound channel that is pending.
 
 Kept fraction against the word, for a telescope with no forecast:
@@ -101,7 +127,9 @@ Kept fraction against the word, for a telescope with no forecast:
 
 ## Open items
 
-- Closed form of the noise test, to replace the `shelf_cap` input.
+- Drift: on the last 12 months channels 23 and 25 kept shelves 1.56 and 1.33 times their tolerance at the
+  steady test, because the faint DTV level rose. A fixed word bounds each kept frame's pilot, not the mean
+  shelf, so a channel whose faint population grows needs a guard (see the design note).
 - Evidence that `f_c` does not need recalibration: epoch stability, random-phase test, prediction from the
   transmitter census, and the outcome at the upper bound of `f_c`.
 - Pathfinder: no forecast applies, so its channels get a threshold sweep (kept fraction against word),

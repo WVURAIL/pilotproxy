@@ -1,0 +1,151 @@
+{
+  "schema": "pilotproxy-second-test-v1",
+  "note": "Second test per channel (dissertation Section 5.4, Appendix C.5). bias_at_limit is b = |dlnDV/sigma_d| from Table A.6. test is noise for noise-like channels, remainder for mixed or coherent ones. Remainder fractions are filled from coupling.json: noise_fraction = gamma^2/N, steady_fraction = min(gamma^2 (s^2 - 1/N), gamma_tot^2) (gamma^2 alone on channel 33, which has no gamma_tot). Null fields are filled by build_fixed_word_inputs.py: growth_per_power G = g_ref/a_ref from the reference noise forecast, and the noise-like noise_fraction = gamma^2 <s_b^2> from temporal_rule.json. The tools refuse any null field. Fractions are of the coupled power; the 84% bound scales them.",
+  "channels": {
+    "14": {
+      "test": "noise",
+      "bias_at_limit": 0.414,
+      "growth_per_power": null,
+      "noise_fraction": null
+    },
+    "15": {
+      "test": "noise",
+      "bias_at_limit": 0.136,
+      "growth_per_power": null,
+      "noise_fraction": null
+    },
+    "16": {
+      "test": "noise",
+      "bias_at_limit": 0.16,
+      "growth_per_power": null,
+      "noise_fraction": null
+    },
+    "17": {
+      "test": "remainder",
+      "bias_at_limit": 0.639,
+      "growth_per_power": null,
+      "noise_fraction": 0.001518,
+      "steady_fraction": 0.00301
+    },
+    "18": {
+      "test": "noise",
+      "bias_at_limit": 0.793,
+      "growth_per_power": null,
+      "noise_fraction": null
+    },
+    "19": {
+      "test": "noise",
+      "bias_at_limit": 0.809,
+      "growth_per_power": null,
+      "noise_fraction": null
+    },
+    "20": {
+      "test": "noise",
+      "bias_at_limit": 0.844,
+      "growth_per_power": null,
+      "noise_fraction": null
+    },
+    "21": {
+      "test": "noise",
+      "bias_at_limit": 0.871,
+      "growth_per_power": null,
+      "noise_fraction": null
+    },
+    "22": {
+      "test": "noise",
+      "bias_at_limit": 0.874,
+      "growth_per_power": null,
+      "noise_fraction": null
+    },
+    "23": {
+      "test": "noise",
+      "bias_at_limit": 0.9,
+      "growth_per_power": null,
+      "noise_fraction": null
+    },
+    "24": {
+      "test": "remainder",
+      "bias_at_limit": 0.858,
+      "growth_per_power": null,
+      "noise_fraction": 0.005497,
+      "steady_fraction": 0.002322
+    },
+    "25": {
+      "test": "noise",
+      "bias_at_limit": 0.78,
+      "growth_per_power": null,
+      "noise_fraction": null
+    },
+    "26": {
+      "test": "noise",
+      "bias_at_limit": 0.702,
+      "growth_per_power": null,
+      "noise_fraction": null
+    },
+    "27": {
+      "test": "noise",
+      "bias_at_limit": 0.615,
+      "growth_per_power": null,
+      "noise_fraction": null
+    },
+    "28": {
+      "test": "remainder",
+      "bias_at_limit": 0.497,
+      "growth_per_power": null,
+      "noise_fraction": 0.000562,
+      "steady_fraction": 0.006226
+    },
+    "29": {
+      "test": "noise",
+      "bias_at_limit": 0.268,
+      "growth_per_power": null,
+      "noise_fraction": null
+    },
+    "30": {
+      "test": "remainder",
+      "bias_at_limit": 0.149,
+      "growth_per_power": null,
+      "noise_fraction": 0.002538,
+      "steady_fraction": 0.003338
+    },
+    "31": {
+      "test": "remainder",
+      "bias_at_limit": 0.493,
+      "growth_per_power": null,
+      "noise_fraction": 0.001665,
+      "steady_fraction": 0.003567
+    },
+    "32": {
+      "test": "noise",
+      "bias_at_limit": 0.797,
+      "growth_per_power": null,
+      "noise_fraction": null
+    },
+    "33": {
+      "test": "remainder",
+      "bias_at_limit": 0.888,
+      "growth_per_power": null,
+      "noise_fraction": 0.002161,
+      "steady_fraction": 0.017283
+    },
+    "34": {
+      "test": "noise",
+      "bias_at_limit": 0.884,
+      "growth_per_power": null,
+      "noise_fraction": null
+    },
+    "35": {
+      "test": "remainder",
+      "bias_at_limit": 0.881,
+      "growth_per_power": null,
+      "noise_fraction": 0.000985,
+      "steady_fraction": 0.003557
+    },
+    "36": {
+      "test": "noise",
+      "bias_at_limit": 0.844,
+      "growth_per_power": null,
+      "noise_fraction": null
+    }
+  }
+}

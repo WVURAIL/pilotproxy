@@ -28,10 +28,11 @@ def exported(tmp_path_factory):
 
 
 def _outcome(path, *, outcomes=None, corrections="given", words=WORDS):
-    outcomes = outcomes or {c: "within limit" for c in words}
+    outcomes = outcomes or {c: ("passes", True) for c in words}
     report = dict(schema=OUTCOME_SCHEMA, inputs=dict(corrections=corrections),
                   words=dict(inputs=2048, channels={str(c): dict(word_q16=w) for c, w in words.items()}),
-                  channels=[dict(channel=c, word_q16=w, outcome=outcomes[c]) for c, w in words.items()])
+                  channels=[dict(channel=c, word_q16=w, outcome=outcomes[c][0], within_budget=outcomes[c][1])
+                            for c, w in words.items()])
     path.write_text(json.dumps(report))
     return path
 
@@ -68,9 +69,12 @@ def test_bound_bundle_validates_and_carries_what_kotekan_reads(exported, tmp_pat
     assert "mask_qualification" not in control["provenance"]
 
 
-def test_a_channel_over_the_limit_is_refused(exported, tmp_path):
-    outcome = _outcome(tmp_path / "over.json", outcomes={19: "within limit", 32: "over limit"})
-    with pytest.raises(ValueError, match="channel 32 reads 'over limit'"):
+@pytest.mark.parametrize("result, why", [(("over limit", False), "over limit"),
+                                         (("fails the noise test", False), "fails the noise test"),
+                                         (("passes", False), "over the observing budget")])
+def test_a_channel_that_does_not_pass_within_the_budget_is_refused(exported, tmp_path, result, why):
+    outcome = _outcome(tmp_path / "over.json", outcomes={19: ("passes", True), 32: result})
+    with pytest.raises(ValueError, match=f"channel 32 reads '{why}'"):
         _bind(exported, tmp_path, outcome=outcome)
     assert not (tmp_path / "bound").exists()
 

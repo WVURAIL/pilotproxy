@@ -3,8 +3,8 @@
 
 This replaces calibrate-bundle, test-bundle and qualify-bundle for a telescope with a tolerance. The input
 is a bundle as export-runtime-weight-bundle writes it, every channel pending, holding exactly the channels to
-mask and the control. Each channel takes the fixed word of the report, which must read "within limit" for
-it. The report is the test that qualifies the channel, so its digest goes into the ``mask_qualification``
+mask and the control. Each channel takes the fixed word of the report, which must read "passes" (both
+tests) and be within the observing budget. The report is the test that qualifies the channel, so its digest goes into the ``mask_qualification``
 record that Kotekan's DtvRfiMask requires, with the name of the person who read it.
 
 The control has no tolerance and never reaches a mask unless Kotekan's ``mask_control`` is set. Its word is
@@ -30,9 +30,9 @@ from pilot_proxy.runtime_bundle import (
     validate_runtime_weight_bundle,
 )
 
-OUTCOME_SCHEMA = "pilotproxy-fixed-word-outcome-v1"
+OUTCOME_SCHEMA = "pilotproxy-fixed-word-outcome-v2"
 CONTROL_CHANNEL = 37
-WITHIN_LIMIT = "within limit"
+PASSES = "passes"
 BUNDLE_FILES = tuple(name for name in REQUIRED_RUNTIME_BUNDLE_FILES if name != "sha256sums.txt")
 
 
@@ -88,9 +88,10 @@ def bind_fixed_words(*, bundle_dir: Path, outcome: Path, reviewer: str, epoch: s
             if channel not in results or channel not in words:
                 raise ValueError(f"channel {channel} is not in {outcome}")
             result = results[channel]
-            if result["outcome"] != WITHIN_LIMIT:
-                raise ValueError(f"channel {channel} reads {result['outcome']!r} in {outcome}; export the bundle "
-                                 "with only the channels within the limit, and list the others as permanently masked")
+            if result["outcome"] != PASSES or not result.get("within_budget"):
+                why = result["outcome"] if result["outcome"] != PASSES else "over the observing budget"
+                raise ValueError(f"channel {channel} reads {why!r} in {outcome}; export the bundle with only the "
+                                 "channels that pass within the budget, and list the others as permanently masked")
             word, status = int(words[channel]["word_q16"]), "calibrated"
             if int(result["word_q16"]) != word:
                 raise ValueError(f"channel {channel} was read at {result['word_q16']} but its word is {word}")

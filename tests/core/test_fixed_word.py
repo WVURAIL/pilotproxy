@@ -7,6 +7,7 @@ import pytest
 from pilot_proxy import channel_table
 from pilot_proxy.fixed_word import (
     Q16,
+    WIDTH_FACTOR,
     WORST_SCALLOP,
     _word_at,
     bin_excess,
@@ -134,12 +135,15 @@ def test_null_level_scales_the_word():
 
 def test_noise_flag_rate_is_one_percent_near_the_model_quantile():
     # 128 independent bins of width 1/sqrt(2048): the 1% point of the peak is near 1.08
-    assert noise_flag_rate(1.082, inputs=INPUTS) == pytest.approx(0.01, rel=0.5)
+    assert noise_flag_rate(1.082, inputs=INPUTS, width_factor=1.0) == pytest.approx(0.01, rel=0.5)
+    # widened by 1.25, the 1% point moves out by the same factor
+    assert noise_flag_rate(1.1025, inputs=INPUTS) == pytest.approx(0.01, rel=0.5)
 
 
 @pytest.mark.parametrize("change", [dict(coupling=1.5), dict(coupling=0.0), dict(pilot_passband=-1.0),
                                     dict(power_limit=float("nan")), dict(detection_probability=0.3),
-                                    dict(margin_db=-1.0), dict(null_level=0.0), dict(budget_years=0.0)])
+                                    dict(margin_db=-1.0), dict(null_level=0.0), dict(budget_years=0.0),
+                                    dict(width_factor=0.9)])
 def test_invalid_inputs_are_refused(change):
     with pytest.raises(ValueError):
         _word(**change)
@@ -169,7 +173,8 @@ def test_every_channel_needs_a_complete_second_test():
 
 
 GEOMETRY = dict(pilot_passband=R_32, shelf_scale=SHELF_SCALE, inputs=INPUTS)
-WORD = dict(GEOMETRY, null_level=1.0, windows=128, scallop=WORST_SCALLOP, detection_probability=0.9)
+WORD = dict(GEOMETRY, null_level=1.0, windows=128, scallop=WORST_SCALLOP, detection_probability=0.9,
+            width_factor=WIDTH_FACTOR)
 
 
 def _kept_bound(design, budget=10.0):
@@ -206,9 +211,19 @@ def test_word_bounds_the_kept_shelf_at_the_tolerated_shelf():
     assert _word(budget_years=20.0)["word_q16"] < word["word_q16"] < _word(budget_years=5.0)["word_q16"]
 
 
-@pytest.mark.parametrize("field, words", [("coupling", {16: 72773, 19: 77469, 32: 78904}),
-                                          ("coupling_upper_84", {16: 72426, 19: 76406, 32: 76279})])
+def test_noise_widening_lowers_the_word_and_scales_sigma():
+    word = _word()
+    assert word["width_factor"] == WIDTH_FACTOR == 1.25
+    white = _word(width_factor=1.0)
+    assert word["word_q16"] < white["word_q16"] and word["design_shelf"] < white["design_shelf"]
+    # at its own design shelf the widened word sits z_0.9 * 1.25 sigma below the pilot's mean
+    sigma = math.sqrt((1 + 2 * word["bin_excess"]) / INPUTS + math.pi / (4 * 128 * INPUTS))
+    assert 1 + word["bin_excess"] - word["eta_over_null"] == pytest.approx(1.2815515655446004 * 1.25 * sigma)
+
+
+@pytest.mark.parametrize("field, words", [("coupling", {16: 72165, 19: 76827, 32: 78253}),
+                                          ("coupling_upper_84", {16: 71821, 19: 75772, 32: 75647})])
 def test_words_of_the_project_inputs_match_the_proposal(field, words):
-    # data/assembly/analytic/words.json of the dissertation proposal at 874b207
+    # data/assembly/analytic/words.json of the dissertation proposal at b7622e1
     table = words_from_inputs(PROJECT_INPUTS, inputs=INPUTS, coupling_field=field)["channels"]
     assert {c: table[c]["word_q16"] for c in words} == words

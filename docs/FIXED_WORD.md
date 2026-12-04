@@ -24,25 +24,27 @@ sets the word, and `binding_test` names the test.
 A pilot at the shelf `s` raises the fine ratio of its bin by `delta(s) = 128 * scallop * r_c * s / C_s`,
 with `scallop` the worst response of a bin to a pilot midway between two bins and `r_c` the pilot passband
 factor of the channelizer model. The word flags a pilot at the design shelf `x_d` with probability 0.9:
-`eta = 1 + delta(x_d) - z_0.9 sigma(delta(x_d))`, and the word is `u = floor(null_level * eta * 2^16)`. The
+`eta = 1 + delta(x_d) - z_0.9 w sigma(delta(x_d))`, with `w = 1.25` the noise widening, and the word is `u = floor(null_level * eta * 2^16)`. The
 null level is `mu_0` of the deployed weights times the model ratio of the target to the reference noise gain.
 
 A frame whose pilot is at `s >= x_d` is still kept, with probability at most
-`P_keep(s) = Phi((u / (null_level 2^16) - 1 - delta(s)) / sigma(delta(s)))`. The mean shelf of the kept
+`P_keep(s) = Phi((u / (null_level 2^16) - 1 - delta(s)) / (w sigma(delta(s))))`. The mean shelf of the kept
 frames is then at most `x_eff = x_d + (F_a / kappa) L(x_d)`, with `F_a <= 1` the share of frames at or above
 `x_d`, `kappa` the kept fraction and the leakage bound `L(x_d) = max_{s >= x_d} (s - x_d) P_keep(s)`, read at
-the floored word with the worst scallop on a grid out to `x_d + 40 sigma`. A channel within the observing
+the floored word with the worst scallop on a grid out to `x_d + 40 w sigma`. A channel within the observing
 budget of `B = 10` years keeps `kappa >= 1 / B`, so `x_d` is the root of `x_d + B L(x_d) = x * 10^(-margin/10)`,
 found by bisection on `(0, x]`. Every channel within budget then keeps a mean shelf of at most `x`, and
 every test holds at it, with no archive data: the guarantee of dissertation proposal Section 5.2
-(`scripts/analytic_words.py`). The design shelf lies at 0.96 to 0.99 of `x` and lowers the words by at most
-0.43%. The bound assumes the worst scallop for every pilot, the Gaussian law of the fine ratio and a pilot
-that traces its shelf.
+(`scripts/analytic_words.py`). The design shelf lies at 0.95 to 0.99 of `x` with the measured coupling.
+The bound assumes the worst scallop for every pilot, a Gaussian fine ratio no wider than `w sigma` and a
+pilot that traces its shelf.
 
 ## Policy values
 
 Fixed on 2026-12-03 and not tuned on any outcome: detection probability 0.9, margin 0 dB, observing
-budget 10 years (`BUDGET_YEARS`, the budget of the archive check).
+budget 10 years (`BUDGET_YEARS`, the budget of the archive check). Fixed on 2026-12-04: noise widening
+1.25 (`WIDTH_FACTOR`), the largest robust width of the fine ratio measured on real frames over the
+white-input `sigma` (channel 32; 1.07 on the channel-37 control), one value for every channel.
 
 ## Inputs
 
@@ -89,29 +91,29 @@ leakage bound at the budget; the table records each, with `kept_shelf_bound = x_
 
 | Channel | Class | Binding test | x_tol / limit | x_d / x_tol | B L / x_tol | Word (Q16) | eta | Word at the 84% bound |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 14 | noise-like | noise | 7.6 | 0.985 | 1.5% | 88166 | 1.3453 | 87027 |
-| 15 | noise-like | noise | 2.6 | 0.961 | 3.9% | 70678 | 1.0785 | 69767 |
-| 16 | noise-like | noise | 2.9 | 0.967 | 3.3% | 72773 | 1.1104 | 72426 |
-| 17 | mixed | remainder | 17.1 | 0.992 | 0.8% | 119223 | 1.8192 | 116014 |
-| 18 | noise-like | noise | 13.4 | 0.986 | 1.4% | 91236 | 1.3922 | 86798 |
-| 19 | noise-like | steady | 6.2 | 0.976 | 2.4% | 77469 | 1.1821 | 76406 |
-| 20 | noise-like | steady | 14.7 | 0.987 | 1.3% | 90271 | 1.3774 | 79987 |
-| 21 | noise-like | steady | 8.2 | 0.960 | 4.0% | 71362 | 1.0889 | 70917 |
-| 22 | noise-like | steady | 15.6 | 0.986 | 1.4% | 88806 | 1.3551 | 79900 |
-| 23 | noise-like | steady | 7.8 | 0.971 | 2.9% | 73981 | 1.1289 | 73193 |
-| 24 | mixed | remainder | 20.0 | 0.986 | 1.4% | 89140 | 1.3602 | 87280 |
-| 25 | noise-like | steady | 8.0 | 0.974 | 2.6% | 75578 | 1.1532 | 74917 |
-| 26 | noise-like | steady | 8.4 | 0.975 | 2.5% | 77179 | 1.1777 | 75966 |
-| 27 | noise-like | noise | 11.6 | 0.982 | 1.8% | 82239 | 1.2549 | 80064 |
-| 28 | mixed | steady | 12.1 | 0.985 | 1.5% | 88001 | 1.3428 | 86021 |
-| 29 | noise-like | noise | 4.8 | 0.970 | 3.0% | 73958 | 1.1285 | 73296 |
-| 30 | mixed | remainder | 6.2 | 0.981 | 1.9% | 80592 | 1.2297 | 79205 |
-| 31 | mixed | steady | 12.9 | 0.989 | 1.1% | 99720 | 1.5216 | 96633 |
-| 32 | noise-like | steady | 9.6 | 0.979 | 2.1% | 78904 | 1.2040 | 76279 |
-| 33 | coherent | steady | 7.2 | 0.980 | 2.0% | 80631 | 1.2303 | 79353 |
-| 34 | noise-like | steady | 6.9 | 0.977 | 2.3% | 77982 | 1.1899 | 75160 |
-| 35 | mixed | remainder | 13.3 | 0.980 | 2.0% | 79983 | 1.2204 | 78848 |
-| 36 | noise-like | noise | 17.8 | 0.988 | 1.2% | 93909 | 1.4329 | 88668 |
+| 14 | noise-like | noise | 7.6 | 0.981 | 1.9% | 87454 | 1.3344 | 86323 |
+| 15 | noise-like | noise | 2.6 | 0.950 | 5.0% | 70086 | 1.0694 | 69182 |
+| 16 | noise-like | noise | 2.9 | 0.958 | 4.2% | 72165 | 1.1012 | 71821 |
+| 17 | mixed | remainder | 17.1 | 0.990 | 1.0% | 118339 | 1.8057 | 115146 |
+| 18 | noise-like | noise | 13.4 | 0.983 | 1.7% | 90504 | 1.3810 | 86094 |
+| 19 | noise-like | steady | 6.2 | 0.970 | 3.0% | 76827 | 1.1723 | 75772 |
+| 20 | noise-like | steady | 14.7 | 0.983 | 1.7% | 89549 | 1.3664 | 79331 |
+| 21 | noise-like | steady | 8.2 | 0.950 | 5.0% | 70764 | 1.0798 | 70323 |
+| 22 | noise-like | steady | 15.6 | 0.982 | 1.8% | 88090 | 1.3441 | 79242 |
+| 23 | noise-like | steady | 7.8 | 0.964 | 3.6% | 73365 | 1.1195 | 72583 |
+| 24 | mixed | remainder | 20.0 | 0.982 | 1.8% | 88422 | 1.3492 | 86574 |
+| 25 | noise-like | steady | 8.0 | 0.967 | 3.3% | 74951 | 1.1437 | 74294 |
+| 26 | noise-like | steady | 8.4 | 0.969 | 3.1% | 76539 | 1.1679 | 75334 |
+| 27 | noise-like | noise | 11.6 | 0.978 | 2.2% | 81566 | 1.2446 | 79406 |
+| 28 | mixed | steady | 12.1 | 0.981 | 1.9% | 87290 | 1.3319 | 85322 |
+| 29 | noise-like | noise | 4.8 | 0.962 | 3.8% | 73342 | 1.1191 | 72684 |
+| 30 | mixed | remainder | 6.2 | 0.975 | 2.5% | 79930 | 1.2196 | 78552 |
+| 31 | mixed | steady | 12.9 | 0.986 | 1.4% | 98939 | 1.5097 | 95870 |
+| 32 | noise-like | steady | 9.6 | 0.973 | 2.7% | 78253 | 1.1940 | 75647 |
+| 33 | coherent | steady | 7.2 | 0.975 | 2.5% | 79968 | 1.2202 | 78698 |
+| 34 | noise-like | steady | 6.9 | 0.971 | 2.9% | 77336 | 1.1801 | 74534 |
+| 35 | mixed | remainder | 13.3 | 0.975 | 2.5% | 79326 | 1.2104 | 78198 |
+| 36 | noise-like | noise | 17.8 | 0.985 | 1.5% | 93164 | 1.4216 | 87955 |
 
 ## Archive check (removed)
 

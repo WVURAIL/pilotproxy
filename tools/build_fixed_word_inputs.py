@@ -6,13 +6,17 @@
 Every input describes the instrument, the forecast or the coupling. None is measured from frame powers.
 All by channel:
 
-  coupling.json       f_c = min[(gamma_c s_c)^2, gamma_tot^2] (temporal_rule.json), its 84% bound
-                      f_c K_0.84 (coupling_bootstrap.json, both factors one-sided), and the class
+  coupling.json       f_c = min[(gamma_c s_c)^2, gamma_tot_max^2], with gamma_c and s_c from temporal_rule.json and
+                      gamma_tot_max the largest stacked bound over the epochs of coupling/tier2_epochs.json (the
+                      stack term moved between epochs; the capture term did not), its 84% bound f_c K_0.84
+                      (coupling_bootstrap.json, both factors one-sided), and the class
   second_test.json    the template projects/chime_atsc/second_test.template.json with its null fields
                       filled: growth_per_power G = growth / noise power of the reference noise forecast
                       (coupling/noise_budget.json "s_meas" for the noise test, coupling/remainder_budget.json
                       growth_ref / P_mK2 for the remainder test), and the noise-like noise_fraction
-                      gamma^2 <s_b^2> (noise_budget.json gamma2 * s2)
+                      gamma^2 <s_b^2> (noise_budget.json gamma2 * s2). The remainder steady fraction is
+                      min[gamma^2 (s^2 - floor^2), gamma_tot_max^2] to four significant figures, with the floor of
+                      coupling/temporal.json over 0.886.
   power_limits.json   checked power limit a_lim (model_thresholds.json)
   pilot_passband.json r_c of the channelizer model: tone gain x line factor / model noise gain at the pilot
                       (pilot_passband.json "model")
@@ -38,7 +42,13 @@ RECEIVER = CONFIGS_DIR / "receiver_profiles" / "chime_dtv_fengine.json"
 CORE = CONFIGS_DIR / "detector_core" / "pilotproxy_cuda_local_reference_power_ratio.json"
 TEMPLATE = Path(__file__).resolve().parents[1] / "projects" / "chime_atsc" / "second_test.template.json"
 SOURCES = ("temporal_rule.json", "coupling_bootstrap.json", "pilot_passband.json", "model_thresholds.json",
-           "coupling/noise_budget.json", "coupling/remainder_budget.json")
+           "coupling/noise_budget.json", "coupling/remainder_budget.json", "coupling/tier2_epochs.json",
+           "coupling/temporal.json")
+FLOOR = 0.886  # mean resultant length of N random unit phasors, times sqrt(N)
+
+
+def _sig4(v):
+    return float(f"{v:.4g}")
 
 
 def _rows(path: Path) -> dict[int, dict]:
@@ -75,8 +85,13 @@ def main(argv=None):
     args = ap.parse_args(argv)
     r = args.records
     temporal, boot, passband, thresholds = (_rows(r / name) for name in SOURCES[:4])
-    noise_budget, remainder_budget = (_rows(r / name) for name in SOURCES[4:])
+    noise_budget, remainder_budget = (_rows(r / name) for name in SOURCES[4:6])
     template = json.loads(args.template.read_text())
+    epochs = {int(e["channel"]): e for e in json.loads((r / SOURCES[6]).read_text())["channels"]}
+    floors = {int(f["channel"]): f["floor_longest"] for f in json.loads((r / SOURCES[7]).read_text())}
+    for c, t in temporal.items():
+        if t.get("gamma_tot") is not None and c in epochs:
+            t["gamma_tot"] = epochs[c]["gamma_tot_max"]
 
     second = {}
     for c, given in template["channels"].items():
@@ -87,6 +102,10 @@ def main(argv=None):
             row["noise_fraction"] = n["gamma2"] * n["s2"]
         elif row["test"] == "remainder" and m is not None:
             row["growth_per_power"] = m["growth_ref"] / m["P_mK2"]
+        if row["test"] == "remainder" and temporal.get(int(c), {}).get("gamma_tot") is not None:
+            t = temporal[int(c)]
+            floor = floors[int(c)] / FLOOR
+            row["steady_fraction"] = _sig4(min(t["gamma_uq"] ** 2 * (t["s"] ** 2 - floor ** 2), t["gamma_tot"] ** 2))
         second[c] = row
     complete = {int(c) for c, v in second.items()
                 if all(v.get(k) is not None for k in fixed_word.SECOND_TEST_FIELDS[v["test"]])}
@@ -112,7 +131,7 @@ def main(argv=None):
                       sha256={n: hashlib.sha256((r / n).read_bytes()).hexdigest() for n in SOURCES})
     files = {
         "coupling.json": dict(schema="pilotproxy-coupling-v1", provenance=provenance,
-                              note="f_c = min[(gamma s)^2, gamma_tot^2] of temporal_rule.json; the 84% bound "
+                              note="f_c = min[(gamma s)^2, gamma_tot_max^2], gamma_tot_max from coupling/tier2_epochs.json; the 84% bound "
                                    "multiplies it by K_0.84 of coupling_bootstrap.json.",
                               channels=coupling),
         "second_test.json": dict(template, channels={str(c): second[str(c)] for c in channels},

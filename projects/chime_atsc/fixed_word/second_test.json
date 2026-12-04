@@ -25,7 +25,7 @@
    "bias_at_limit": 0.639,
    "growth_per_power": 171602159.32378092,
    "noise_fraction": 0.001518,
-   "steady_fraction": 0.00301
+   "steady_fraction": 0.003159
   },
   "18": {
    "test": "noise",
@@ -113,7 +113,7 @@
    "bias_at_limit": 0.493,
    "growth_per_power": 267900916.04512843,
    "noise_fraction": 0.001665,
-   "steady_fraction": 0.003567
+   "steady_fraction": 0.005159
   },
   "32": {
    "test": "noise",
@@ -139,7 +139,7 @@
    "bias_at_limit": 0.881,
    "growth_per_power": 282599449.7176945,
    "noise_fraction": 0.000985,
-   "steady_fraction": 0.003557
+   "steady_fraction": 0.00557
   },
   "36": {
    "test": "noise",
@@ -156,7 +156,9 @@
    "pilot_passband.json": "ea4b1e99c7d8fde957301d9dc2b0aa9a04790d1c7c6419ea3abcf81c420690e9",
    "model_thresholds.json": "a3f63a11e05f40a847a0eb514eb21bc348db677423cf037def443a185bd462b7",
    "coupling/noise_budget.json": "e9fceb4c867b6378416abbd2a09d09b87d2c68f071ff85b8bb1640ccdbeaecb6",
-   "coupling/remainder_budget.json": "5fc7cccb255c41228fcc7c44c67f8b3d467156ec5f9253ad4c9de38aabd30df5"
+   "coupling/remainder_budget.json": "5fc7cccb255c41228fcc7c44c67f8b3d467156ec5f9253ad4c9de38aabd30df5",
+   "coupling/tier2_epochs.json": "7938d1bb73d6a2275062f519a95e86e814e06fc50a82a37fbdb6e84bbc41a51b",
+   "coupling/temporal.json": "7e544fac3050ac8216d95a7634a6b7ac79e7e0766dc28f3c82d43437d6e82859"
   }
  }
 }

@@ -179,44 +179,13 @@ The float prototype `fine_reduction.fine_reduce` uses `numpy.fft` or
 `sum_b S[n, b] = pad * windows * sum_m |z[n, m]|^2` is a property of that
 float prototype only, gated at ULP tolerance in its own tests.
 
-### Archive fine-bin diagnostic
-
-The archive post-processing reads the fine bins with a pre-registered null-bulk
-constant false-alarm rate (CFAR) test. It is a diagnostic of the stored fine
-powers and is not the deployed decision, which is fine decision v3 (see
-"Decision status" below). The null is calibrated on the independent
-non-designated bins, which are every `pad`-th bin with the designated
-transmitter bins, their guard margin, and any census-excluded bins removed. The
-location is the median, and the scale is the left-side spread (the median minus
-the 15.87th percentile). When that bulk is itself contaminated (flag fraction
-above 0.2), the calibration falls back to lower quantiles (location = P25,
-scale = (P25 - P2.275)/2) and records the mode.
-
-The diagnostic declares detections on all bins against this calibration (the
-any-bin rule), which removes the census dependence of rules that test only the
-designated bins. The flag rate over the non-designated independent bins is
-returned as `null_bulk_exceedance_fraction` on the `CfarCalibration` from
-`calibrate_cfar`. This rate is not stored in the per-pilot product, which keeps
-only the exact `fine_power_u64` terms it is recomputed from. Since the same
-bins fit the threshold, the rate is an in-sample threshold diagnostic and
-gives no independent measure of the false-alarm rate. On DTV-occupied
-channels, a real pilot at a nonzero frequency offset can raise the fraction,
-and the stored fine spectrum shows which case applies.
-
 ### Decision status
 
 The decision paths in the repository have different operational status:
 
-- CHIME archive products store `reject_mask` from the exact, norm-corrected
-  coarse positive-excess comparison `F > null_power_ratio` on the frame powers.
-  In schema v6, these are the fine-power sums. The stored mask of a schema v5
-  product used the row-domain powers, and readers recompute it from the fine
-  sums.
-- The floating-point fine reduction is a measurement and makes no decision. The
-  scan stores only the exact `fine_power_u64` terms. The fine-bin statistic,
-  the robust per-frame null-bulk threshold, and any threshold exceedances are
-  recomputed from those terms in post-processing and leave `reject_mask`
-  unchanged.
+- The floating-point fine reduction is a measurement and makes no decision.
+  The archive products of earlier releases and their post-processing are no
+  longer read here.
 - Kernel core 4.2.1 implements three exact integer fine decisions, each with
   bit-equality tests against its Python reference in `fine_decision.py`. Fine
   decisions v1 and v2 test the designated bins
@@ -248,7 +217,7 @@ The decision paths in the repository have different operational status:
 
 Thus, a decision path can be implemented and validated and still be inactive.
 A kernel entry point becomes an active observing policy only when its
-calibration status is complete and the receiver integration selects it.
+channels are bound and the receiver integration selects it.
 
 ## Dynamic range and frequency capture
 
@@ -278,7 +247,7 @@ For a rectangular `K`-sample window, the target-term capture factor is
 `sinc(x) = sin(pi*x)/(pi*x)`. By independent evaluation, we find losses of
 `0.1385` dB at `|df| = 300 Hz` and `0.3870` dB at `|df| = 500 Hz`. The factor
 must be applied at each measured offset. The size of this correction relative to the
-retained calibration-uncertainty budget is not assumed here.
+uncertainty budget of the word is not assumed here.
 
 ## Reference-placement resolver
 

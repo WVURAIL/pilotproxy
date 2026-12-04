@@ -1,9 +1,9 @@
-"""Tests of the fine score profiles and populations, covering the exact boundaries, the profile guard and the strict reader."""
+"""Tests of the fine score profiles, covering the exact boundaries, the profile guard and the strict reader."""
 
 import numpy as np
 import pytest
 
-from pilot_proxy import runtime_calibration as rc
+from pilot_proxy import score_profile as rc
 from pilot_proxy.fine_decision import fine_mask_decision, fine_required_multiplier_q16
 
 

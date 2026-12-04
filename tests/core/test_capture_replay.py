@@ -118,12 +118,11 @@ def test_example_preserves_exact_valid_and_invalid_scores(tmp_path):
         rows[1]["voltage_frames"][0]["payload_offset"]
         > rows[0]["voltage_frames"][0]["payload_offset"]
     )
-    assert len(read(output / "population_CH14.json")["scores"]) == 2
     assert replay.validate_replay(output) == report
 
 
 @pytest.mark.parametrize("kind", ("masks", "powers"))
-def test_product_mismatch_is_retained_and_suppresses_population(tmp_path, kind):
+def test_product_mismatch_is_retained(tmp_path, kind):
     plan = make_plan(tmp_path)
     update_raw(
         plan,
@@ -138,7 +137,6 @@ def test_product_mismatch_is_retained_and_suppresses_population(tmp_path, kind):
     assert report["product_agreement"] is False
     assert report["invalid_rows"] == 1
     assert len(read(output / "scores_CH14.json")["scores"]) == 2
-    assert not (output / "population_CH14.json").exists()
     assert replay.validate_replay(output) == report
 
 
@@ -147,7 +145,6 @@ def test_unbound_frequency_must_also_match(tmp_path):
     update_raw(plan, "masks", lambda data: data.__setitem__(5 + CHORD_METADATA_SIZE, 1))
     artifacts = replay.replay_capture(plan)
     assert artifacts["replay.json"]["status"] == "product_mismatch"
-    assert "population_CH14.json" not in artifacts
 
 
 def test_bundle_with_the_control_row_replays(tmp_path):
@@ -289,26 +286,16 @@ def test_native_hash_change_refused(tmp_path):
         replay.replay_capture(plan)
 
 
-@pytest.mark.parametrize(
-    "change", ("omit", "duplicate", "drop_invalid", "duplicate_unit")
-)
-def test_profile_and_population_membership_refused(tmp_path, change):
+@pytest.mark.parametrize("change", ("omit", "duplicate"))
+def test_profile_membership_refused(tmp_path, change):
     path = make_plan(tmp_path)
     plan = read(path)
     if change == "omit":
         plan["profiles"] = []
-    elif change == "duplicate":
-        plan["profiles"].append(copy.deepcopy(plan["profiles"][0]))
-    elif change == "drop_invalid":
-        plan["profiles"][0]["population"]["units"].pop()
     else:
-        plan["profiles"][0]["population"]["units"][1]["independent_unit_id"] = plan[
-            "profiles"
-        ][0]["population"]["units"][0]["independent_unit_id"]
+        plan["profiles"].append(copy.deepcopy(plan["profiles"][0]))
     example.write_json(path, plan)
-    with pytest.raises(
-        ValueError, match="profiles|profile|every captured block|Repeated population"
-    ):
+    with pytest.raises(ValueError, match="profiles|profile"):
         replay.replay_capture(path)
 
 
@@ -319,44 +306,26 @@ def test_raw_coordinate_weights_replay_without_reversal(tmp_path):
     assert report["invalid_rows"] == 1
 
 
-def test_no_population_export_without_supplied_declaration(tmp_path):
-    path = make_plan(tmp_path)
-    plan = read(path)
-    del plan["profiles"][0]["population"]
-    example.write_json(path, plan)
-    artifacts = replay.replay_capture(path)
-    assert "population_CH14.json" not in artifacts
-    assert len(artifacts["scores_CH14.json"]["scores"]) == 2
-
-
 def test_relabeling_identical_capture_does_not_change_trial_identity(tmp_path):
     path = make_plan(tmp_path, valid_only=True)
     first = replay.replay_capture(path)
     plan = read(path)
     plan["capture_id"] = "relabel"
-    for unit in plan["profiles"][0]["population"]["units"]:
-        unit["trial_id"] += "-relabel"
     example.write_json(path, plan)
     second = replay.replay_capture(path)
-    assert [row["trial_id"] for row in first["population_CH14.json"]["scores"]] == [
-        row["trial_id"] for row in second["population_CH14.json"]["scores"]
+    assert [row["trial_id"] for row in first["scores_CH14.json"]["scores"]] == [
+        row["trial_id"] for row in second["scores_CH14.json"]["scores"]
     ]
     assert first["profile_CH14.json"] == second["profile_CH14.json"]
 
 
-def test_separate_capture_populations_share_profile(tmp_path):
+def test_separate_captures_share_profile(tmp_path):
     path = make_plan(tmp_path, valid_only=True)
-    calibration_output = tmp_path / "calibration-replay"
-    replay.write_replay(path, calibration_output)
+    first_output = tmp_path / "first-replay"
+    replay.write_replay(path, first_output)
     plan = read(path)
     plan["capture_id"] = "synthetic-evaluation-example"
     plan["first_fpga_seq_num"] += 16384
-    population = plan["profiles"][0]["population"]
-    population["role"] = "evaluation"
-    population["population_id"] = "synthetic-evaluation-fixture"
-    for unit in population["units"]:
-        unit["trial_id"] += "-evaluation"
-        unit["independent_unit_id"] += "-evaluation"
     geometry = CaptureGeometry(
         num_times=8192, k=64, frequency_ids=(2408, 1600), num_dishes=1
     )
@@ -390,7 +359,7 @@ def test_separate_capture_populations_share_profile(tmp_path):
     example.write_json(evaluation_plan, plan)
     evaluation_output = tmp_path / "evaluation-replay"
     replay.write_replay(evaluation_plan, evaluation_output)
-    assert (calibration_output / "profile_CH14.json").read_bytes() == (
+    assert (first_output / "profile_CH14.json").read_bytes() == (
         evaluation_output / "profile_CH14.json"
     ).read_bytes()
 
@@ -436,7 +405,6 @@ def test_v3_replay_checks_the_stat_and_exports_the_applied_decision(tmp_path):
     unbound = [row for row in report["comparisons"] if row["receiver_channel_id"] == 1600]
     assert [row["expected_stat"] for row in unbound] == [UNTESTED, UNTESTED]
     assert not any("expected_decision" in row for row in unbound)
-    assert len(read(output / "population_CH14.json")["scores"]) == 2
     assert replay.validate_replay(output) == report
 
 
@@ -463,7 +431,6 @@ def test_v3_stat_bit_change_fails_and_names_the_frame(tmp_path, block, freq_inde
     failed = [(row["block_index"], row["receiver_channel_id"]) for row in report["comparisons"] if not row["stat_matches"]]
     assert failed == [(block, (2408, 1600)[freq_index])]
     assert all(row["mask_matches"] and row["powers_match"] for row in report["comparisons"])
-    assert not (output / "population_CH14.json").exists()
     frame = read(output / "scores_CH14.json")["scores"][block]["stat_frame"]
     assert frame["source_path"] == str((plan.parent / "stat.raw").resolve())
     assert frame["payload_offset"] == block * STAT_FRAME + 4 + CHORD_METADATA_SIZE

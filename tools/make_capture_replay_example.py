@@ -2,9 +2,9 @@
 """Generate a small, deterministic native capture fixture from synthetic draws.
 
 The default pair has one valid random block and one invalid all-zero block.
-With --valid-only, both blocks are uniform synthetic draws, which suits a test
-of the population handoff. With --decision-version fine_decision_v3, the bound
-channel is calibrated for fine decision v3 and the dtv_stat frames are written
+With --valid-only, both blocks are uniform synthetic draws, so every block has a
+score. With --decision-version fine_decision_v3, the bound
+channel carries a fine decision v3 word and the dtv_stat frames are written
 too. Neither fixture can qualify a threshold or test a GPU implementation.
 """
 
@@ -150,14 +150,6 @@ def make_example(
         "limitations": "CPU-generated recorded products test serialization and replay plumbing only; no GPU parity, physical null, telescope timing or threshold qualification is established.",
     }
     write_json(output / "synthetic_evidence.json", evidence)
-    write_json(
-        output / "sampling_design.json",
-        {
-            "population": "synthetic pseudorandom draws only",
-            "seed": SEED,
-            "units": "One separate SeedSequence child per block; no samples selected from telescope data.",
-        },
-    )
     export_runtime_weight_bundle(
         receiver_profile_path=output / "receiver.json",
         detector_core_profile_path=REPO
@@ -342,8 +334,6 @@ def make_example(
             )
     for kind, recording in recordings.items():
         (output / f"{kind}.raw").write_bytes(recording)
-    null_ref = file_ref(output / "synthetic_evidence.json", output)
-    design_ref = file_ref(output / "sampling_design.json", output)
     plan = {
         "schema_version": "pilotproxy_capture_fine_replay_plan_v1",
         "capture_id": "synthetic-capture-example",
@@ -359,31 +349,6 @@ def make_example(
             {
                 "physical_channel": 14,
                 "profile_id": "synthetic-CH14",
-                "population": {
-                    "role": "calibration",
-                    "population_id": "synthetic-calibration-fixture",
-                    "null_evidence": null_ref,
-                    "sampling_design": design_ref,
-                    "null_law": {
-                        "id": "synthetic-example-model",
-                        "kind": "synthetic_model",
-                        "description": evidence["law"],
-                        "evidence_sha256": null_ref["sha256"],
-                    },
-                    "sampling": {
-                        "assumption": "independent_identically_distributed",
-                        "independence_rationale": "Separate SeedSequence child streams simulate independent draws of the declared synthetic law; no telescope independence is inferred.",
-                        "design_sha256": design_ref["sha256"],
-                    },
-                    "units": [
-                        {
-                            "block_index": block,
-                            "trial_id": f"synthetic-seed-{SEED}-block-{block}",
-                            "independent_unit_id": f"synthetic-seed-{SEED}-child-{block}",
-                        }
-                        for block in range(2)
-                    ],
-                },
             }
         ]
         + (

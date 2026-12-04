@@ -22,7 +22,7 @@ from pilot_proxy import (
     fine_reduction,
     fxfft,
     runtime_bundle,
-    runtime_calibration,
+    score_profile,
 )
 from pilot_proxy.detector_geometry import (
     OLD_FREQUENCY_AXIS_KEY,
@@ -47,8 +47,7 @@ from pilot_proxy.runtime_bundle import (
     REQUIRED_RUNTIME_BUNDLE_FILES,
     validate_runtime_weight_bundle,
 )
-from pilot_proxy.runtime_calibration import (
-    POPULATION_SCHEMA,
+from pilot_proxy.score_profile import (
     PROFILE_SCHEMA,
     SCORE_ENCODING,
     SUPPORT_RULE,
@@ -100,7 +99,7 @@ def _source_identity():
         "numpy": np.__version__,
         "source_sha256": {
             module.__name__: sha256(module.__file__)
-            for module in (capture_reference, fine_decision, fine_reduction, fxfft, runtime_bundle, runtime_calibration)
+            for module in (capture_reference, fine_decision, fine_reduction, fxfft, runtime_bundle, score_profile)
         },
         "exporter_sha256": sha256(__file__),
     }
@@ -244,49 +243,6 @@ def _load_bundle(plan, base, bindings, paths, data, receiver, geometry):
         _same(row["coarse_channel_index"], maprow["coarse_channel_index"], "bundle coarse channel")
         _require(_fraction(row["coarse_channel_center_hz"], "bundle center") == _fraction(maprow["rf_center_hz"], "capture center"), "Bundle RF-center mismatch")
     return bundle, files["weights.bin"].read_bytes(), bound
-
-
-def _population(entry, profile, profile_sha, rows, base, bindings):
-    declaration = entry.get("population")
-    if declaration is None:
-        return None
-    _object(declaration, "population declaration")
-    _require(declaration.get("role") in ("calibration", "evaluation"), "Unknown population role")
-    _text(declaration.get("population_id"), "population_id")
-    law = _object(declaration.get("null_law"), "null_law")
-    _text(law.get("id"), "null_law.id")
-    _text(law.get("description"), "null_law.description")
-    _require(law.get("kind") in ("synthetic_model", "operational_background", "verified_signal_free"), "Unknown null law")
-    evidence = _bound_file(declaration.get("null_evidence"), base, bindings)
-    _same(law.get("evidence_sha256"), sha256(evidence), "null evidence")
-    sampling = _object(declaration.get("sampling"), "sampling")
-    _same(sampling.get("assumption"), "independent_identically_distributed", "declared sampling assumption")
-    _text(sampling.get("independence_rationale"), "independence rationale")
-    design = _bound_file(declaration.get("sampling_design"), base, bindings)
-    _same(sampling.get("design_sha256"), sha256(design), "sampling design")
-    units = declaration.get("units")
-    _require(isinstance(units, list) and len(units) == len(rows), "Population must retain every captured block, including invalid rows")
-    scores, trials, independent = [], set(), set()
-    for index, (row, unit) in enumerate(zip(rows, units)):
-        _object(unit, "population unit")
-        _same(unit.get("block_index"), index, "population block order")
-        trial = _text(unit.get("trial_id"), "trial_id")
-        iid = _text(unit.get("independent_unit_id"), "independent_unit_id")
-        _require(trial not in trials and iid not in independent, "Repeated population trial/independent unit")
-        trials.add(trial)
-        independent.add(iid)
-        scores.append({**row, "declared_trial_id": trial, "independent_unit_id": iid})
-    return {
-        "schema_version": POPULATION_SCHEMA,
-        "profile_id": profile["profile_id"],
-        "profile_sha256": profile_sha,
-        "score_encoding": SCORE_ENCODING,
-        "role": declaration["role"],
-        "population_id": declaration["population_id"],
-        "null_law": law,
-        "sampling": sampling,
-        "scores": scores,
-    }
 
 
 def _encoded_json(value):
@@ -446,16 +402,9 @@ def replay_capture(plan_path):
             })
     parity = all(row["mask_matches"] and row["powers_match"] and row.get("stat_matches", True) for row in comparisons)
     invalid = sum(not row["valid"] for rows in rows_by_channel.values() for row in rows)
-    # Population declarations are authenticated even when parity fails. The
-    # population file, which is the calibrator input, is written only when the
-    # products agree, so a failed product agreement cannot be hidden.
     for channel, profile in profiles.items():
         rows = rows_by_channel[channel]
         artifacts[f"scores_CH{channel}.json"] = {"schema_version": "pilotproxy_capture_fine_scores_v1", "profile_id": profile["profile_id"], "scores": rows}
-        profile_sha = hashlib.sha256(_encoded_json(profile)).hexdigest()
-        population = _population(by_channel[channel], profile, profile_sha, rows, path.parent, bindings)
-        if population is not None and parity:
-            artifacts[f"population_CH{channel}.json"] = population
     report = {
         "schema_version": "pilotproxy_capture_fine_replay_v1",
         "capture_id": capture_id,

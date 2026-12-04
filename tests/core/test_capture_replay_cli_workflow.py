@@ -38,7 +38,6 @@ def test_public_replay_and_validation_preserve_invalid_support_and_source(tmp_pa
     assert [r["valid"] for r in rows] == [True, False]
     assert [r["required_multiplier_q16"] for r in rows] == ["82009", None]
     assert [r["n_bulk"] for r in rows] == [123, 0]
-    assert len(_read(output / "population_CH14.json")["scores"]) == 2
     manifest = _read(output / "manifest.json")
     assert manifest["plan_path"] == str(plan.resolve())
     assert manifest["output_files_sha256"] == {
@@ -66,7 +65,6 @@ def test_public_replay_mismatch_returns_failure_and_retains_diagnostics(tmp_path
     assert report["product_agreement"] is False
     assert report["invalid_rows"] == 1
     assert len(_read(output / "scores_CH14.json")["scores"]) == 2
-    assert not (output / "population_CH14.json").exists()
     published = _hashes(output)
     with pytest.raises(SystemExit) as status:
         cli.main(["validate-fine-capture-replay", "--replay-dir", str(output)])

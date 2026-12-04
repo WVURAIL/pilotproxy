@@ -5,6 +5,13 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- Fixed words are the loosest words the guarantee allows: the largest integer `u` with
+  `min over x_ref of [x_ref + B L(x_ref; u)] <= x_tol`, by bisection, on the shelf grid of the dissertation
+  proposal. `DETECTION_PROBABILITY` and `MARGIN_DB` are removed, with `design_shelf` and `leakage`; the
+  detection probability at `x_tol` is recorded as an outcome. Word tables are schema
+  `pilotproxy-fixed-word-v4` (`reference_shelf`, `kept_shelf_bound`, `detection_probability_at_tolerated`).
+  Fixed words need scipy (the `testbench` extra). The CHIME words rise by 0.48 to 0.54% and equal
+  the proposal's analytic words.
 - Fixed words widen the noise: `sigma` is `WIDTH_FACTOR = 1.25` times the white-input model in the word,
   in `P_keep` and the grid of the leakage bound, and in the modeled noise flag rate. Word tables record
   `width_factor`. The CHIME words fall by 0.74 to 0.84% and equal the dissertation proposal's analytic words.

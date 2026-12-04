@@ -5,6 +5,10 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- The remainder test's growth per unit power `G` comes from the forecast at the rule power
+  `a_lim / (N - 1)` (dissertation-proposal `analytic/inputs/remainder_reference.json`), not at the
+  measured-coupling power; `build_fixed_word_inputs.py` checks its `N` against the phase call. Channel 30's
+  word moves from 65632 to 65630; the words equal the proposal's at 3f75ce7.
 - Fixed words bound the mean square of the kept shelf for the second test: the word is the largest integer
   `u` whose mean bound is within the steady shelf `x_s` and whose mean-square bound
   (`kept_shelf_bound(power=2)`) is within `x_2^2`. Word tables are schema `pilotproxy-fixed-word-v6`:

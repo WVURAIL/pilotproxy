@@ -1,0 +1,166 @@
+{
+ "schema": "pilotproxy-second-test-v1",
+ "note": "Second test per channel (dissertation Section 5.4, Appendix C.5). bias_at_limit is b = |dlnDV/sigma_d| from Table A.6. test is noise for noise-like channels, remainder for mixed or coherent ones. Remainder fractions are filled from coupling.json: noise_fraction = gamma^2/N, steady_fraction = min(gamma^2 (s^2 - 1/N), gamma_tot^2) (gamma^2 alone on channel 33, which has no gamma_tot). Null fields are filled by build_fixed_word_inputs.py: growth_per_power G = g_ref/a_ref from the reference noise forecast, and the noise-like noise_fraction = gamma^2 <s_b^2> from temporal_rule.json. The tools refuse any null field. Fractions are of the coupled power; the 84% bound scales them. Filled by tools/build_fixed_word_inputs.py.",
+ "channels": {
+  "14": {
+   "test": "noise",
+   "bias_at_limit": 0.414,
+   "growth_per_power": 176440225.72113502,
+   "noise_fraction": 0.020014585038296687
+  },
+  "15": {
+   "test": "noise",
+   "bias_at_limit": 0.136,
+   "growth_per_power": 135529192.48191774,
+   "noise_fraction": 0.02539725725007104
+  },
+  "16": {
+   "test": "noise",
+   "bias_at_limit": 0.16,
+   "growth_per_power": 172138247.7190182,
+   "noise_fraction": 0.021167688593018714
+  },
+  "17": {
+   "test": "remainder",
+   "bias_at_limit": 0.639,
+   "growth_per_power": 171602159.32378092,
+   "noise_fraction": 0.001518,
+   "steady_fraction": 0.00301
+  },
+  "18": {
+   "test": "noise",
+   "bias_at_limit": 0.793,
+   "growth_per_power": 169673976.09439936,
+   "noise_fraction": 0.03250041359163917
+  },
+  "19": {
+   "test": "noise",
+   "bias_at_limit": 0.809,
+   "growth_per_power": 183445011.03510293,
+   "noise_fraction": 0.03601784137851107
+  },
+  "20": {
+   "test": "noise",
+   "bias_at_limit": 0.844,
+   "growth_per_power": 189003716.05748788,
+   "noise_fraction": 0.011071419689757892
+  },
+  "21": {
+   "test": "noise",
+   "bias_at_limit": 0.871,
+   "growth_per_power": 202425493.89428848,
+   "noise_fraction": 0.021802766123162558
+  },
+  "22": {
+   "test": "noise",
+   "bias_at_limit": 0.874,
+   "growth_per_power": 168168483.34027642,
+   "noise_fraction": 0.030022446500469004
+  },
+  "23": {
+   "test": "noise",
+   "bias_at_limit": 0.9,
+   "growth_per_power": 217247559.43944204,
+   "noise_fraction": 0.02312461664858338
+  },
+  "24": {
+   "test": "remainder",
+   "bias_at_limit": 0.858,
+   "growth_per_power": 221858225.53938964,
+   "noise_fraction": 0.005497,
+   "steady_fraction": 0.002322
+  },
+  "25": {
+   "test": "noise",
+   "bias_at_limit": 0.78,
+   "growth_per_power": 225970674.1390809,
+   "noise_fraction": 0.0221144908415606
+  },
+  "26": {
+   "test": "noise",
+   "bias_at_limit": 0.702,
+   "growth_per_power": 229653562.95299456,
+   "noise_fraction": 0.024012659245231546
+  },
+  "27": {
+   "test": "noise",
+   "bias_at_limit": 0.615,
+   "growth_per_power": 235091998.8071942,
+   "noise_fraction": 0.040454439521402895
+  },
+  "28": {
+   "test": "remainder",
+   "bias_at_limit": 0.497,
+   "growth_per_power": 245739783.31465515,
+   "noise_fraction": 0.000562,
+   "steady_fraction": 0.006226
+  },
+  "29": {
+   "test": "noise",
+   "bias_at_limit": 0.268,
+   "growth_per_power": 254837455.35984075,
+   "noise_fraction": 0.01917544818860931
+  },
+  "30": {
+   "test": "remainder",
+   "bias_at_limit": 0.149,
+   "growth_per_power": 263261125.57145327,
+   "noise_fraction": 0.002538,
+   "steady_fraction": 0.003338
+  },
+  "31": {
+   "test": "remainder",
+   "bias_at_limit": 0.493,
+   "growth_per_power": 267900916.04512843,
+   "noise_fraction": 0.001665,
+   "steady_fraction": 0.003567
+  },
+  "32": {
+   "test": "noise",
+   "bias_at_limit": 0.797,
+   "growth_per_power": 269971343.89575016,
+   "noise_fraction": 0.015485611155966356
+  },
+  "33": {
+   "test": "remainder",
+   "bias_at_limit": 0.888,
+   "growth_per_power": 271166762.0161376,
+   "noise_fraction": 0.002161,
+   "steady_fraction": 0.017283
+  },
+  "34": {
+   "test": "noise",
+   "bias_at_limit": 0.884,
+   "growth_per_power": 237661317.00588253,
+   "noise_fraction": 0.02896819919883378
+  },
+  "35": {
+   "test": "remainder",
+   "bias_at_limit": 0.881,
+   "growth_per_power": 282599449.7176945,
+   "noise_fraction": 0.000985,
+   "steady_fraction": 0.003557
+  },
+  "36": {
+   "test": "noise",
+   "bias_at_limit": 0.844,
+   "growth_per_power": 251228701.50048748,
+   "noise_fraction": 0.01721285199542235
+  }
+ },
+ "provenance": {
+  "records": "dissertation-proposal/data/assembly",
+  "scores": "v3-rerun-2026-11-23-gate2",
+  "sha256": {
+   "temporal_rule.json": "2f9e9e40602d0b15f750fae7f396719860ece1aca2aef0ff5c57a98017022db6",
+   "coupling_bootstrap.json": "5dcf68be0354f77572b0cb3e7e9ce10883f49223291b913995f542ee04ce309c",
+   "default_words.json": "6978feb344284984179c8bde34f3bae967df64a83ebf025ff69a7d2aac3689f9",
+   "pilot_passband.json": "ea4b1e99c7d8fde957301d9dc2b0aa9a04790d1c7c6419ea3abcf81c420690e9",
+   "model_thresholds.json": "a3f63a11e05f40a847a0eb514eb21bc348db677423cf037def443a185bd462b7",
+   "estimate_offset.json": "30083fc1374e06d45fdcce80749522d983cd47c92a6ced33a9ff7f0efa2a7f19",
+   "recent_year.json": "b1c1529a41ac3118fd12f5bb9c12c5b8da18bf8dc28d782d64ca6871bb6bd91d",
+   "coupling/noise_budget.json": "e9fceb4c867b6378416abbd2a09d09b87d2c68f071ff85b8bb1640ccdbeaecb6",
+   "coupling/remainder_budget.json": "5fc7cccb255c41228fcc7c44c67f8b3d467156ec5f9253ad4c9de38aabd30df5"
+  }
+ }
+}

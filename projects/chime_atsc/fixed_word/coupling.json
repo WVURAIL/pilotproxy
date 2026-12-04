@@ -10,10 +10,12 @@
    "pilot_passband.json": "ea4b1e99c7d8fde957301d9dc2b0aa9a04790d1c7c6419ea3abcf81c420690e9",
    "model_thresholds.json": "a3f63a11e05f40a847a0eb514eb21bc348db677423cf037def443a185bd462b7",
    "estimate_offset.json": "30083fc1374e06d45fdcce80749522d983cd47c92a6ced33a9ff7f0efa2a7f19",
-   "recent_year.json": "b1c1529a41ac3118fd12f5bb9c12c5b8da18bf8dc28d782d64ca6871bb6bd91d"
+   "recent_year.json": "b1c1529a41ac3118fd12f5bb9c12c5b8da18bf8dc28d782d64ca6871bb6bd91d",
+   "coupling/noise_budget.json": "e9fceb4c867b6378416abbd2a09d09b87d2c68f071ff85b8bb1640ccdbeaecb6",
+   "coupling/remainder_budget.json": "5fc7cccb255c41228fcc7c44c67f8b3d467156ec5f9253ad4c9de38aabd30df5"
   }
  },
- "note": "f_c = min[(gamma s)^2, gamma_tot^2] of temporal_rule.json; the 84% bound multiplies it by K_0.84 of coupling_bootstrap.json. shelf_cap null: the noise test has no closed form yet.",
+ "note": "f_c = min[(gamma s)^2, gamma_tot^2] of temporal_rule.json; the 84% bound multiplies it by K_0.84 of coupling_bootstrap.json. The second test is in second_test.json.",
  "measurement": {
   "captures_digest": "2f9e9e40602d0b15f750fae7f396719860ece1aca2aef0ff5c57a98017022db6",
   "code_commit": null,
@@ -29,7 +31,6 @@
    "temporal_floor": null,
    "captures": 38,
    "class": "noise-like",
-   "shelf_cap": null,
    "epochs": []
   },
   "15": {
@@ -41,7 +42,6 @@
    "temporal_floor": null,
    "captures": 39,
    "class": "noise-like",
-   "shelf_cap": null,
    "epochs": []
   },
   "16": {
@@ -53,7 +53,6 @@
    "temporal_floor": null,
    "captures": 35,
    "class": "noise-like",
-   "shelf_cap": null,
    "epochs": []
   },
   "17": {
@@ -65,7 +64,6 @@
    "temporal_floor": null,
    "captures": 32,
    "class": "mixed",
-   "shelf_cap": null,
    "epochs": []
   },
   "18": {
@@ -77,7 +75,6 @@
    "temporal_floor": null,
    "captures": 14,
    "class": "noise-like",
-   "shelf_cap": null,
    "epochs": []
   },
   "19": {
@@ -89,7 +86,6 @@
    "temporal_floor": null,
    "captures": 10,
    "class": "noise-like",
-   "shelf_cap": null,
    "epochs": []
   },
   "20": {
@@ -101,7 +97,6 @@
    "temporal_floor": null,
    "captures": 20,
    "class": "noise-like",
-   "shelf_cap": null,
    "epochs": []
   },
   "21": {
@@ -113,7 +108,6 @@
    "temporal_floor": null,
    "captures": 34,
    "class": "noise-like",
-   "shelf_cap": null,
    "epochs": []
   },
   "22": {
@@ -125,7 +119,6 @@
    "temporal_floor": null,
    "captures": 38,
    "class": "noise-like",
-   "shelf_cap": null,
    "epochs": []
   },
   "23": {
@@ -137,7 +130,6 @@
    "temporal_floor": null,
    "captures": 34,
    "class": "noise-like",
-   "shelf_cap": null,
    "epochs": []
   },
   "24": {
@@ -149,7 +141,6 @@
    "temporal_floor": null,
    "captures": 24,
    "class": "mixed",
-   "shelf_cap": null,
    "epochs": []
   },
   "25": {
@@ -161,7 +152,6 @@
    "temporal_floor": null,
    "captures": 34,
    "class": "noise-like",
-   "shelf_cap": null,
    "epochs": []
   },
   "26": {
@@ -173,7 +163,6 @@
    "temporal_floor": null,
    "captures": 34,
    "class": "noise-like",
-   "shelf_cap": null,
    "epochs": []
   },
   "27": {
@@ -185,7 +174,6 @@
    "temporal_floor": null,
    "captures": 14,
    "class": "noise-like",
-   "shelf_cap": null,
    "epochs": []
   },
   "28": {
@@ -197,7 +185,6 @@
    "temporal_floor": null,
    "captures": 80,
    "class": "mixed",
-   "shelf_cap": null,
    "epochs": []
   },
   "29": {
@@ -209,7 +196,6 @@
    "temporal_floor": null,
    "captures": 33,
    "class": "noise-like",
-   "shelf_cap": null,
    "epochs": []
   },
   "30": {
@@ -221,7 +207,6 @@
    "temporal_floor": null,
    "captures": 24,
    "class": "mixed",
-   "shelf_cap": null,
    "epochs": []
   },
   "31": {
@@ -233,7 +218,6 @@
    "temporal_floor": null,
    "captures": 23,
    "class": "mixed",
-   "shelf_cap": null,
    "epochs": []
   },
   "32": {
@@ -245,7 +229,6 @@
    "temporal_floor": null,
    "captures": 21,
    "class": "noise-like",
-   "shelf_cap": null,
    "epochs": []
   },
   "33": {
@@ -257,7 +240,6 @@
    "temporal_floor": null,
    "captures": 14,
    "class": "coherent",
-   "shelf_cap": null,
    "epochs": []
   },
   "34": {
@@ -269,7 +251,6 @@
    "temporal_floor": null,
    "captures": 23,
    "class": "noise-like",
-   "shelf_cap": null,
    "epochs": []
   },
   "35": {
@@ -281,7 +262,6 @@
    "temporal_floor": null,
    "captures": 33,
    "class": "mixed",
-   "shelf_cap": null,
    "epochs": []
   },
   "36": {
@@ -293,7 +273,6 @@
    "temporal_floor": null,
    "captures": 37,
    "class": "noise-like",
-   "shelf_cap": null,
    "epochs": []
   }
  }

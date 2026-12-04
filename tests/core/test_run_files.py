@@ -2,9 +2,9 @@ import h5py
 import numpy as np
 import pytest
 
-from pilot_proxy.bundle_calibration import _expand, run_rows
+from pilot_proxy.run_readers import expand_paths as _expand, run_rows
 from pilot_proxy.run_files import combine, iter_windows, read_attrs, split, windows
-from pilot_proxy.run_plans import ordered_run_files
+from pilot_proxy.run_readers import ordered_run_files
 
 from kotekan_files import write_frames_file
 

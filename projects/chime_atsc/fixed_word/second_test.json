@@ -150,15 +150,11 @@
  },
  "provenance": {
   "records": "dissertation-proposal/data/assembly",
-  "scores": "v3-rerun-2026-11-23-gate2",
   "sha256": {
    "temporal_rule.json": "2f9e9e40602d0b15f750fae7f396719860ece1aca2aef0ff5c57a98017022db6",
    "coupling_bootstrap.json": "5dcf68be0354f77572b0cb3e7e9ce10883f49223291b913995f542ee04ce309c",
-   "default_words.json": "6978feb344284984179c8bde34f3bae967df64a83ebf025ff69a7d2aac3689f9",
    "pilot_passband.json": "ea4b1e99c7d8fde957301d9dc2b0aa9a04790d1c7c6419ea3abcf81c420690e9",
    "model_thresholds.json": "a3f63a11e05f40a847a0eb514eb21bc348db677423cf037def443a185bd462b7",
-   "estimate_offset.json": "30083fc1374e06d45fdcce80749522d983cd47c92a6ced33a9ff7f0efa2a7f19",
-   "recent_year.json": "b1c1529a41ac3118fd12f5bb9c12c5b8da18bf8dc28d782d64ca6871bb6bd91d",
    "coupling/noise_budget.json": "e9fceb4c867b6378416abbd2a09d09b87d2c68f071ff85b8bb1640ccdbeaecb6",
    "coupling/remainder_budget.json": "5fc7cccb255c41228fcc7c44c67f8b3d467156ec5f9253ad4c9de38aabd30df5"
   }

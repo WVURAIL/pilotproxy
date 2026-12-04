@@ -1,2 +1,0 @@
-channel,word_q16,eta,binding_test,outcome,within_budget,cost_years,kappa,kept_captures,steady_outcome,upper_power_over_limit,second_test,second_ratio,growth,x,upper_shelf,tolerated_over_limit
-14,88531,1.3508758544921875,noise,fails the noise test,False,5.468478311413185,0.24162964075551488,496,within limit,0.2102092577431877,noise,1.8162732882868209,0.1494983470480037,3.039774364926894e-05,3.4289101113808776e-05,7.615162782465723

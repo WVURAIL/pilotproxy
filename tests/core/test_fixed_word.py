@@ -3,7 +3,7 @@ import math
 
 import pytest
 
-from pilot_proxy.characterization import threshold_rule
+from pilot_proxy import channel_table
 from pilot_proxy.fixed_word import (
     Q16,
     WORST_SCALLOP,
@@ -21,7 +21,7 @@ SHELF_SCALE = 10 ** 1.13 * 3051.7578125 / 6.0e6
 # channel 32 of the dissertation: checked power limit (mK^2) and pilot passband factor
 LIMIT_32 = 4.124e-10
 R_32 = 0.594
-SCALE_32 = threshold_rule.power_scale(threshold_rule.load_table(), 32)
+SCALE_32 = channel_table.power_scale(channel_table.load_table(), 32)
 # a noise test that does not bind on channel 32: b = 0.797 (Table A.6), growth small
 LOOSE = dict(test="noise", bias_at_limit=0.797, growth_per_power=1.0e6, noise_fraction=0.001)
 

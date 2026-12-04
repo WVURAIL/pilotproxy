@@ -1,84 +1,83 @@
-"""Write the inputs of tools/fixed_word_outcome.py for CHIME from the records of the archive study.
+"""Write the inputs of ``pilot-proxy fixed-words`` for CHIME.
 
     python tools/build_fixed_word_inputs.py --records <dissertation-proposal>/data/assembly \
-        --scores <score cache> --out projects/chime_atsc/fixed_word
+        --out projects/chime_atsc/fixed_word
 
-Inputs, all by channel:
+Every input describes the instrument, the forecast or the coupling. None is measured from frame powers.
+All by channel:
+
   coupling.json       f_c = min[(gamma_c s_c)^2, gamma_tot^2] (temporal_rule.json), its 84% bound
                       f_c K_0.84 (coupling_bootstrap.json, both factors one-sided), and the class
-  null_level.json     mu_0 g_c: the flat-noise ratio of the weights times the passband factor
-                      (default_words.json), the level a noise-only fine ratio sits at
-  pilot_passband.json r_c (pilot_passband.json)
-  power_limits.json   checked power limit a_lim (model_thresholds.json)
-  corrections.json    at the fixed word: the passband offset o_c (estimate_offset.json), the selection
-                      shift of the control and the margin pad (sweeps65/ch<c>.npz), in shelf units
-  windows.json        the last 12 months of each channel's era (recent_year.json), in frame time
   second_test.json    the template projects/chime_atsc/second_test.template.json with its null fields
                       filled: growth_per_power G = growth / noise power of the reference noise forecast
                       (coupling/noise_budget.json "s_meas" for the noise test, coupling/remainder_budget.json
                       growth_ref / P_mK2 for the remainder test), and the noise-like noise_fraction
-                      gamma^2 <s_b^2> (noise_budget.json gamma2 * s2). A channel with no reference forecast
-                      keeps its nulls and is left out of the words.
-
-The corrections depend on the word, so the words are computed here with the frozen policy values of
-pilot_proxy.fixed_word, and fixed_word_outcome.py recomputes the same words from the same inputs. The
-words at the 84% coupling bound scale the noise and steady fractions with the coupling, as the tool does.
+                      gamma^2 <s_b^2> (noise_budget.json gamma2 * s2)
+  power_limits.json   checked power limit a_lim (model_thresholds.json)
+  pilot_passband.json r_c of the channelizer model: tone gain x line factor / model noise gain at the pilot
+                      (pilot_passband.json "model")
+  null_level.json     the level a noise-only fine ratio sits at: mu_0 = 2 |w_t|^2 / (|w_lo|^2 + |w_up|^2) of
+                      the deployed weights, times the model ratio of the target to the reference noise gain
+                      (pilot_passband.json "model")
 """
 import argparse
-import datetime as dt
 import hashlib
 import json
+import tempfile
 from pathlib import Path
 
 import numpy as np
 
 from pilot_proxy import fixed_word
-from pilot_proxy.characterization import threshold_rule as rule
+from pilot_proxy.detector_contract import null_power_ratio_from_weight_norms, weight_term_norms_sq
+from pilot_proxy.paths import CONFIGS_DIR
+from pilot_proxy.runtime_bundle import export_runtime_weight_bundle
 
 CONTROL = 37
-
-
-def _sha(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+RECEIVER = CONFIGS_DIR / "receiver_profiles" / "chime_dtv_fengine.json"
+CORE = CONFIGS_DIR / "detector_core" / "pilotproxy_cuda_local_reference_power_ratio.json"
+TEMPLATE = Path(__file__).resolve().parents[1] / "projects" / "chime_atsc" / "second_test.template.json"
+SOURCES = ("temporal_rule.json", "coupling_bootstrap.json", "pilot_passband.json", "model_thresholds.json",
+           "coupling/noise_budget.json", "coupling/remainder_budget.json")
 
 
 def _rows(path: Path) -> dict[int, dict]:
-    rows = json.loads(path.read_text())["channels"]
+    rows = json.loads(path.read_text())
+    rows = rows["channels"] if isinstance(rows, dict) else rows
     if isinstance(rows, dict):
         return {int(c): r for c, r in rows.items()}
     return {int(r["channel"]): r for r in rows}
 
 
-def _month_start(label: str) -> float:
-    y, m = map(int, label.split("-"))
-    return dt.datetime(y, m, 1, tzinfo=dt.timezone.utc).timestamp()
-
-
-def _month_end(label: str) -> float:
-    y, m = map(int, label.split("-"))
-    y, m = (y + 1, 1) if m == 12 else (y, m + 1)
-    return dt.datetime(y, m, 1, tzinfo=dt.timezone.utc).timestamp()
+def weight_nulls(channels: list[int]) -> dict[int, float]:
+    """Return mu_0 of the deployed CHIME weights of each channel, from an exported bundle."""
+    with tempfile.TemporaryDirectory() as tmp:
+        out = Path(tmp) / "bundle"
+        export_runtime_weight_bundle(receiver_profile_path=RECEIVER, detector_core_profile_path=CORE,
+                                     physical_channels=channels,
+                                     weight_coordinate_system="post_nyquist_zone_normalization", output_dir=out)
+        bank = (out / "weights.bin").read_bytes()
+        rows = json.loads((out / "pilot_profiles.json").read_text())["profiles"]
+        nulls = {}
+        for row in rows:
+            offset, size = int(row["weight_bank_offset_bytes"]), int(row["weight_bank_nbytes"])
+            weights = np.frombuffer(bank[offset:offset + size], dtype=np.int8).reshape(3, -1)
+            target, lower, upper = weight_term_norms_sq(weights)
+            nulls[int(row["physical_channel"])] = null_power_ratio_from_weight_norms(target, lower + upper)
+    return nulls
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--records", type=Path, required=True, help="data/assembly of the archive study")
-    ap.add_argument("--scores", type=Path, required=True, help="score cache the records were built from")
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--inputs", type=int, default=2048)
-    ap.add_argument("--template", type=Path, default=Path("projects/chime_atsc/second_test.template.json"))
+    ap.add_argument("--template", type=Path, default=TEMPLATE)
     args = ap.parse_args(argv)
     r = args.records
-    sources = ["temporal_rule.json", "coupling_bootstrap.json", "default_words.json", "pilot_passband.json",
-               "model_thresholds.json", "estimate_offset.json", "recent_year.json"]
-    temporal, boot = _rows(r / sources[0]), _rows(r / sources[1])
-    default, passband = _rows(r / sources[2]), _rows(r / sources[3])
-    thresholds, offsets = _rows(r / sources[4]), _rows(r / sources[5])
-    recent = _rows(r / sources[6])
-    sources += ["coupling/noise_budget.json", "coupling/remainder_budget.json"]
-    noise_budget = {int(x["channel"]): x for x in json.loads((r / sources[7]).read_text())}
-    remainder_budget = {int(x["channel"]): x for x in json.loads((r / sources[8]).read_text())}
+    temporal, boot, passband, thresholds = (_rows(r / name) for name in SOURCES[:4])
+    noise_budget, remainder_budget = (_rows(r / name) for name in SOURCES[4:])
     template = json.loads(args.template.read_text())
+
     second = {}
     for c, given in template["channels"].items():
         row = dict(given)
@@ -93,7 +92,8 @@ def main(argv=None):
                 if all(v.get(k) is not None for k in fixed_word.SECOND_TEST_FIELDS[v["test"]])}
     channels = sorted(c for c in thresholds if c != CONTROL and c in temporal and c in complete)
 
-    coupling, null, rc, limits, windows = {}, {}, {}, {}, {}
+    mu0 = weight_nulls(channels)
+    coupling, null, rc, limits = {}, {}, {}, {}
     for c in channels:
         t = temporal[c]
         redundant = (t["gamma_uq"] * t["s"]) ** 2
@@ -102,68 +102,29 @@ def main(argv=None):
         k84 = boot[c]["K_0.84"]["K"] if c in boot else None
         coupling[str(c)] = dict(coupling=f, coupling_upper_84=None if k84 is None else min(f * k84, 1.0),
                                 redundant_gamma=t["gamma_uq"], temporal_factor=t["s"], stack_gamma_tot=stack,
-                                temporal_floor=None, captures=boot.get(c, {}).get("captures"), **{"class": t["call"]},
-                                epochs=[])
-        null[str(c)] = default[c]["mu0"] * default[c]["g"]
-        rc[str(c)] = passband[c]["r_c"]
+                                captures=boot.get(c, {}).get("captures"), **{"class": t["call"]})
+        model = passband[c]["model"]
+        rc[str(c)] = model["r_c"]
+        null[str(c)] = mu0[c] * model["noise_gain_target"] / model["noise_gain_reference"]
         limits[str(c)] = thresholds[c]["power_limit"]
-        months = recent[c]["windows"]["last_12_months"]["months"]
-        windows[str(c)] = dict(months=months[:2], start=_month_start(months[0]), stop=_month_end(months[1]))
 
-    table = rule.load_table()
-    words = fixed_word.fixed_words(
-        limits={c: limits[str(c)] for c in channels},
-        power_scales={c: rule.power_scale(table, c) for c in channels},
-        coupling={c: coupling[str(c)]["coupling"] for c in channels},
-        pilot_passband={c: rc[str(c)] for c in channels}, null_level={c: null[str(c)] for c in channels},
-        shelf_scale=rule.SHELF, inputs=args.inputs,
-        second_test={c: second[str(c)] for c in channels})
-    scale = {c: coupling[str(c)]["coupling_upper_84"] / coupling[str(c)]["coupling"] for c in channels
-             if coupling[str(c)]["coupling_upper_84"]}
-    second_bound = {c: {k: (v * scale[c] if k in ("noise_fraction", "steady_fraction") and v is not None else v)
-                        for k, v in second[str(c)].items()} for c in scale}
-    bound_words = fixed_word.fixed_words(
-        limits={c: limits[str(c)] for c in channels if coupling[str(c)]["coupling_upper_84"]},
-        power_scales={c: rule.power_scale(table, c) for c in channels},
-        coupling={c: coupling[str(c)]["coupling_upper_84"] for c in channels},
-        pilot_passband={c: rc[str(c)] for c in channels}, null_level={c: null[str(c)] for c in channels},
-        shelf_scale=rule.SHELF, inputs=args.inputs, second_test=second_bound)
-    est = json.loads((r / "estimate_offset.json").read_text())
-
-    def corrections(table_of_words):
-        out = {}
-        for c, w in table_of_words["channels"].items():
-            z = np.load(r / "sweeps65" / f"ch{c}.npz")
-            j = int(np.searchsorted(z["word"], np.uint64(w["word_q16"]), side="right")) - 1
-            if j < 0:
-                out[str(c)] = dict(offset=offsets[c]["predicted"], shift=0.0, margin=0.0)
-                continue
-            o = offsets[c]
-            pad = (2 * z["selection_shift_se"][j] + 2 * o["null_se"] + est["route_disagreement"]
-                   + 2 * o["curvature_se"])
-            out[str(c)] = dict(offset=float(o["predicted"]), shift=float(z["selection_shift"][j]), margin=float(pad))
-        return out
-
+    provenance = dict(records="dissertation-proposal/data/assembly",
+                      sha256={n: hashlib.sha256((r / n).read_bytes()).hexdigest() for n in SOURCES})
+    files = {
+        "coupling.json": dict(schema="pilotproxy-coupling-v1", provenance=provenance,
+                              note="f_c = min[(gamma s)^2, gamma_tot^2] of temporal_rule.json; the 84% bound "
+                                   "multiplies it by K_0.84 of coupling_bootstrap.json.",
+                              channels=coupling),
+        "second_test.json": dict(template, channels={str(c): second[str(c)] for c in channels},
+                                 note=template["note"] + " Filled by tools/build_fixed_word_inputs.py.",
+                                 provenance=provenance),
+        "power_limits.json": limits,
+        "pilot_passband.json": dict(note="r_c of the channelizer model (pilot_passband.json model.r_c)",
+                                    channels=rc),
+        "null_level.json": dict(note="mu_0 of the deployed weights times the model noise-gain ratio of the target "
+                                     "to the references (pilot_passband.json model)", channels=null),
+    }
     args.out.mkdir(parents=True, exist_ok=True)
-    provenance = dict(records=f"{r.resolve().parent.parent.name}/{r.parent.name}/{r.name}", scores=args.scores.resolve().parent.name,
-                      sha256={n: _sha(r / n) for n in sources})
-    meas = dict(schema="pilotproxy-coupling-v1", provenance=provenance,
-                note="f_c = min[(gamma s)^2, gamma_tot^2] of temporal_rule.json; the 84% bound multiplies it by "
-                     "K_0.84 of coupling_bootstrap.json. The second test is in second_test.json.",
-                measurement=dict(captures_digest=provenance["sha256"]["temporal_rule.json"], code_commit=None,
-                                 gain_solution_max_age_hours=48),
-                channels=coupling)
-    files = {"coupling.json": meas, "null_level.json": null, "pilot_passband.json": rc, "power_limits.json": limits,
-             "corrections.json": corrections(words), "corrections_upper_84.json": corrections(bound_words),
-             "windows.json": windows,
-             "second_test.json": dict(template, channels=second,
-                                      note=template["note"] + " Filled by tools/build_fixed_word_inputs.py.",
-                                      provenance=provenance),
-             "channels.json": dict(channels=channels,
-                                   left_out=sorted(int(c) for c in second if int(c) not in complete),
-                                   reason="no reference noise forecast for the second test"),
-             "policy.json": dict(detection_probability=fixed_word.DETECTION_PROBABILITY,
-                                 margin_db=fixed_word.MARGIN_DB, frozen=dt.date.today().isoformat())}
     for name, value in files.items():
         (args.out / name).write_text(json.dumps(value, indent=1, allow_nan=False) + "\n")
     return files

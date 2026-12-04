@@ -8,16 +8,16 @@ from typing import Any, Sequence
 
 import numpy as np
 
-from pilot_proxy.bundle_calibration import (
-    _expand,
-    _rows,
-    iter_run_frames,
-    required_words,
-)
 from pilot_proxy.fine_decision import (
     FINE_DECISION_V3_VERSION,
     calibration_geometry,
     v3_word,
+)
+from pilot_proxy.run_readers import (
+    bundle_rows as _rows,
+    expand_paths as _expand,
+    iter_run_frames,
+    required_words,
 )
 
 # 8192 samples on the Pathfinder and 16384 on CHIME give the same block

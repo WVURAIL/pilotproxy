@@ -782,14 +782,14 @@ def _validate_fine_calibration_provenance(
 
 
 MASK_QUALIFICATION_FIELDS = frozenset({"test_report_sha256", "reviewer"})
-FIXED_WORD_RECORD_FIELDS = frozenset({"schema", "outcome_sha256", "word_q16"})
-FIXED_WORD_RECORD_SCHEMA = "pilotproxy-fixed-word-binding-v1"
+FIXED_WORD_RECORD_FIELDS = frozenset({"schema", "words_sha256", "word_q16"})
+FIXED_WORD_RECORD_SCHEMA = "pilotproxy-fixed-word-binding-v2"
 
 
 def _validate_fixed_word_record(*, record: object, status: str, field: str, errors: list[dict[str, str]]) -> None:
     """Check the record of a word bound by ``bind-fixed-words`` rather than calibrated.
 
-    It names the fixed-word outcome report that the word was read from and the word itself, which must be the
+    It names the fixed-word table (pilot-proxy fixed-words) that the word was read from and the word itself, which must be the
     block's ``cfar_multiplier_q16``. That match is checked in :func:`_validate_v3_fine_calibration`.
     """
     if status == FINE_CALIBRATION_STATUS_PENDING:
@@ -800,10 +800,10 @@ def _validate_fixed_word_record(*, record: object, status: str, field: str, erro
         return
     if record["schema"] != FIXED_WORD_RECORD_SCHEMA:
         _add_error(errors, f"{field}.schema", f"must be {FIXED_WORD_RECORD_SCHEMA!r}")
-    digest = record["outcome_sha256"]
+    digest = record["words_sha256"]
     if (not isinstance(digest, str) or len(digest) != 64
             or any(c not in "0123456789abcdef" for c in digest)):
-        _add_error(errors, f"{field}.outcome_sha256", "must be a lowercase SHA256 hex digest")
+        _add_error(errors, f"{field}.words_sha256", "must be a lowercase SHA256 hex digest")
     word = record["word_q16"]
     if type(word) is not int or not 0 < word < (1 << 64):
         _add_error(errors, f"{field}.word_q16", "must be an integer in uint64 range [1, 2**64 - 1]")

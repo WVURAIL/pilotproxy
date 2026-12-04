@@ -42,7 +42,10 @@ observing cost) is measured on data, not derived here.
 """
 from __future__ import annotations
 
+import hashlib
+import json
 import math
+from pathlib import Path
 from statistics import NormalDist
 from typing import Any, Mapping
 
@@ -188,3 +191,41 @@ def fixed_words(*, limits: Mapping[int, float], power_scales: Mapping[int, float
             pilot_passband=pilot_passband[channel], null_level=null_level[channel], shelf_scale=shelf_scale,
             inputs=inputs, second_test=test, **policy)
     return dict(schema=SCHEMA, inputs=int(inputs), shelf_scale=float(shelf_scale), channels=channels)
+
+
+INPUT_FILES = ("coupling.json", "second_test.json", "power_limits.json", "pilot_passband.json", "null_level.json")
+
+
+def _by_channel(path: Path, field: str | None = None) -> dict[int, Any]:
+    given = json.loads(Path(path).read_text())
+    given = given.get("channels", given)
+    return {int(c): (v if field is None else v[field]) for c, v in given.items()}
+
+
+def words_from_inputs(directory: str | Path, *, inputs: int, coupling_field: str = "coupling",
+                      table: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """Return the fixed words of the channels of an inputs directory, with the SHA-256 of every input.
+
+    The directory holds INPUT_FILES as tools/build_fixed_word_inputs.py writes them. With
+    ``coupling_field="coupling_upper_84"`` the words are those of the 84% bound of the coupling, and the noise
+    and steady fractions of the second test scale with it.
+    """
+    from pilot_proxy.channel_table import SHELF, load_table, power_scale
+
+    directory = Path(directory)
+    table = load_table() if table is None else table
+    limits = {c: float(v) for c, v in _by_channel(directory / "power_limits.json").items()}
+    coupling = _by_channel(directory / "coupling.json", coupling_field)
+    second = _by_channel(directory / "second_test.json")
+    if coupling_field != "coupling":
+        point = _by_channel(directory / "coupling.json", "coupling")
+        scale = {c: coupling[c] / point[c] for c in limits if coupling.get(c) and point.get(c)}
+        second = {c: {k: (x * scale[c] if k in ("noise_fraction", "steady_fraction") and x is not None else x)
+                      for k, x in v.items()} for c, v in second.items() if c in scale}
+    words = fixed_words(limits=limits, power_scales={c: power_scale(table, c) for c in limits}, coupling=coupling,
+                        pilot_passband=_by_channel(directory / "pilot_passband.json"),
+                        null_level=_by_channel(directory / "null_level.json"), shelf_scale=SHELF, inputs=inputs,
+                        second_test=second)
+    words["coupling_field"] = coupling_field
+    words["input_sha256"] = {name: hashlib.sha256((directory / name).read_bytes()).hexdigest() for name in INPUT_FILES}
+    return words

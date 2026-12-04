@@ -5,7 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from pilot_proxy.fixed_word_bundle import OUTCOME_SCHEMA, bind_fixed_words
+from pilot_proxy.fixed_word import SCHEMA as WORDS_SCHEMA
+from pilot_proxy.fixed_word_bundle import bind_fixed_words
 from pilot_proxy.runtime_bundle import (
     _write_sha256sums,
     export_runtime_weight_bundle,
@@ -27,18 +28,14 @@ def exported(tmp_path_factory):
     return out
 
 
-def _outcome(path, *, outcomes=None, corrections="given", words=WORDS):
-    outcomes = outcomes or {c: ("passes", True) for c in words}
-    report = dict(schema=OUTCOME_SCHEMA, inputs=dict(corrections=corrections),
-                  words=dict(inputs=2048, channels={str(c): dict(word_q16=w) for c, w in words.items()}),
-                  channels=[dict(channel=c, word_q16=w, outcome=outcomes[c][0], within_budget=outcomes[c][1])
-                            for c, w in words.items()])
-    path.write_text(json.dumps(report))
+def _table(path, *, words=WORDS):
+    table = dict(schema=WORDS_SCHEMA, inputs=2048, channels={str(c): dict(word_q16=w) for c, w in words.items()})
+    path.write_text(json.dumps(table))
     return path
 
 
 def _bind(exported, tmp_path, **changes):
-    given = dict(bundle_dir=exported, outcome=_outcome(tmp_path / "outcome.json"), reviewer="D. Gormley",
+    given = dict(bundle_dir=exported, words=_table(tmp_path / "words.json"), reviewer="D. Gormley",
                  epoch="pooled era", control_word_q16=73989, output_dir=tmp_path / "bound")
     given.update(changes)
     return bind_fixed_words(**given)
@@ -60,7 +57,7 @@ def test_bound_bundle_validates_and_carries_what_kotekan_reads(exported, tmp_pat
         assert row["cfar_multiplier_q16"] == word and "power_limit_multiplier_q16" not in row
         provenance = row["provenance"]
         # DtvRfiMask masks only when each calibrated channel has a 64-hex digest and a reviewer
-        assert provenance["mask_qualification"] == dict(test_report_sha256=summary["outcome_sha256"],
+        assert provenance["mask_qualification"] == dict(test_report_sha256=summary["words_sha256"],
                                                         reviewer="D. Gormley")
         assert provenance["fixed_word"]["word_q16"] == word and provenance["null_quantile"] is None
         assert provenance["summed_inputs"] == 2048
@@ -69,25 +66,17 @@ def test_bound_bundle_validates_and_carries_what_kotekan_reads(exported, tmp_pat
     assert "mask_qualification" not in control["provenance"]
 
 
-@pytest.mark.parametrize("result, why", [(("over limit", False), "over limit"),
-                                         (("fails the noise test", False), "fails the noise test"),
-                                         (("passes", False), "over the observing budget")])
-def test_a_channel_that_does_not_pass_within_the_budget_is_refused(exported, tmp_path, result, why):
-    outcome = _outcome(tmp_path / "over.json", outcomes={19: ("passes", True), 32: result})
-    with pytest.raises(ValueError, match=f"channel 32 reads '{why}'"):
-        _bind(exported, tmp_path, outcome=outcome)
+def test_a_table_that_is_not_a_fixed_word_table_is_refused(exported, tmp_path):
+    other = tmp_path / "other.json"
+    other.write_text(json.dumps(dict(schema="pilotproxy-fixed-word-outcome-v2", channels={})))
+    with pytest.raises(ValueError, match="not a fixed-word table"):
+        _bind(exported, tmp_path, words=other)
+
+
+def test_a_channel_missing_from_the_table_is_refused(exported, tmp_path):
+    with pytest.raises(ValueError, match="channel 19 has no word"):
+        _bind(exported, tmp_path, words=_table(tmp_path / "one.json", words={32: 78840}))
     assert not (tmp_path / "bound").exists()
-
-
-def test_an_uncorrected_outcome_is_refused(exported, tmp_path):
-    outcome = _outcome(tmp_path / "raw.json", corrections="none: offset, shift and margin read as 0")
-    with pytest.raises(ValueError, match="without the offset"):
-        _bind(exported, tmp_path, outcome=outcome)
-
-
-def test_a_channel_missing_from_the_outcome_is_refused(exported, tmp_path):
-    with pytest.raises(ValueError, match="channel 19 is not in"):
-        _bind(exported, tmp_path, outcome=_outcome(tmp_path / "one.json", words={32: 78840}))
 
 
 @pytest.mark.parametrize("change", [dict(reviewer=" "), dict(epoch=""), dict(control_word_q16=0),
@@ -120,8 +109,8 @@ def _edited(bound, tmp_path, edit):
     (lambda r: r.update(cfar_multiplier_q16=99999), "must equal the block's cfar_multiplier_q16"),
     (lambda r: r.update(power_limit_multiplier_q16=99999), "takes no power_limit_multiplier_q16"),
     (lambda r: r["provenance"].update(null_quantile=0.99), "takes no null quantile"),
-    (lambda r: r["provenance"]["fixed_word"].update(schema="other"), "must be 'pilotproxy-fixed-word-binding-v1'"),
-    (lambda r: r["provenance"]["fixed_word"].pop("outcome_sha256"), "fields must be"),
+    (lambda r: r["provenance"]["fixed_word"].update(schema="other"), "must be 'pilotproxy-fixed-word-binding-v2'"),
+    (lambda r: r["provenance"]["fixed_word"].pop("words_sha256"), "fields must be"),
     (lambda r: r["provenance"].pop("fixed_word"), "calibrated null_quantile must be numeric"),
 ])
 def test_validator_checks_the_fixed_word_record(exported, tmp_path, edit, message):

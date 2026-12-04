@@ -12,7 +12,7 @@ from pilot_proxy.characterization import run
 
 def test_the_group_names_its_steps():
     table = cli.CHARACTERIZE_STEPS
-    assert set(table) == {"archive", "histogram-frames", "fine-histogram-frames", "score-cache"}
+    assert set(table) == {"archive", "histogram-frames", "fine-histogram-frames"}
     for module in table.values():
         assert callable(getattr(__import__(module, fromlist=["main"]), "main"))
 

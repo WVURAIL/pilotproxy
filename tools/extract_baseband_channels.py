@@ -2,7 +2,7 @@
 """Copy a few coarse channels of a merged CHORD baseband file into a small file.
 
 Merged files are chunked over every frequency, so one read of a channel costs a read
-of all of them. Extract once, then point calibrate-bundle at the small files.
+of all of them. Extract once, then read the small files.
 """
 import argparse
 

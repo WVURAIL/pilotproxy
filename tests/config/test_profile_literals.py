@@ -102,8 +102,8 @@ LITERALS = {
         "RFIsher src/rfisher/archive_acceptance.py:31 EXPECTED_PILOT_SPACING_HZ",
         "pinned", 6e6, lambda: P.marker_hz(_screened()[1]) - P.marker_hz(_screened()[0])),
     "audit_pilot_base_mhz": (
-        "pilot-proxy tools/audit_per_pilot.py:35 PILOT_BASE_MHZ",
-        "pinned", 470.309441, lambda: P.marker_hz(_screened()[0]) / 1e6),
+        "pilot-proxy tools/audit_per_pilot.py@9e4fe2e:35 PILOT_BASE_MHZ",
+        "deleted", 470.309441, lambda: P.marker_hz(_screened()[0]) / 1e6),
     "quantize_default_pilot_hz": (
         "pilot-proxy src/pilot_proxy/testbench/quantize.py@63e72e8:40 DEFAULT_DTV_PILOT_HZ",
         "deleted", 470_309_441.0, lambda: P.marker_hz(_screened()[0])),
@@ -118,8 +118,8 @@ LITERALS = {
         "pinned", 6.0e6, lambda: P.interference.band_width_hz),
     # freq_id maps
     "audit_freq_table": (
-        "pilot-proxy tools/audit_per_pilot.py:45 FREQ_TABLE",
-        "pinned",
+        "pilot-proxy tools/audit_per_pilot.py@9e4fe2e:45 FREQ_TABLE",
+        "deleted",
         {14 + i: fid for i, fid in enumerate(
             [844, 829, 813, 798, 783, 767, 752, 736, 721, 706, 690, 675, 660,
              644, 629, 614, 598, 583, 568, 552, 537, 521, 506, 491])},
@@ -143,8 +143,8 @@ LITERALS = {
         "pilot-proxy src/pilot_proxy/archive/chime_coarse.py@89577ee:29 CHIME_COARSE_WIDTH_HZ",
         "deleted", 400_000_000.0 / 1024, lambda: P.instrument.channel_width_hz),
     "chime_products_sample_rate": (
-        "pilot-proxy src/pilot_proxy/chime/products.py:59 SAMPLE_RATE_HZ",
-        "replaced", 390_625.0, lambda: P.instrument.sample_rate_hz),
+        "pilot-proxy src/pilot_proxy/chime/products.py@9e4fe2e:59 SAMPLE_RATE_HZ",
+        "deleted", 390_625.0, lambda: P.instrument.sample_rate_hz),
     "drao_longitude": (
         "pilot-proxy src/pilot_proxy/archive_health.py@89577ee:88 DRAO_LONGITUDE_DEGREES_EAST",
         "deleted", -119.6175, lambda: P.instrument.site_longitude_deg),
@@ -173,8 +173,8 @@ LITERALS = {
         "pilot-proxy src/pilot_proxy/config/instrument.py DEFAULT_NFFT (loader fallback)",
         "pinned", 16384, lambda: P.instrument.nfft),
     "audit_hz_per_channel": (
-        "pilot-proxy tools/audit_per_pilot.py:34 CHIME_HZ_PER_CHANNEL",
-        "pinned", 400e6 / 1024.0, lambda: P.instrument.channel_width_hz),
+        "pilot-proxy tools/audit_per_pilot.py@9e4fe2e:34 CHIME_HZ_PER_CHANNEL",
+        "deleted", 400e6 / 1024.0, lambda: P.instrument.channel_width_hz),
     "rfisher_products_sample_rate": (
         "RFIsher src/rfisher_results/archive/products.py:35 SAMPLE_RATE_HZ",
         "pinned", 390625.0, lambda: P.instrument.sample_rate_hz),
@@ -306,9 +306,6 @@ REPLACED_NAMES = {
         "ATSC_CHANNEL_WIDTH_HZ": "atsc_channel_width",
         "ATSC_PILOT_OFFSET_HZ": "atsc_pilot_offset",
         "ATSC_UHF_CHANNEL_14_LOWER_EDGE_HZ": "atsc_ch14_lower_edge",
-    },
-    "chime/products.py": {
-        "SAMPLE_RATE_HZ": "chime_products_sample_rate",
     },
     "dtv_units.py": {
         "DTV_BANDWIDTH_HZ": "dtv_bandwidth",
@@ -502,7 +499,7 @@ def _module_assignment(path: Path, name: str):
 def test_pinned_code_rows_are_found():
     names = {key for key, _, _ in _pinned_code_rows()}
     assert {"detector_window", "fine_bins", "reference_bandwidth", "hdf5_coarse_width",
-            "audit_atsc_pilot_offset", "audit_freq_table",
+            "audit_atsc_pilot_offset",
             "loader_default_nfft"} <= names
 
 

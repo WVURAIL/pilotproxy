@@ -56,7 +56,7 @@ detector.
 In kernel cores before 3.0.0, the frame powers were a second sum, of
 `|z[n, m]|^2` over detector rows. The schema v5 products of record carry that
 row-domain sum in `p_*_u64`, and readers replace it by the sums of the stored
-`fine_power_u64` (see `PRODUCT_SCHEMA.md`). With an exact transform of length
+`fine_power_u64`. With an exact transform of length
 `L_F = 256`, the two definitions would differ by the factor `L_F` in every
 term, and the factor would cancel in every ratio. The rounded fixed-point
 transform, however, does not conserve energy exactly, so the two definitions
@@ -172,7 +172,7 @@ spectrum, with no second power path. For the fused entry points, `P[n]` is
 reduced on the device, and for the staged `PilotProxy_Compute_FinePowers_U64`
 output it is summed on the host. Both must equal
 `fxfft.fine_power_fx(z).sum(axis=-1)` exactly, and this equality is the gate
-(`tests/kernel`, and the per-frame product invariant in `PRODUCT_SCHEMA.md`).
+(`tests/kernel`).
 
 The float prototype `fine_reduction.fine_reduce` uses `numpy.fft` or
 `cupy.fft` instead of the fixed-point transform. Its float Parseval identity
@@ -201,8 +201,7 @@ only the exact `fine_power_u64` terms it is recomputed from. Since the same
 bins fit the threshold, the rate is an in-sample threshold diagnostic and
 gives no independent measure of the false-alarm rate. On DTV-occupied
 channels, a real pilot at a nonzero frequency offset can raise the fraction,
-and the stored fine spectrum shows which case applies. The stored fields are
-defined in `PRODUCT_SCHEMA.md`.
+and the stored fine spectrum shows which case applies.
 
 ### Decision status
 
@@ -230,32 +229,22 @@ The decision paths in the repository have different operational status:
   frame with `d_rho = 0` has no decision, and `DtvRfiMask` rejects it.
 - On 2026-11-22, every bundle installed in Kotekan, on `develop` and on
   `chord`, is fine decision v1 with a designated half-width of 32. Kotekan
-  `develop` runs v1, v2 and, since kotekan#1924, v3 bundles. `calibrate-bundle`
-  writes v3 unless the plan names a version, so a v2 bundle is chosen with
-  `decision_version` `fine_decision_v2`.
-- Under v3, `calibrate-bundle` writes the default word of each channel. By
-  default it is the smallest word at which the channel's false discovery rate
-  against the control, scaled by the channel's `null_power_ratio * g` over the
-  control's, is at most 1% (`pi0 = 1`; the control share is empirical while
-  20 control frames exceed, a generalized Pareto tail beyond), over the night
-  frames when the plan asks for them. `g` is a passband factor of the plan, 1
-  when the plan gives none. A channel with no qualifying word, and the
-  control, get the largest word `2^64 - 1`, which masks nothing more: frames
-  with `d_rho = 0` or a word above `2^64 - 1` are still rejected. The plan key
-  `default_word.rule` `control_quantile` keeps the earlier rule: the control's
-  1% word (`null_quantile` 0.99 by default) times the same scale. With the power-limit threshold,
-  `calibrate-bundle` also writes a power-limit word: the passing word, or the
-  reject word 1 where no word passes, which masks the channel whole. Kotekan's
-  `DtvRfiMask` applies the power-limit word where the bundle has one, and the
-  default word otherwise.
+  `develop` runs v1, v2 and, since kotekan#1924, v3 bundles.
+  `bind-fixed-words` writes v3 only.
+- Under v3, each bound channel carries a fixed word `cfar_multiplier_q16`.
+  It is computed from the checked power limit of the forecast, the coupling,
+  the pilot passband factor, the null level of the weights and the detector
+  geometry (`fixed_word.py`, [FIXED_WORD.md](FIXED_WORD.md)). No word is set
+  from measured frame powers. Setting a word from data is future work.
+  Kotekan's `DtvRfiMask` applies `power_limit_multiplier_q16` where an older
+  bundle carries one (`fine_decision.v3_word`), and `cfar_multiplier_q16`
+  otherwise.
 - An exported bundle marks its profiles `pending_campaign`, and a pending
-  profile never reaches a mask. `calibrate-bundle` marks them `calibrated`,
-  and the control `control`. Kotekan turns the mask on only when every
-  calibrated channel of the bundle carries the record of `qualify-bundle`,
-  which names a passing test report and a reviewer. `test-bundle` passes a
-  channel, and the control, when the mean masked fraction of the held-out
-  frames differs from the calibration's by less than the standard deviation
-  of the calibration's hourly masked fractions.
+  profile never reaches a mask. `bind-fixed-words` marks the bound channels
+  `calibrated` and the control `control`. Kotekan turns the mask on only when
+  every calibrated channel of the bundle carries a `mask_qualification`
+  record. `bind-fixed-words` writes it with the SHA-256 of the word table and
+  the name of the reviewer.
 
 Thus, a decision path can be implemented and validated and still be inactive.
 A kernel entry point becomes an active observing policy only when its

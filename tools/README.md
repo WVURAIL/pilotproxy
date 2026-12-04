@@ -2,28 +2,24 @@
 
 Run each command with --help. Store new outputs separately from existing data.
 
-- threshold_rule.py: maximum-retention threshold from a schema-v3 response
-  table, an explicit model power normalization, and per-channel finite-bias
-  limits supplied through --power-limits. It returns conditional in-sample choices.
+- build_fixed_word_inputs.py: the inputs of `pilot-proxy fixed-words` (coupling, second test, power limits,
+  model pilot passband and null level) from the records of the archive study.
 - Detector validation: prepare_fine_validation_waveforms.py,
   run_fine_validation_campaign.py, reduce_fine_validation.py.
 - Estimator checks: validate_fine_detector.py, measure_fine_gain.py,
   generate_settled_atsc.py.
-- Product integrity: audit_per_pilot.py (re-derives what a per-pilot product can check against itself).
 
 - Bundle workflow: extract_baseband_channels.py, analyze_dtv_run.py.
 - Pathfinder runs: pathfinder_dtv_switch.py (mask and recording switches over REST),
   check_pathfinder_dtv_run.py (per-channel checks and spectrograms from the recv files),
   combine_pathfinder_dtv_run.py (an acquisition's per-window recv files as one file per half and product),
   compare_pathfinder_dtv_mask.py (visibilities with the mask on against off, in a run that switches it),
-  pathfinder_preflight.py (read-only check of the nodes before a calibration-mode run),
+  pathfinder_preflight.py (read-only check of the nodes before a detect-only run),
   pathfinder_mask_schedule.sh (the mask switched in blocks through choco),
-  calibration_length.py (how long a calibration must be, from one long recording),
   pathfinder_input_counts.py (good inputs the detector summed, from the visibility files' bad feed mask),
   make_pathfinder_mock_run.py (synthetic recv files for rehearsals).
   With a fine_decision_v3 bundle (--bundle-dir), check_pathfinder_dtv_run.py, compare_pathfinder_dtv_mask.py and
   analyze_dtv_run.py decide the v3 channels from their dtv_stat rows at the word N2 applies.
-  The checklist is docs/PATHFINDER_RECALIBRATION.md.
 - Detector validation, further: prepare_fine_validation_cache.py (phase-preserving fixtures through the reference
   PFB), supplement_fine_campaign_plan.py (a sealed campaign plan for a supplementary channel),
   report_fine_null_validation.py (independent H0 outcomes), report_fine_sensitivity.py (frozen H1 cohorts),
@@ -33,5 +29,5 @@ Run each command with --help. Store new outputs separately from existing data.
   fxfft_report.py (quantization error against float64).
 - GNU Radio: generate_gnuradio_reference.py, plot_gnuradio_sdr_references.py, analyze_noise_signal_references.py.
 - Repository and examples: generate_doc_specs.py (TeX macros for the formal documents), make_code_only_cut.py (the
-  tree without the CHIME-derived files), make_capture_replay_example.py and make_operating_policy_example.py
-  (synthetic fixtures for rehearsals).
+  tree without the CHIME-derived files), make_capture_replay_example.py (synthetic fixtures for
+  rehearsals).

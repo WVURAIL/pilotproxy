@@ -33,10 +33,8 @@ DETECTOR_CONTRACT_SCHEMA_NAME = "pilotproxy_detector_contract"
 # contract of every output written before core 3.0.0, which covers the
 # per-pilot v5 products of record and the run_config.json and stats.json of
 # CHIME run outputs such as the 2026 capture reductions. These outputs are
-# records. Revision 1 is accepted by readers that re-express them (the v5
-# per-pilot reader) or only validate them (validate-products). CHIME run
-# outputs carry no fine powers to re-express, so revision 1 is rejected by
-# analyses of those outputs.
+# records. Their readers were removed with threshold calibration (commit
+# 9e4fe2e holds them).
 DETECTOR_CONTRACT_SCHEMA_REVISION = 2
 DETECTOR_CONTRACT_SCHEMA_TOKEN = schema_token(
     DETECTOR_CONTRACT_SCHEMA_NAME,

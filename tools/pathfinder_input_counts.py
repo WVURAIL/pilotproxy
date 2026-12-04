@@ -6,7 +6,7 @@
 
 The bad-input mask changes as feeds are flagged, so the good-input count of each pilot channel and the
 control is a time series. This reads it once from the visibility files (only their small bad_feed_mask
-group), writes it to an .npz for calibration_length.py --input-counts, and prints each channel's range
+group), writes it to an .npz, and prints each channel's range
 and every change with its UTC time. Default frequencies: the Pathfinder pilots and control (2531, 2715,
 2869, 3115).
 """

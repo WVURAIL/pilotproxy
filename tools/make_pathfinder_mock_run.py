@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Write synthetic Pathfinder recv files (dtv_fine_powers and dtv_mask) in calibration-mode layout, for
-rehearsing the processing chain (process-run, calibration_length.py, the checks) without the telescope.
+rehearsing the run checks without the telescope.
 
     make_pathfinder_mock_run.py OUT_DIR [--windows 84] [--burst-blocks 100 800] [--gzip]
         [--gap FIRST COUNT [--reset-seq]]

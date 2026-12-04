@@ -5,6 +5,19 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- Fixed words replace threshold calibration. `pilot-proxy fixed-words` writes each channel's word from the
+  residual tolerance, the coupling and the detector geometry (`fixed_word.py`), with `r_c` and the null level
+  from the channelizer model and the weights, and `bind-fixed-words` binds a word table into an exported
+  bundle with the `mask_qualification` record Kotekan reads. Removed: `calibrate-bundle`, `test-bundle`,
+  `qualify-bundle`, `plan-run`, `process-run`, `run-scores`, `compile-operating-policy`,
+  `validate-operating-policy`, `characterize score-cache`, the default word (control quantile, false
+  discovery rate, night), the threshold rule, the power-limit word and the fixed-word outcome, with their
+  tools, tests and docs. Bundles already qualified, such as the Pathfinder's, still validate. The run readers
+  of `run-spectrogram` and the input counts move to `run_readers.py`. Calibration on data is future work.
+- Archive frame-power measurement removed: `characterize` (archive, histogram-frames, fine-histogram-frames),
+  `chime-plot`, `validate-products`, the per-pilot product readers and contract, the archive health gate,
+  the era and block code, `tools/audit_per_pilot.py` and the product docs. The detector, its synthetic
+  validation, capture replay and the live-run checks stay.
 - FDR default word follow-ups: with `--night`, a channel whose captures record no frame time uses all its frames
   (`frames_used` `all (no frame time)`, with a warning) instead of stopping the calibration; a channel with no night
   or no decided frames says so in `word_source`; saturated frames are left out of the control null and the channel's

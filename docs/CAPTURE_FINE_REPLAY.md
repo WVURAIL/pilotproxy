@@ -14,7 +14,7 @@ replay recomputes the pair with `fine_stat_v3` and requires the recorded pair
 to match it bit for bit. It requires the recorded mask row to be 0. It also
 exports `expected_decision`, the decision that `DtvRfiMask` makes from the
 reference pair at the word the stage applies (`v3_word`: the power-limit word
-where calibration wrote one, and the default word otherwise). `masks_from_stat`
+where an older bundle carries one, and `cfar_multiplier_q16` otherwise). `masks_from_stat`
 computes it: 1 rejects and 0 keeps, and a frame with `d_rho = 0` is rejected.
 The permanent-mask list and the mask switch of `DtvRfiMask` are not part of it.
 `DtvRfiMask` writes its decision only into the combined RFI mask, which the
@@ -64,13 +64,13 @@ point. In the example, the saved products come from the CPU reference, and the
 binary and configuration evidence is labeled synthetic. Exact arithmetic and
 the refusal paths are checked by the component tests.
 
-`--decision-version fine_decision_v3` calibrates the bound channel for fine
-decision v3 and also writes `stat.raw`. The bundle has a default word of
+`--decision-version fine_decision_v3` binds the channel for fine decision v3
+and also writes `stat.raw`. The synthetic bundle has a word of
 393216 (6.0 in Q16) and a power-limit word of 278528 (4.25), and the stage
 applies the power-limit word. At that word the random block is flagged, and
 its recorded mask is 0. The zero block has `d_rho = 0`, so its row is invalid
 and its `expected_decision` is 1. With `--valid-only`, the second random block
-is kept. The default word keeps both random blocks.
+is kept. The word of 6.0 keeps both random blocks.
 
 ## Supported capture format
 

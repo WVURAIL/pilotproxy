@@ -177,22 +177,6 @@ def _add_optional_arg(
         argv.extend([flag, str(value)])
 
 
-def _cmd_chime_plot(args: argparse.Namespace) -> None:
-    argv = ["--run-dir", str(args.run_dir)]
-    if args.clean_figures:
-        argv.append("--clean-figures")
-    _run_module("pilot_proxy.chime.plots", argv)
-
-
-def _cmd_validate_products(args: argparse.Namespace) -> None:
-    argv = [
-        "--run-dir",
-        str(args.run_dir),
-    ]
-    _add_optional_arg(argv, "--output-json", args.output_json)
-    _run_module("pilot_proxy.chime.validate_products", argv)
-
-
 def _cmd_check_layout(args: argparse.Namespace) -> None:
     profile = (
         load_receiver_profile(args.receiver_profile)
@@ -400,26 +384,6 @@ def _cmd_list_channels(args: argparse.Namespace) -> None:
             f"{bool(adaptive_reference_placement)}"
         )
     _print_adaptive_reference_diagnostics(layouts)
-
-
-# Steps of the characterize group. Each step is a module with its own
-# ``main(argv)``, and the group passes the remaining arguments to it.
-CHARACTERIZE_STEPS = {
-    "archive": "pilot_proxy.characterization.run",
-    "histogram-frames": "pilot_proxy.characterization.histogram_frames",
-    "fine-histogram-frames": "pilot_proxy.detectors.narrowband_marker.fine_histogram_frames",
-}
-
-
-def _cmd_step(steps: dict[str, str]):
-    def run(args: argparse.Namespace) -> None:
-        import importlib
-
-        module = importlib.import_module(steps[args.step])
-        status = module.main(list(args.step_args))
-        if status:
-            raise SystemExit(status)
-    return run
 
 
 def _print_adaptive_reference_diagnostics(
@@ -868,42 +832,6 @@ def build_parser() -> argparse.ArgumentParser:
     )
     validate_capture.add_argument("--replay-dir", type=Path, required=True)
     validate_capture.set_defaults(func=_cmd_validate_fine_capture_replay)
-
-    chime_plot = _add_command(
-        "chime-plot",
-        "Regenerate the diagnostic figures for a completed CHIME run "
-        "directory.",
-    )
-    chime_plot.add_argument("--run-dir", type=Path, required=True,
-                            help="CHIME run directory.")
-    chime_plot.add_argument(
-        "--clean-figures",
-        action="store_true",
-        help="Delete known CHIME figures before regenerating plots.",
-    )
-    chime_plot.set_defaults(func=_cmd_chime_plot)
-
-    validate_products = _add_command(
-        "validate-products",
-        "Validate a CHIME run directory's products against the current product "
-        "schema.",
-    )
-    validate_products.add_argument("--run-dir", type=Path, required=True,
-                                   help="CHIME run directory.")
-    validate_products.add_argument("--output-json", type=Path, default=None,
-                                   help="Also write the validation report as "
-                                        "JSON.")
-    validate_products.set_defaults(func=_cmd_validate_products)
-
-    characterize = _add_command(
-        "characterize",
-        "Archive characterization: the release the frame exports are keyed to (archive), "
-        "the frame exports and the score cache.",
-    )
-    characterize.add_argument("step", choices=sorted(CHARACTERIZE_STEPS))
-    characterize.add_argument("step_args", nargs=argparse.REMAINDER,
-                              help="arguments of the step (see pilot-proxy characterize STEP --help)")
-    characterize.set_defaults(func=_cmd_step(CHARACTERIZE_STEPS))
 
     return parser
 

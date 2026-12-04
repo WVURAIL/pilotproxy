@@ -108,9 +108,7 @@ commissioning follows [OPERATOR_HANDOFF.md](OPERATOR_HANDOFF.md).
 ## The deployed decision is the fine designated-set CFAR in the kernel
 
 The archive products were made with the fine decision inactive. A band applies
-it only through a compiled operating policy
-(`pilot-proxy compile-operating-policy`, `docs/CHANNEL_OPERATING_POLICY.md`),
-which carries the threshold words.
+it only through a runtime bundle whose channels carry their words.
 
 The fine front end replaces the logic after the dot product. Instead of
 squaring the dot product of each window and summing incoherently over all rows,
@@ -139,8 +137,7 @@ first three scanned channels.
 
 Here, the null is a transmitter-off epoch inferred from the archive (the ch35
 off state), and it is not a verified signal-free population. A false-alarm
-limit for deployment is set only on the verified, null-like population of the
-band itself.
+limit for deployment is not set from it.
 
 On the same frames, the fine designated set reaches Pd ~ 0.99 on all three
 channels at a measured Pfa of 0.091, with the crude +/-2-bin set and an
@@ -197,11 +194,7 @@ bin), because `F2[b] = 2 S_t[b] / (S_l[b] + S_u[b])` is reproduced from them
 exactly.
 
 The archive fixes the rank at the median of the intended bulk (`rho = 63`,
-zero-based `cfar_rank = 62`, and 60 and 53 on channels 20 and 34) and takes
-the threshold-rule word of each channel as its multiplier (see "The recorded
-threshold is bundle data" below). The deployment compiler carries those words,
-together with the permanent mask of the channels the rule does not deploy,
-into the runtime policy ([CHANNEL_OPERATING_POLICY.md](CHANNEL_OPERATING_POLICY.md)).
+zero-based `cfar_rank = 62`, and 60 and 53 on channels 20 and 34).
 The operating point (anchor, width, bulk mask, rank, and multiplier) is
 runtime-bundle data with provenance, held in the `fine_calibration` block. That
 block is exported as `pending_campaign` or `calibrated`, and the bundle
@@ -253,81 +246,11 @@ counterpart. The GPU pair and this test agree with the Python reference at
 every keep boundary (`tests/kernel/test_fine_stat_gpu.py`).
 
 The threshold belongs to the consumer because the backends tolerate different
-residuals. N2 needs the strict word that the power-limit test sets, and the FRB
-and baseband backends would lose good data at it. A v3 bundle carries the
-default word `cfar_multiplier_q16` for a backend with no word of its own, and `power_limit_multiplier_q16` where the power-limit test
-set one. Kotekan's `DtvRfiMask` applies the power-limit word, or the default
-word when there is none. A backend can set its own word from its own residual
-analysis.
-
-The v3 default word is set against the control, not by the knee of a
-channel's own kept fraction. By default (`default_word.rule` `fdr`) it is the
-dissertation's rule: the smallest word of the channel at which the false
-discovery rate `E_0,c(eta) / E_c(eta)` is at most 1% (`default_word.fdr_level`),
-`E_c` the share of the channel's frames above `eta` and `E_0,c` the share of
-control frames above `eta / lambda_c`, empirical while 20 control frames lie
-above and a generalized Pareto tail (fitted above the control's 98th
-percentile, `false_discovery.py`) beyond. A clean channel, where no word
-qualifies, and the control get the word `2^64 - 1`, which masks nothing beyond
-the frames with `d_rho = 0` or a word above it. Applied to the archive score
-cache, the rule gives the dissertation's `default_words.json` words on all 23
-channels (a check of the rule, not of `calibrate-bundle` end to end). The rest of this section describes the earlier rule,
-`default_word.rule` `control_quantile`, a CFAR word set on the control, which the
-Pathfinder runs of November 2026 used; the night option and the scale apply to
-both rules. With the plan block `default_word.night` (a site's
-latitude and east longitude; `--night` of `plan-run` and `process-run`), the
-quantile reads only the control frames recorded with the Sun below the horizon
-there, as CHIME's 21 cm analyses use the data. In the day the Sun is common to
-every input, its fluctuations add coherently in the summed fine powers, and the
-whole null of the control moves up: on the CHIME archive the all-frame 99th
-percentile is 1.716, set by the Sun's transits, and the night one 1.133, which
-the dissertation takes. The power-limit corrections still read every control
-frame, and `test-bundle` tests the night frames of its control. On the
-Pathfinder, Taurus A transits near local midnight in November and raises the
-night false alarms too, so a calibration of whole sidereal days covers it. `calibrate-bundle` takes the 99th percentile
-(`null_quantile`) of the control's exact keep words and scales it to each
-channel's null level, `mu_0,c g_c / (mu_0,37 g_37)`, rounded up to Q16.
-`mu_0 = 2 |w_t|^2 / (|w_lo|^2 + |w_up|^2)` comes from the stored weights and
-`g = 1 + o/C`, the passband factor of the line-free offset `o` at the pilot, from
-the plan's `default_word.passband_factor` (1 where not given; it moves the
-archive words by under 2%). The word then means a fixed share of pilot-free
-frames masked, and it needs no captures of the channel, so every channel of a
-first bundle gets it. On the archive this reproduces the dissertation's v3
-default words of its all-frame rule (`default_words_v3.json`). Bundles of v1 and v2 keep the
-knee and floor. The power-limit test reads the control at the same scale: a control
-frame counts as kept at the channel word `u` when its keep word is at most
-`floor(u / lambda_c)`, so its selection shift and the default word map the control onto
-the channel the same way. As in the dissertation, only the control frames that the
-decision decides enter, and a word at which the control keeps no frame has no measured
-shift, so its error is infinite and it cannot pass. Its excess is the frame-level ratio `e = F / mu_0 - 1`, the
-products' normalized pilot excess, with each channel and the control at the null level
-of its own weights. For a time it divided by `T_rho`, a median of the bin ratios away
-from the pilot (±32, then ±96 fine bins), as the dissertation did. The dissertation
-returned to the ratio on 2026-11-22: under the measured coupling, the median at ±32,
-±64 and ±96 left 9, 9 and 8 channels usable, against 9 for the ratio, so the median's
-window, the bias that the pilot's skirt gives it and its setting bought nothing. The decision itself
-still divides by `d_rho` over all 128 even bins.
-
-The power-limit plan has no defaults for `curvature` and `margin`. The offset
-difference is negative where the ratio's passband offset is lower at the pilot than at
-the control position, and where an estimate clips at zero only the error terms remain,
-so a plan that left them out would read those channels low, toward a pass. On the
-archive, a plan without them would pass channels 21, 29 and 32 under the worst case
-(least ratios 0.31, 0.14 and 0.21, against 4.2, 7.7 and 4.9; their offset differences
-are -2.6e-5, -1.5e-5 and -3.0e-5 in shelf units). With the dissertation's offset
-differences and its route term as the margin, `calibrate-bundle` reproduces the
-dissertation's worst-case test to 1e-13 on every word of channels 14 to 36
-(`docs/evidence/bao_word_crosscheck_2026-11-22`).
-
-Until 2026-11-23 the test had no pilot passband factor `r_c`, which the dissertation
-divides the corrected estimate and its margin by, so it read every ratio low by the
-factor `r_c^2` (0.28 on channel 21). The plan now gives `pilot_passband` for every
-channel, with no default for the same reason as `curvature`: `r_c` is below 1 on most
-channels. The figures above predate `r_c`. With it, on the dissertation's records, a
-plan without `curvature` and `margin` would pass channels 29 and 32 (least ratios 0.19
-and 0.59, against 10.5 and 13.6), and channel 21 reads 1.14. The dissertation's
-`scripts/check_bao_agreement.py` compares `limit_test` with its test on every channel
-and the control.
+residuals. N2 needs the strict word that the BAO forecast sets, and the FRB and
+baseband backends would lose good data at it. A v3 bundle carries the word
+`cfar_multiplier_q16`. Kotekan's `DtvRfiMask` applies it, or
+`power_limit_multiplier_q16` where an older bundle carries one. A backend can
+set its own word from its own residual analysis.
 
 On an RTX 5000 Ada at 2048 inputs, the v3 entry, searching every bin, takes 7%
 less time than the v2 mask for one channel and 0.5% less for 16 channels in one
@@ -339,6 +262,23 @@ kernel, so one channel runs the batched kernel at batch 1. Its output is unchang
 on the same GPU its times are within the run-to-run spread of 4.2.0: over four idle runs
 of each, 0.41 against 0.40 ms for one channel, 6.11 against 6.04 ms for 16 in sequence
 and 4.58 against 4.48 ms for 16 in one call, a path this change does not touch.
+
+## The word is fixed from the instrument and the forecast
+
+Each channel's word is computed from the checked power limit of the BAO
+forecast, the coupling, the pilot passband factor of the channelizer model,
+the null level of the weights and the detector geometry (`fixed_word.py`,
+[FIXED_WORD.md](FIXED_WORD.md)). No word is set from measured frame powers or
+captures. `bind-fixed-words` binds the words into a bundle. This replaces the
+earlier words calibrated on recorded data and the earlier control-scaled
+thresholds. Setting a word from data recorded on the telescope is future work.
+
+The outcome at these words was read on the CHIME archive by a check that has
+since been removed (pilotproxy 63e2e27). On the whole era 8 channels passed
+within a 10-year budget, and 6 (16, 19, 21, 23, 25 and 32) at the 84% coupling
+bound. None passed on the last 12 months, because the faint DTV level rose. A
+fixed word bounds the pilot of each kept frame, not the mean of the kept
+frames. A guard against that drift is future work.
 
 ## The source stamp is memoized per process
 
@@ -383,7 +323,7 @@ Product schema v6 and detector contract revision 2
 definition. The schema v5 products of record store row-domain powers, but they
 also store `fine_power_u64` for every frame, so readers form the v6 frame
 powers from it and ignore the stored row-domain powers. We find that
-re-deriving the threshold-rule decisions of record in this way changes no word,
+re-deriving the archive's threshold decisions of record in this way changes no word,
 outcome, or reason. `r_hi` moves by at most `1.6e-5` relative on channels 14 to
 36 and `6.1e-5` on the channel 37 control. Over the 770474 archive frames, the
 sign of the excess, and with it `reject_mask`, changes on 50 frames (18 of the
@@ -391,14 +331,15 @@ sign of the excess, and with it `reject_mask`, changes on 50 frames (18 of the
 
 ## The v1 and v2 search is 65 bins
 
-For fine decisions v1 and v2, `calibrate-bundle` writes a designated half-width
-of 32, so 65 designated bins (±381 Hz about the anchor). Every bundle
-installed in Kotekan uses it, and on 2026-11-22 all of them are v1. Fine
+The fine decision v1 and v2 bundles installed in Kotekan carry a designated
+half-width of 32, which gives 65 designated bins (±381 Hz about the anchor).
+On 2026-11-22 all installed bundles are v1. PilotProxy no longer writes v1 or
+v2 words. Fine
 decision v3 searches all 256 fine bins (see "Fine decision v3
 publishes the statistic, and each consumer decides" above). The ±2-bin set
 quoted above, and `FINE_CALIBRATION_DEFAULT_HALF_WIDTH = 2` in
 `runtime_bundle.py`, belong to the archive characterization and to the
-placeholder block of an uncalibrated export. Calibration replaces that block.
+placeholder block of an uncalibrated export.
 
 On the reserved captures of 19 September 2026, a copy of the channel 32 pilot
 lay 238 Hz from nominal, outside the five-bin search, and the frames that search
@@ -415,8 +356,9 @@ open tasks:
 - tone catalog and intermodulation classification;
 - LimeSDR loopback;
 - a `K = 256` implementation;
-- a common-mode power veto; and
-- threshold fitting from CANFAR-measured means.
+- a common-mode power veto;
+- threshold fitting from CANFAR-measured means; and
+- setting each channel's word from data recorded on the telescope.
 
 Offline studies can test alternative thresholds after the scan. Such a study
 leaves the shipped real-data mask unchanged and adds no production mode, so

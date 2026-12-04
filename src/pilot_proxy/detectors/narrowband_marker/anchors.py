@@ -35,7 +35,7 @@ from typing import Sequence
 
 import numpy as np
 
-from pilot_proxy.products.reader import FINE_BINS
+from pilot_proxy.fine_decision import FINE_BINS
 
 WINDOW_HALF_WIDTH = 30
 DESIGNATED_HALF_WIDTH = 2

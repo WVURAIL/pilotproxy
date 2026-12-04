@@ -5,6 +5,13 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- Fixed words bound the mean square of the kept shelf for the second test: the word is the largest integer
+  `u` whose mean bound is within the steady shelf `x_s` and whose mean-square bound
+  (`kept_shelf_bound(power=2)`) is within `x_2^2`. Word tables are schema `pilotproxy-fixed-word-v6`:
+  `kept_mean_square_bound`, `rms_bound_over_second`, `mean_square_reference_shelf` and `set_by` are added,
+  and `reference_over_steady` replaces `reference_over_tolerated`. The inputs builder checks each phase call
+  against the new threshold `s <= floor / 0.886` (`T_CALL`), which makes 15, 20 and 22 mixed. The CHIME words
+  equal the dissertation proposal's analytic words.
 - Fixed words use the coupling rule: from the phase call and capture count `N` over all captures
   (`coupling/phase_call.json`), a noise-like channel has `f_c = f_n = 1/N` and a mixed or coherent one
   `f_c = 1`, with `f_n = 1/N` and the remainder `f_s = 1 - 1/N`. `tools/build_fixed_word_inputs.py` writes

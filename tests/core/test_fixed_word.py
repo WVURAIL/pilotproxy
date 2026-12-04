@@ -254,3 +254,56 @@ def test_coupling_rule_of_the_inputs_builder():
         builder.coupling_rule(0, "mixed", "noise")
     with pytest.raises(ValueError):
         builder.coupling_rule(20, "unknown", "noise")
+
+
+def _square(word, tolerated, budget=10.0):
+    return kept_shelf_bound(word, tolerated, null_level=1.0, budget_years=budget, power=2, **GEOMETRY)["bound"]
+
+
+def test_noise_test_word_bounds_the_mean_square_and_the_next_word_fails():
+    word = _word(second_test=dict(LOOSE, growth_per_power=1.0e10))
+    steady, second = word["steady_tolerated_shelf"], word["second_tolerated_shelf"]
+    assert word["binding_test"] == "noise" and second < steady
+    u = word["word_q16"]
+    assert _bound(u, steady) <= steady and _square(u, second) <= second**2
+    assert word["kept_mean_square_bound"] == _square(u, second)
+    assert word["rms_bound_over_second"] == pytest.approx(math.sqrt(_square(u, second)) / second) and \
+        word["rms_bound_over_second"] <= 1
+    mean_fails, square_fails = _bound(u + 1, steady) > steady, _square(u + 1, second) > second**2
+    assert mean_fails or square_fails
+    assert word["set_by"] == ("mean" if mean_fails else "mean square")
+
+
+def test_steady_only_words_have_no_mean_square_bound():
+    word = _word(coupling=1.0, second_test=None)
+    assert word["set_by"] == "mean" and word["kept_mean_square_bound"] is None
+    assert word["second_tolerated_shelf"] is None
+
+
+def test_kept_shelf_bound_refuses_other_powers():
+    with pytest.raises(ValueError, match="power"):
+        kept_shelf_bound(78000, 2.67e-5, null_level=1.0, power=3, **GEOMETRY)
+
+
+def test_mean_square_sets_channels_16_and_29_at_their_mean_words():
+    # dissertation proposal: 16 and 29 are set by the mean-square bound at the same integers as before
+    table = words_from_inputs(PROJECT_INPUTS, inputs=INPUTS)["channels"]
+    assert {c: (table[c]["word_q16"], table[c]["set_by"]) for c in (16, 29)} == {
+        16: (71261, "mean square"), 29: (71592, "mean square")}
+    assert all(r["kept_shelf_bound"] <= r["steady_tolerated_shelf"] for r in table.values())
+    assert all(r["kept_mean_square_bound"] <= r["second_tolerated_shelf"] ** 2 for r in table.values())
+
+
+def test_phase_call_threshold_of_the_inputs_builder():
+    spec = importlib.util.spec_from_file_location("build_fixed_word_inputs_call",
+                                                  PROJECT_INPUTS.parents[2] / "tools/build_fixed_word_inputs.py")
+    builder = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(builder)
+    assert builder.T_CALL == pytest.approx(1 / 0.886)
+    floor = 0.886 / math.sqrt(23)  # unit phasors: noise-like up to s = 1/sqrt(N)
+    assert builder.phase_call(1.128 * floor, floor) == "noise-like"  # channel 34
+    assert builder.phase_call(1.153 * floor, floor) == "mixed"  # channel 15
+    assert builder.phase_call(0.71, 0.2) == "coherent"
+    coupling = json.loads((PROJECT_INPUTS / "coupling.json").read_text())["channels"]
+    assert {c: coupling[c]["class"] for c in ("15", "20", "22", "34")} == {
+        "15": "mixed", "20": "mixed", "22": "mixed", "34": "noise-like"}

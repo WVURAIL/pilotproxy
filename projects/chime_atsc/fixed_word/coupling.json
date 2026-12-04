@@ -3,7 +3,7 @@
  "provenance": {
   "records": "dissertation-proposal/data/assembly",
   "sha256": {
-   "coupling/phase_call.json": "10e0512d9eaa772f5afa1f2bf43da6b439030bab71300949e34bd039d405a90e",
+   "coupling/phase_call.json": "7584e4ba36ddf5bbdee7c60501f1964ca417882b8ecfaa2c27aaa92a7cd61856",
    "pilot_passband.json": "ea4b1e99c7d8fde957301d9dc2b0aa9a04790d1c7c6419ea3abcf81c420690e9",
    "model_thresholds.json": "a3f63a11e05f40a847a0eb514eb21bc348db677423cf037def443a185bd462b7",
    "coupling/noise_budget.json": "e9fceb4c867b6378416abbd2a09d09b87d2c68f071ff85b8bb1640ccdbeaecb6",
@@ -21,12 +21,12 @@
    "class": "noise-like"
   },
   "15": {
-   "coupling": 0.02564102564102564,
+   "coupling": 1.0,
    "noise_fraction": 0.02564102564102564,
    "captures": 39,
    "temporal_factor": 0.16355331331333925,
    "temporal_floor": 0.1418735442713072,
-   "class": "noise-like"
+   "class": "mixed"
   },
   "16": {
    "coupling": 0.02857142857142857,
@@ -38,36 +38,36 @@
   },
   "17": {
    "coupling": 1.0,
-   "noise_fraction": 0.030303030303030304,
-   "steady_fraction": 0.9696969696969697,
-   "captures": 33,
-   "temporal_factor": 0.6273005785165924,
-   "temporal_floor": 0.15423280317674828,
+   "noise_fraction": 0.029411764705882353,
+   "steady_fraction": 0.9705882352941176,
+   "captures": 34,
+   "temporal_factor": 0.612923756079264,
+   "temporal_floor": 0.15194774643626283,
    "class": "mixed"
   },
   "18": {
-   "coupling": 0.06666666666666667,
-   "noise_fraction": 0.06666666666666667,
-   "captures": 15,
-   "temporal_factor": 0.22544133460394608,
-   "temporal_floor": 0.22876421631598476,
+   "coupling": 0.0625,
+   "noise_fraction": 0.0625,
+   "captures": 16,
+   "temporal_factor": 0.22102076999997988,
+   "temporal_floor": 0.2215,
    "class": "noise-like"
   },
   "19": {
    "coupling": 1.0,
-   "noise_fraction": 0.021739130434782608,
-   "captures": 46,
-   "temporal_factor": 0.606077966303843,
-   "temporal_floor": 0.13063357315323887,
+   "noise_fraction": 0.014285714285714285,
+   "captures": 70,
+   "temporal_factor": 0.5800784886100314,
+   "temporal_floor": 0.10589725478702727,
    "class": "mixed"
   },
   "20": {
-   "coupling": 0.047619047619047616,
-   "noise_fraction": 0.047619047619047616,
-   "captures": 21,
-   "temporal_factor": 0.25474079392348903,
-   "temporal_floor": 0.19334105074908925,
-   "class": "noise-like"
+   "coupling": 1.0,
+   "noise_fraction": 0.045454545454545456,
+   "captures": 22,
+   "temporal_factor": 0.24511129822576364,
+   "temporal_floor": 0.18889583469107085,
+   "class": "mixed"
   },
   "21": {
    "coupling": 0.029411764705882353,
@@ -78,12 +78,12 @@
    "class": "noise-like"
   },
   "22": {
-   "coupling": 0.02631578947368421,
+   "coupling": 1.0,
    "noise_fraction": 0.02631578947368421,
    "captures": 38,
    "temporal_factor": 0.2824755538504959,
    "temporal_floor": 0.1437281791218556,
-   "class": "noise-like"
+   "class": "mixed"
   },
   "23": {
    "coupling": 0.029411764705882353,
@@ -119,11 +119,11 @@
    "class": "noise-like"
   },
   "27": {
-   "coupling": 0.07142857142857142,
-   "noise_fraction": 0.07142857142857142,
-   "captures": 14,
-   "temporal_factor": 0.23923269273719747,
-   "temporal_floor": 0.23679346033440798,
+   "coupling": 0.06666666666666667,
+   "noise_fraction": 0.06666666666666667,
+   "captures": 15,
+   "temporal_factor": 0.23127375892939056,
+   "temporal_floor": 0.22876421631598476,
    "class": "noise-like"
   },
   "28": {
@@ -171,11 +171,11 @@
   },
   "33": {
    "coupling": 1.0,
-   "noise_fraction": 0.07142857142857142,
-   "steady_fraction": 0.9285714285714286,
-   "captures": 14,
-   "temporal_factor": 0.8017142372439681,
-   "temporal_floor": 0.23679346033440798,
+   "noise_fraction": 0.06666666666666667,
+   "steady_fraction": 0.9333333333333333,
+   "captures": 15,
+   "temporal_factor": 0.7458720729561883,
+   "temporal_floor": 0.22876421631598476,
    "class": "coherent"
   },
   "34": {
@@ -188,11 +188,11 @@
   },
   "35": {
    "coupling": 1.0,
-   "noise_fraction": 0.029411764705882353,
-   "steady_fraction": 0.9705882352941176,
-   "captures": 34,
-   "temporal_factor": 0.4997081752209921,
-   "temporal_floor": 0.15194774643626283,
+   "noise_fraction": 0.02857142857142857,
+   "steady_fraction": 0.9714285714285714,
+   "captures": 35,
+   "temporal_factor": 0.4856044528352317,
+   "temporal_floor": 0.14976133393789315,
    "class": "mixed"
   },
   "36": {

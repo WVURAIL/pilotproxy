@@ -97,7 +97,8 @@ before deployment.
 - A metric for Pathfinder packet drops when the capture has no prefetched frame (a TODO at
   `lib/dpdk/crs16BoardCaptureWorker.hpp:406` on `develop`).
 - A masked deployment. The detector has run with the mask and recording switched on one Pathfinder
-  node, and calibrated thresholds await a 48 h recorded run.
+  node. Each CHIME word is fixed from the instrument and the forecast (PilotProxy
+  `docs/FIXED_WORD.md`), and runs with them start detect-only.
 
 "Node" below means one GPU pipeline: its own capture, voltage ring, correlators, accumulator and
 decision frames. A Pathfinder host runs two, one per NUMA half, in one process; the CHIME upgrade
@@ -190,8 +191,8 @@ forwarding, its map and `ABSENT`; under multicast the receivers take over `ABSEN
   A bin in `P` is `MASKED` and rejected on every node, whatever its channel. A channel whose pilot
   bin is in `P` is **masked outright**: the detector does not evaluate it, it is left out of the
   relayed set, and every bin of it is `MASKED` and rejected at once, with no publisher expected and
-  no relay alarm. This is how operators mask a channel that has no certified word, and a channel
-  pending calibration must be handled this way, as the detector requires. The detector stops when
+  no relay alarm. This is how operators mask a channel whose fixed word they do not bind, and a
+  `pending_campaign` channel must be handled this way, as the detector requires. The detector stops when
   `permanent_mask_freq_ids` names a bin it does not hold (`cudaPilotProxyDetector.cpp:953-956` at
   the #1924 head cbe3e5144), so each node's list is `P` restricted to its own bins, and the receiver
   refuses to start when the two disagree.
@@ -416,10 +417,10 @@ rejected message, which is used only to choose `ID_MISMATCH` at resolution. The 
   where `K = 1` when `pilotproxy_v3_keep(n_peak, d_rho, u)` returns 1, and 0 when it returns 0. It
   returns -1 for `d_rho = 0`: the pair has no decision, and the code is `NO_DECISION`. `u` is the
   word of channel `c` in the node's bundle, the N2 word: `power_limit_multiplier_q16` where
-  calibration wrote one, else `cfar_multiplier_q16`, as `DtvRfiMask` takes it. The bundle hash
+  an older bundle carries one, else `cfar_multiplier_q16`, as `DtvRfiMask` takes it. The bundle hash
   (Section 3.1) makes `u` the same on every node. `id` is the bin's `coarse_freq`, `P` the
   permanent list (Section 3.1) and `k_Pi` the missing-record policy, a deployment input that defaults to 0, which rejects. The untested pair
-  counts as missing, since the pilot node did not test that frame. A bundle with a calibrated
+  counts as missing, since the pilot node did not test that frame. A bundle with a bound
   channel of fine decision v1 or v2 is refused at startup: its detector publishes no pair. This is
   the receiver of Appendix G of the dissertation. A bin that straddles two channels takes the
   records of both, and its keep bit is the AND of the two, each with its own policy. Its code is that

@@ -110,12 +110,12 @@ def bundle_roles(pilot_profiles: dict, permanent: frozenset[int] = frozenset()) 
     """Roles of the channels of a fine_decision_v3 bundle under the cluster-wide permanent list P.
 
     A channel whose pilot bin is in P is masked outright: its detector is not evaluated, and every bin of
-    the channel is rejected on every node. Every other calibrated channel but the control is relayed, at
-    the word N2 applies: power_limit_multiplier_q16 where calibration wrote one, and cfar_multiplier_q16
-    otherwise, as in Kotekan's DtvRfiMask. The detector binds a pilot of status calibrated or control
-    whose receiver_channel_id is not in P, so the control is bound but not relayed. A channel pending
-    calibration must have its pilot in P, as the detector requires, and a calibrated channel of an older
-    decision version is refused, since its detector publishes no pair. A bundle the detector refuses is
+    the channel is rejected on every node. Every other bound channel (status calibrated) but the control is
+    relayed, at the word N2 applies: power_limit_multiplier_q16 where an older bundle carries one, and
+    cfar_multiplier_q16 otherwise, as in Kotekan's DtvRfiMask. The detector binds a pilot of status
+    calibrated or control whose receiver_channel_id is not in P, so the control is bound but not relayed.
+    A pending_campaign channel must have its pilot in P, as the detector requires, and a bound channel of
+    an older decision version is refused, since its detector publishes no pair. A bundle the detector refuses is
     refused too: a channel outside 14 to 37, a physical_channel or receiver_channel_id given twice, or a
     control other than channel 37.
     """

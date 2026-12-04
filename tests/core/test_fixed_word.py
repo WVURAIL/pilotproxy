@@ -1,7 +1,9 @@
 """The fixed operating word: tolerance, coupling and detector geometry, with no captures."""
+import json
 import math
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from pilot_proxy import channel_table
@@ -9,13 +11,12 @@ from pilot_proxy.fixed_word import (
     Q16,
     WIDTH_FACTOR,
     WORST_SCALLOP,
-    _word_at,
     bin_excess,
-    design_shelf,
     fixed_word,
     fixed_words,
     keep_probability,
-    leakage,
+    kept_shelf_bound,
+    loosest_word,
     noise_flag_rate,
     second_test_shelf,
     tolerated_shelf,
@@ -77,18 +78,13 @@ def test_word_at_measured_coupling_clears_the_noise():
     measured = _word()
     assert measured["noise_flag_rate"] < 1e-6
     assert 1.1 < measured["eta"] < 1.3
-    assert measured["word_q16"] == math.floor(measured["null_level"] * measured["eta_over_null"] * Q16)
+    assert measured["eta"] == measured["word_q16"] / Q16
+    assert measured["eta_over_null"] == measured["word_q16"] / (measured["null_level"] * Q16)
 
 
 def test_word_falls_as_coupling_rises():
     words = [_word(coupling=f)["word_q16"] for f in (0.005, 0.011, 0.05, 0.2, 1.0)]
     assert words == sorted(words, reverse=True) and len(set(words)) == len(words)
-
-
-def test_margin_and_detection_probability_lower_the_word():
-    base = _word()["word_q16"]
-    assert _word(margin_db=1.0)["word_q16"] < base
-    assert _word(detection_probability=0.99)["word_q16"] < base
 
 
 def test_noise_test_binds_when_it_tolerates_less():
@@ -130,7 +126,8 @@ def test_invalid_second_tests_are_refused(change):
 
 
 def test_null_level_scales_the_word():
-    assert _word(null_level=1.007)["word_q16"] == math.floor(1.007 * _word()["eta_over_null"] * Q16)
+    # the bound acts on eta / null, so the word scales with the null to within the integer step
+    assert _word(null_level=1.007)["word_q16"] == pytest.approx(1.007 * _word()["word_q16"], abs=2)
 
 
 def test_noise_flag_rate_is_one_percent_near_the_model_quantile():
@@ -141,9 +138,8 @@ def test_noise_flag_rate_is_one_percent_near_the_model_quantile():
 
 
 @pytest.mark.parametrize("change", [dict(coupling=1.5), dict(coupling=0.0), dict(pilot_passband=-1.0),
-                                    dict(power_limit=float("nan")), dict(detection_probability=0.3),
-                                    dict(margin_db=-1.0), dict(null_level=0.0), dict(budget_years=0.0),
-                                    dict(width_factor=0.9)])
+                                    dict(power_limit=float("nan")), dict(null_level=0.0),
+                                    dict(budget_years=0.0), dict(width_factor=0.9)])
 def test_invalid_inputs_are_refused(change):
     with pytest.raises(ValueError):
         _word(**change)
@@ -173,57 +169,64 @@ def test_every_channel_needs_a_complete_second_test():
 
 
 GEOMETRY = dict(pilot_passband=R_32, shelf_scale=SHELF_SCALE, inputs=INPUTS)
-WORD = dict(GEOMETRY, null_level=1.0, windows=128, scallop=WORST_SCALLOP, detection_probability=0.9,
-            width_factor=WIDTH_FACTOR)
 
 
-def _kept_bound(design, budget=10.0):
-    word = _word_at(design, **WORD)[0]
-    return design + budget * leakage(design, eta_over_null=word / Q16, **GEOMETRY)[0]
+def _bound(word, tolerated, budget=10.0):
+    return kept_shelf_bound(word, tolerated, null_level=1.0, budget_years=budget, **GEOMETRY)["bound"]
 
 
-def test_design_shelf_is_the_root_of_the_leakage_bound():
-    target = _word()["tolerated_shelf"]
-    design = design_shelf(target, **WORD)
-    assert design < target
-    assert _kept_bound(design) <= target < _kept_bound(design * (1 + 1e-9))
-
-
-def test_design_shelf_is_monotonic_in_the_target_and_the_budget():
-    targets = [1e-5, 2e-5, 2.67e-5, 4e-5, 8e-5]
-    designs = [design_shelf(x, **WORD) for x in targets]
-    assert designs == sorted(designs) and all(d <= x for d, x in zip(designs, targets))
-    budgets = [1.0, 3.0, 10.0, 30.0]
-    designs = [design_shelf(2.67e-5, budget_years=b, **WORD) for b in budgets]
-    assert designs == sorted(designs, reverse=True) and len(set(designs)) == len(designs)
-
-
-def test_word_bounds_the_kept_shelf_at_the_tolerated_shelf():
+def test_loosest_word_is_the_largest_safe_word():
     word = _word()
-    assert word["design_shelf"] <= word["tolerated_shelf"]
-    assert word["kept_shelf_bound"] == pytest.approx(word["tolerated_shelf"], rel=1e-9)
-    assert word["kept_shelf_bound"] <= word["tolerated_shelf"] * (1 + 1e-12)
-    assert word["leakage_peak_shelf"] > word["design_shelf"]
-    # the word flags a pilot at the design shelf with probability 0.9, less the floor of the word
-    keep = keep_probability([word["design_shelf"]], eta_over_null=word["word_q16"] / Q16, **GEOMETRY)[0]
-    assert keep == pytest.approx(0.1, abs=1e-3) and keep <= 0.1
-    # a longer budget admits a lower kept fraction, so the word sits lower
-    assert _word(budget_years=20.0)["word_q16"] < word["word_q16"] < _word(budget_years=5.0)["word_q16"]
+    tolerated = word["tolerated_shelf"]
+    assert word["kept_shelf_bound"] == _bound(word["word_q16"], tolerated) <= tolerated
+    assert _bound(word["word_q16"] + 1, tolerated) > tolerated
+    assert word["leakage_peak_shelf"] > word["reference_shelf"]
+    assert word["kept_shelf_bound"] == pytest.approx(word["reference_shelf"] + 10 * word["leakage"], rel=1e-12)
 
 
-def test_noise_widening_lowers_the_word_and_scales_sigma():
+def test_kept_shelf_bound_rises_with_the_word():
+    tolerated = _word()["tolerated_shelf"]
+    bounds = [_bound(u, tolerated) for u in range(77000, 80001, 500)]
+    assert bounds == sorted(bounds) and len(set(bounds)) == len(bounds)
+
+
+def test_word_falls_as_the_budget_rises():
+    tolerated = _word()["tolerated_shelf"]
+    words = [loosest_word(tolerated, null_level=1.0, budget_years=b, **GEOMETRY) for b in (2.0, 5.0, 10.0, 20.0)]
+    assert words == sorted(words, reverse=True) and len(set(words)) == len(words)
+
+
+def test_detection_at_the_tolerated_shelf_is_an_outcome_near_one_less_one_over_the_budget():
+    # the term s = x_tol of the bound forces P_keep(x_tol) <= 1/B: nothing chooses it
+    for budget in (5.0, 10.0):
+        word = _word(budget_years=budget)
+        assert word["detection_probability_at_tolerated"] == pytest.approx(1 - 1 / budget, abs=2e-3)
+        keep = keep_probability(np.array([word["tolerated_shelf"]]), eta_over_null=word["word_q16"] / Q16,
+                                **GEOMETRY)[0]
+        assert word["detection_probability_at_tolerated"] == pytest.approx(1 - keep)
+
+
+def test_noise_widening_lowers_the_word():
     word = _word()
     assert word["width_factor"] == WIDTH_FACTOR == 1.25
-    white = _word(width_factor=1.0)
-    assert word["word_q16"] < white["word_q16"] and word["design_shelf"] < white["design_shelf"]
-    # at its own design shelf the widened word sits z_0.9 * 1.25 sigma below the pilot's mean
-    sigma = math.sqrt((1 + 2 * word["bin_excess"]) / INPUTS + math.pi / (4 * 128 * INPUTS))
-    assert 1 + word["bin_excess"] - word["eta_over_null"] == pytest.approx(1.2815515655446004 * 1.25 * sigma)
+    assert word["word_q16"] < _word(width_factor=1.0)["word_q16"]
 
 
-@pytest.mark.parametrize("field, words", [("coupling", {16: 72165, 19: 76827, 32: 78253}),
-                                          ("coupling_upper_84", {16: 71821, 19: 75772, 32: 75647})])
+@pytest.mark.parametrize("field, words", [("coupling", {16: 72555, 19: 77238, 32: 78670}),
+                                          ("coupling_upper_84", {16: 72210, 19: 76179, 32: 76053})])
 def test_words_of_the_project_inputs_match_the_proposal(field, words):
-    # data/assembly/analytic/words.json of the dissertation proposal at b7622e1
+    # data/assembly/analytic/words.json of the dissertation proposal at 2afa38e
     table = words_from_inputs(PROJECT_INPUTS, inputs=INPUTS, coupling_field=field)["channels"]
     assert {c: table[c]["word_q16"] for c in words} == words
+
+
+def test_worst_case_word_of_channel_32_matches_the_proposal():
+    # f_c = 1: worst_case of the same record
+    limit = json.loads((PROJECT_INPUTS / "power_limits.json").read_text())
+    limit = limit.get("channels", limit)["32"]
+    given = {name: json.loads((PROJECT_INPUTS / f"{name}.json").read_text()) for name in ("pilot_passband", "null_level")}
+    given = {name: v.get("channels", v)["32"] for name, v in given.items()}
+    tolerated = tolerated_shelf(power_limit=float(limit), power_scale=channel_table.power_scale(channel_table.load_table(), 32),
+                                coupling=1.0)
+    assert loosest_word(tolerated, null_level=given["null_level"], pilot_passband=given["pilot_passband"],
+                        shelf_scale=channel_table.SHELF, inputs=INPUTS) == 64696

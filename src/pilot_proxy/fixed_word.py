@@ -15,29 +15,32 @@ by
 
     delta = M * scallop * e,
 
-with `scallop` the worst response of a bin to a pilot between two bins. The word flags a frame whose
-pilot is at the design shelf x_d with a stated probability:
+with `scallop` the worst response of a bin to a pilot between two bins. A frame is kept when
+n * 2^16 <= u * d, so with a word u a frame whose pilot is at the shelf s is kept with probability at most
 
-    eta = null * (1 + delta(x_d) - z_p * w * sigma),    sigma^2 = (1 + 2 delta) / N_in + pi / (4 R N_in),
+    P_keep(s; u) = Phi((u / (null 2^16) - 1 - delta(s)) / (w * sigma(delta(s)))),
+    sigma^2 = (1 + 2 delta) / N_in + pi / (4 R N_in).
 
-and the word is floor(eta * 2^16), since a frame is kept when n * 2^16 <= word * d.
+For any reference shelf x_ref, the mean shelf of the kept frames is at most x_ref + (F_a / kappa) L, with
+F_a <= 1 the share of frames at or above x_ref, kappa the kept fraction and the leakage
 
-A frame whose pilot is at a shelf s at or above x_d is still kept, with probability at most
+    L(x_ref; u) = max_{s >= x_ref} (s - x_ref) P_keep(s; u).
 
-    P_keep(s) = Phi((eta / null - 1 - delta(s)) / (w * sigma(delta(s)))),
+A channel within the observing budget of B years keeps kappa >= 1 / B. The word is the loosest one the
+guarantee allows, the largest integer u with
 
-so the mean shelf of the kept frames is at most x_d + (F_a / kappa) L(x_d), with F_a <= 1 the share of
-frames at or above x_d, kappa the kept fraction and the leakage L(x_d) = max_{s >= x_d} (s - x_d) P_keep(s).
-A channel within the observing budget of B years keeps kappa >= 1 / B. The design shelf is the root of
-
-    x_d + B L(x_d) = x_tol * 10^(-margin / 10),
+    min over x_ref in (0, x_tol] of [x_ref + B L(x_ref; u)] <= x_tol,
 
 so every channel within budget keeps a mean shelf at or below the tolerated one (dissertation proposal,
-Section 5.2, and its scripts/analytic_words.py).
+Section 5.2, and its scripts/analytic_words.py). The minimum runs over a grid of shelves around x_tol
+(GRID_SIGMA and the constants beside it). L rises with u, so u is found by bisection on the integers.
+Raising a word keeps more frames, so the loosest safe word is also the safe word of lowest observing cost.
+No detection or false-alarm probability is chosen. The term s = x_tol of the bound forces
+P_keep(x_tol; u) <= 1 / B, so the detection probability at x_tol comes out near 1 - 1/B, as an outcome.
 
-Policy values, fixed on 2026-12-03 and not tuned on any outcome: DETECTION_PROBABILITY, MARGIN_DB and the
-observing budget BUDGET_YEARS, and the noise widening w = WIDTH_FACTOR: sigma is the white-input model, and
-real frames are wider by up to w (the largest measured width over the model).
+Policy values, not tuned on any outcome: the observing budget BUDGET_YEARS (2026-12-03) and the noise
+widening w = WIDTH_FACTOR (2026-12-04): sigma is the white-input model, and real frames are wider by up to
+w (the largest measured width over the model).
 
 The steady tolerance above is the bias test alone. A second test bounds the part of the kept power that
 wanders in phase and so enters as noise. With b the bias at the limit in statistical errors, the error may
@@ -70,15 +73,16 @@ WINDOWS = 128
 REFERENCE_BINS = 128
 # response of a fine bin to a pilot midway to its neighbor, twofold zero padding: sinc^2(1/4)
 WORST_SCALLOP = (math.sin(math.pi / 4) / (math.pi / 4)) ** 2
-# policy values, fixed on 2026-12-03, see the module docstring
-DETECTION_PROBABILITY = 0.9
-MARGIN_DB = 0.0
+# policy values, see the module docstring
 BUDGET_YEARS = 10.0
 WIDTH_FACTOR = 1.25
-# the leakage is read on a grid of LEAKAGE_POINTS shelves from x_d to x_d + LEAKAGE_SIGMAS ratio sigmas
-LEAKAGE_SIGMAS = 40
-LEAKAGE_POINTS = 4001
-SCHEMA = "pilotproxy-fixed-word-v3"
+# shelf grid of the bound, in widened sigmas of the ratio at x_tol: step, reach above and below x_tol, and the
+# stride of the candidate reference shelves
+GRID_SIGMA = 0.01
+REACH_SIGMA = 40.0
+BELOW_SIGMA = 80.0
+REF_STRIDE = 5
+SCHEMA = "pilotproxy-fixed-word-v4"
 
 
 def _positive(**values: float) -> None:
@@ -142,64 +146,88 @@ def noise_flag_rate(eta_over_null: float, *, inputs: int, bins: int = REFERENCE_
     return 1.0 - NormalDist().cdf(z) ** bins
 
 
-def _word_at(shelf: float, *, pilot_passband: float, null_level: float, shelf_scale: float, inputs: int,
-             windows: int, scallop: float, detection_probability: float,
-             width_factor: float) -> tuple[int, float, float]:
-    """Return the word that flags a pilot at `shelf`, its eta/null before the floor, and delta."""
-    delta = bin_excess(shelf, pilot_passband=pilot_passband, shelf_scale=shelf_scale, windows=windows,
-                       scallop=scallop)
-    eta = 1.0 + delta - NormalDist().inv_cdf(detection_probability) * width_factor * ratio_sigma(delta, inputs=inputs)
-    word = math.floor(null_level * eta * Q16)
-    return word, eta, delta
+def _shelf_sigma(shelves: Any, *, pilot_passband: float, shelf_scale: float, inputs: int, windows: int,
+                 scallop: float, width_factor: float) -> tuple[np.ndarray, np.ndarray]:
+    """Return delta(s) at the worst scallop and the widened standard deviation w sigma(delta(s))."""
+    delta = windows * scallop * pilot_passband * np.asarray(shelves, dtype=float) / shelf_scale
+    sigma = width_factor * np.sqrt((1 + 2 * np.asarray(delta)) / inputs + math.pi / (4 * REFERENCE_BINS * inputs))
+    return delta, sigma
 
 
 def keep_probability(shelves: Any, *, eta_over_null: float, pilot_passband: float, shelf_scale: float, inputs: int,
                      windows: int = WINDOWS, scallop: float = WORST_SCALLOP,
                      width_factor: float = WIDTH_FACTOR) -> np.ndarray:
     """Return the bound on the probability that a frame whose pilot is at each shelf is kept."""
-    delta = windows * scallop * pilot_passband * np.asarray(shelves, dtype=float) / shelf_scale
-    sigma = width_factor * np.sqrt((1 + 2 * delta) / inputs + math.pi / (4 * REFERENCE_BINS * inputs))
-    z = (eta_over_null - 1 - delta) / sigma
-    phi = NormalDist()
-    return np.array([phi.cdf(v) for v in np.atleast_1d(z)])
+    try:
+        from scipy.special import ndtr
+    except ImportError as error:  # scipy is in the testbench and test extras
+        raise ImportError("fixed words need scipy: pip install 'pilot-proxy[testbench]'") from error
+    delta, sigma = _shelf_sigma(shelves, pilot_passband=pilot_passband, shelf_scale=shelf_scale, inputs=inputs,
+                                windows=windows, scallop=scallop, width_factor=width_factor)
+    return ndtr((eta_over_null - 1 - delta) / sigma)
 
 
-def leakage(design: float, *, eta_over_null: float, pilot_passband: float, shelf_scale: float, inputs: int,
-            windows: int = WINDOWS, scallop: float = WORST_SCALLOP,
-            width_factor: float = WIDTH_FACTOR) -> tuple[float, float]:
-    """Return L(x_d) = max over s >= x_d of (s - x_d) P_keep(s), and the shelf s where it peaks."""
-    sigma = width_factor * ratio_sigma(bin_excess(design, pilot_passband=pilot_passband, shelf_scale=shelf_scale, windows=windows,
-                                   scallop=scallop), inputs=inputs)
-    step = sigma * shelf_scale / (windows * scallop * pilot_passband)  # one ratio sigma, in shelf
-    shelves = design + np.linspace(0, LEAKAGE_SIGMAS * step, LEAKAGE_POINTS)
-    terms = (shelves - design) * keep_probability(shelves, eta_over_null=eta_over_null, pilot_passband=pilot_passband,
-                                                  shelf_scale=shelf_scale, inputs=inputs, windows=windows,
-                                                  scallop=scallop, width_factor=width_factor)
-    peak = int(np.argmax(terms))
-    if peak == len(shelves) - 1:
-        raise ValueError("the leakage peaks at the end of its grid")
-    return float(terms[peak]), float(shelves[peak])
+def kept_shelf_bound(word: int, tolerated: float, *, null_level: float, budget_years: float = BUDGET_YEARS,
+                     pilot_passband: float, shelf_scale: float, inputs: int, windows: int = WINDOWS,
+                     scallop: float = WORST_SCALLOP, width_factor: float = WIDTH_FACTOR) -> dict[str, float]:
+    """Return min over x_ref in (0, x_tol] of x_ref + B L(x_ref; u) on the shelf grid, with its x_ref and peak.
 
-
-def design_shelf(target: float, *, budget_years: float = BUDGET_YEARS, **word: Any) -> float:
-    """Return the root x_d of x_d + B L(x_d) = target, by bisection on (0, target].
-
-    `word` holds the keywords of the word other than the shelf (see `fixed_word`). L is read at the floored
-    word of each trial shelf.
+    The grid steps GRID_SIGMA widened sigmas at x_tol, from BELOW_SIGMA of them below x_tol to REACH_SIGMA
+    above it, and every REF_STRIDE-th point up to x_tol is a candidate x_ref. Every grid point is a valid
+    x_ref, so the minimum over the grid bounds the kept mean shelf from above.
     """
-    _positive(target=target, budget_years=budget_years)
-    geometry = {k: word[k] for k in ("pilot_passband", "shelf_scale", "inputs", "windows", "scallop", "width_factor")}
-    lo, hi = 0.0, target
-    for _ in range(200):
-        mid = 0.5 * (lo + hi)
-        eta_over_null = _word_at(mid, **word)[0] / (word["null_level"] * Q16)
-        if mid + budget_years * leakage(mid, eta_over_null=eta_over_null, **geometry)[0] > target:
-            bounds = (lo, mid)
+    _positive(tolerated=tolerated, null_level=null_level, budget_years=budget_years)
+    geometry = dict(pilot_passband=pilot_passband, shelf_scale=shelf_scale, inputs=inputs, windows=windows,
+                    scallop=scallop, width_factor=width_factor)
+    eta_over_null = word / (null_level * Q16)
+    _, sigma_tol = _shelf_sigma(tolerated, **geometry)
+    one = float(sigma_tol) * shelf_scale / (windows * scallop * pilot_passband)  # one widened sigma, in shelf
+    step = GRID_SIGMA * one
+    lo = max(step, tolerated - BELOW_SIGMA * one)
+    shelves = np.arange(lo, tolerated + REACH_SIGMA * one, step)
+    keep = keep_probability(shelves, eta_over_null=eta_over_null, **geometry)
+    best, best_ref, best_peak, best_leak = np.inf, None, None, None
+    for i in np.flatnonzero(shelves <= tolerated)[::REF_STRIDE]:
+        terms = (shelves[i:] - shelves[i]) * keep[i:]
+        k = int(np.argmax(terms))
+        bound = shelves[i] + budget_years * terms[k]
+        if bound < best:
+            best, best_ref, best_peak, best_leak = bound, float(shelves[i]), float(shelves[i + k]), float(terms[k])
+            if i + k == len(shelves) - 1:
+                raise ValueError("the leakage peaks at the end of the shelf grid")
+    if best_ref is None or not (best_ref > lo or lo == step):
+        raise ValueError("the best reference shelf lies at the lower end of the shelf grid")
+    return dict(bound=float(best), reference_shelf=best_ref, leakage=best_leak,
+                leakage_peak_shelf=best_peak)
+
+
+def loosest_word(tolerated: float, *, null_level: float, budget_years: float = BUDGET_YEARS, pilot_passband: float,
+                 shelf_scale: float, inputs: int, windows: int = WINDOWS, scallop: float = WORST_SCALLOP,
+                 width_factor: float = WIDTH_FACTOR) -> int:
+    """Return the largest integer word u whose kept-shelf bound is at most the tolerated shelf, by bisection.
+
+    The search runs from 20 widened sigmas below the mean of a pilot at x_tol to 5 above it.
+    """
+    geometry = dict(pilot_passband=pilot_passband, shelf_scale=shelf_scale, inputs=inputs, windows=windows,
+                    scallop=scallop, width_factor=width_factor)
+
+    def safe(word: int) -> bool:
+        return kept_shelf_bound(word, tolerated, null_level=null_level, budget_years=budget_years,
+                                **geometry)["bound"] <= tolerated
+
+    delta, sigma = (float(v) for v in _shelf_sigma(tolerated, **geometry))
+    lo = max(1, math.floor(null_level * Q16 * (1 + delta - 20 * sigma)))
+    hi = math.ceil(null_level * Q16 * (1 + delta + 5 * sigma))
+    if not safe(lo):
+        raise ValueError("the lowest word of the search does not meet the bound")
+    if safe(hi):
+        raise ValueError("the highest word of the search meets the bound")
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        if safe(mid):
+            lo = mid
         else:
-            bounds = (mid, hi)
-        if bounds == (lo, hi):
-            break  # no float lies between them: every further step repeats this one
-        lo, hi = bounds
+            hi = mid
     return lo
 
 
@@ -220,19 +248,16 @@ def _second_test(given: Mapping[str, Any] | None, channel: int) -> dict[str, Any
 
 def fixed_word(*, power_limit: float, power_scale: float, coupling: float, pilot_passband: float, null_level: float,
                shelf_scale: float, inputs: int, second_test: Mapping[str, Any], windows: int = WINDOWS,
-               scallop: float = WORST_SCALLOP, detection_probability: float = DETECTION_PROBABILITY,
-               margin_db: float = MARGIN_DB, budget_years: float = BUDGET_YEARS,
+               scallop: float = WORST_SCALLOP, budget_years: float = BUDGET_YEARS,
                width_factor: float = WIDTH_FACTOR) -> dict[str, Any]:
     """Return the fixed word of one channel with every quantity that set it.
 
     `second_test` holds the inputs of the noise or remainder test (see the module docstring). The smaller of
-    its tolerated shelf and the steady one is x_tol, and the word flags a pilot at the design shelf x_d.
+    its tolerated shelf and the steady one is x_tol, and the word is the loosest one whose kept-shelf bound
+    stays at or below x_tol.
     """
-    _positive(null_level=null_level)
-    if not 0.5 <= detection_probability < 1:
-        raise ValueError("detection_probability must be in [0.5, 1)")
-    if margin_db < 0 or not math.isfinite(margin_db):
-        raise ValueError("margin_db must be finite and nonnegative")
+    _positive(null_level=null_level, budget_years=budget_years, pilot_passband=pilot_passband, shelf_scale=shelf_scale,
+              inputs=inputs, windows=windows, scallop=scallop)
     if not isinstance(width_factor, (int, float)) or not math.isfinite(width_factor) or width_factor < 1:
         raise ValueError("width_factor must be finite and at least 1")
     test = _second_test(second_test, -1)
@@ -241,24 +266,23 @@ def fixed_word(*, power_limit: float, power_scale: float, coupling: float, pilot
     second = second_test_shelf(power_scale=power_scale, power_limit=power_limit, **test)
     shelf = min(steady, second)
     binding = "steady" if steady <= second else test["test"]
-    word_inputs = dict(pilot_passband=pilot_passband, null_level=null_level, shelf_scale=shelf_scale, inputs=inputs,
-                       windows=windows, scallop=scallop, detection_probability=detection_probability,
-                       width_factor=width_factor)
-    design = design_shelf(shelf * 10 ** (-margin_db / 10), budget_years=budget_years, **word_inputs)
-    word, eta, delta = _word_at(design, **word_inputs)
-    if word < 1:
-        raise ValueError("the word is below 1: no frame would be kept")
-    leak, leak_peak = leakage(design, eta_over_null=word / (null_level * Q16), pilot_passband=pilot_passband,
-                              shelf_scale=shelf_scale, inputs=inputs, windows=windows, scallop=scallop,
-                              width_factor=width_factor)
-    return dict(word_q16=int(word), eta=word / Q16, eta_over_null=eta, shelf_limit=limit_shelf, tolerated_shelf=shelf,
-                tolerated_over_limit=shelf / limit_shelf, steady_tolerated_shelf=steady,
+    geometry = dict(pilot_passband=pilot_passband, shelf_scale=shelf_scale, inputs=inputs, windows=windows,
+                    scallop=scallop, width_factor=width_factor)
+    word = loosest_word(shelf, null_level=null_level, budget_years=budget_years, **geometry)
+    bound = kept_shelf_bound(word, shelf, null_level=null_level, budget_years=budget_years, **geometry)
+    eta_over_null = word / (null_level * Q16)
+    delta = bin_excess(shelf, pilot_passband=pilot_passband, shelf_scale=shelf_scale, windows=windows,
+                       scallop=scallop)
+    keep = float(keep_probability(np.array([shelf]), eta_over_null=eta_over_null, **geometry)[0])
+    return dict(word_q16=int(word), eta=word / Q16, eta_over_null=eta_over_null, shelf_limit=limit_shelf,
+                tolerated_shelf=shelf, tolerated_over_limit=shelf / limit_shelf, steady_tolerated_shelf=steady,
                 second_tolerated_shelf=second, second_test=test["test"], binding_test=binding,
-                design_shelf=design, design_over_tolerated=design / shelf, leakage=leak, leakage_peak_shelf=leak_peak,
-                kept_shelf_bound=design + budget_years * leak, bin_excess=delta, coupling=float(coupling),
+                reference_shelf=bound["reference_shelf"], reference_over_tolerated=bound["reference_shelf"] / shelf,
+                leakage=bound["leakage"], leakage_peak_shelf=bound["leakage_peak_shelf"],
+                kept_shelf_bound=bound["bound"], bin_excess_at_tolerated=delta,
+                detection_probability_at_tolerated=1.0 - keep, coupling=float(coupling),
                 pilot_passband=float(pilot_passband), null_level=float(null_level),
-                noise_flag_rate=noise_flag_rate(eta, inputs=inputs, width_factor=width_factor),
-                detection_probability=float(detection_probability), margin_db=float(margin_db),
+                noise_flag_rate=noise_flag_rate(eta_over_null, inputs=inputs, width_factor=width_factor),
                 budget_years=float(budget_years), width_factor=float(width_factor))
 
 

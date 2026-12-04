@@ -1107,7 +1107,7 @@ qualification check above.
 Archive products of record & Schema v5, detector contract v1: \code{chime_pilots_rebuild_20260829} (core 2.3.0) and the channel 37 control \code{ch37_control_491_20260924}. Never edited. Their readers were removed with threshold calibration (commit 9e4fe2e holds them).\\ \hline
 Detect-only run, CHIME & Raw files \code{dtv_mask}, and with kotekan\#1924 \code{dtv_stat}, 1024 frames per file.\\ \hline
 Detect-only run, Pathfinder & Files on the recv node under \code{/mnt/cs00/data/dtv/acq_<start time>/}, one per NUMA half and window of about 43\,s. A v3 run also records \code{dtv_stat}. Runs recorded before the templates dropped calibration mode, such as the 24-hour run of 24--25 November 2026, also hold \code{dtv_powers}, \code{dtv_fine_support} and \code{dtv_fine_powers}.\\ \hline
-Word table & JSON from \code{fixed-words}, schema \code{pilotproxy-fixed-word-v3}: per channel the word, \(\eta\), both tolerated shelves, the design shelf and leakage bound, the binding test and the policy values, with \code{inputs}, \code{coupling_field} and the SHA-256 of each input file.\\ \hline
+Word table & JSON from \code{fixed-words}, schema \code{pilotproxy-fixed-word-v4}: per channel the word, \(\eta\), both tolerated shelves, the reference shelf and kept-shelf bound, the detection probability at the tolerated shelf, the binding test and the policy values, with \code{inputs}, \code{coupling_field} and the SHA-256 of each input file.\\ \hline
 \end{longtable}
 
 Masked frames are dropped from averages and never replaced with zeros.

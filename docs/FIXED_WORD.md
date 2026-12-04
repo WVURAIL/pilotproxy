@@ -130,11 +130,10 @@ shelf and the bound `x_ref + B L`; the table records each as `reference_shelf`, 
 
 Before the calibration and validation code was removed, the words were read on the CHIME baseband archive
 (pilotproxy `fixed-word` 63e2e27, tag `fixed-word-archive-check`). The dissertation proposal repeats that check
-with the words of the previous rule (design shelf and `z_0.9`, 0.5% below those above) and reads only the
-kept fraction `kappa` from the scores (dissertation-proposal 0d2ee05).
+with the words above and reads only the kept fraction `kappa` from the scores (dissertation-proposal a581434).
 On the whole era, 9 channels pass within the 10-year budget: 14, 16, 19, 21, 23, 25, 26, 29 and 32, at 2.0 to
-6.3 observing years. At the 84% bound of the coupling and with paired frames, 8 stay within budget (21 goes
-over); on the last 12 months of each era, 7 do (21 and 26 go over); with night frames alone, all 9 do. A
+5.2 observing years. At the 84% bound of the coupling all 9 stay within budget; with paired frames 8 do (21
+goes over); on the last 12 months of each era, 8 do (26 goes over); with night frames alone, all 9 do. A
 rising DTV level lowers `kappa`, so drift costs exposure, not bias. The joint test of the nine passes with the
 damping shared across redshift bins (0.80 sigma) and fails with one damping per bin (1.21 sigma) unless one of
 channels 23, 25 or 26 is also masked. The nine are the channels of the example above.

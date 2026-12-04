@@ -14,21 +14,57 @@ removed once the results below are recorded.
 | pilot passband factor `r_c`, null level | weights and channelizer passband | the weights or the F-engine change |
 | shelf scale `C_s`, inputs, windows | receiver profile | the telescope changes |
 
-## Policy values (PLACEHOLDER)
+## Policy values
 
 `DETECTION_PROBABILITY` and `MARGIN_DB` are fixed before any outcome is computed and are not tuned on it.
 
-- Detection probability: PLACEHOLDER
-- Margin (dB): PLACEHOLDER
-- Date frozen and commit: PLACEHOLDER
+- Detection probability: 0.9
+- Margin (dB): 0.0
+- Frozen 2026-12-03 at the values of `fixed_word.py` (commit 9e8876f), before the first outcome below.
 
-## Results at the fixed words (PLACEHOLDER)
+## Results at the fixed words, 2026-12-03
 
-| Channel | Word (Q16) | eta | Binding test | Kept (%) | Kept shelf / tolerated | Cost (yr) | Outcome |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| PLACEHOLDER | | | | | | | |
+Inputs: `projects/chime_atsc/fixed_word/`, written by `tools/build_fixed_word_inputs.py` from the records of
+the archive study (dissertation-proposal `data/assembly`, with their SHA-256 in `coupling.json`) and the score
+cache `v3-rerun-2026-11-23-gate2`. Read with `--corrections`. Each cell is the steady test at the word, as
+upper power over the limit; below 1 passes. "Last 12 months" is the last 12 months of each channel's era.
 
-Pooled era and last 12 months are reported separately.
+**The noise test is not read** by `fixed_word_outcome.py`, and `shelf_cap` is null. The words of the
+noise-bound channels 14, 16, 18, 27 and 29 come from the steady tolerance alone and overstate what they
+tolerate; their passes are not results until the noise test has a closed form.
+
+| Channel | Class | Word (Q16) | eta | Tolerated / limit | Era: kept (%) | Era | Last 12 months | At 84% coupling bound |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 14 (noise test not read) | noise-like | 136754 | 2.0867 | 22.4 | 49.8 | pass (0.36) | pass (0.75) | pass (0.38) |
+| 15 | noise-like | 183652 | 2.8023 | 40.9 | 0.0 | < 30 captures | no frame kept | < 30 captures |
+| 16 (noise test not read) | noise-like | 89702 | 1.3687 | 8.2 | 45.9 | pass (0.43) | pass (0.83) | pass (0.44) |
+| 17 | mixed | 123506 | 1.8846 | 18.2 | 1.0 | pass (0.13) | no frame kept | pass (0.15) |
+| 18 (noise test not read) | noise-like | 142059 | 2.1676 | 38.9 | 21.3 | pass (1.00) | **over** (1.04) | **over** (1.10) |
+| 19 | noise-like | 77752 | 1.1864 | 6.2 | 47.7 | pass (0.96) | **over** (1.12) | pass (0.97) |
+| 20 | noise-like | 97726 | 1.4912 | 18.5 | 0.4 | < 30 captures | < 30 captures | < 30 captures |
+| 21 | noise-like | 77428 | 1.1815 | 14.7 | 45.3 | pass (0.54) | **over** (1.47) | pass (0.56) |
+| 22 | noise-like | 106053 | 1.6182 | 25.9 | 0.0 | no frame kept | no frame kept | no frame kept |
+| 23 | noise-like | 74234 | 1.1327 | 7.8 | 39.5 | pass (0.81) | **over** (2.40) | pass (0.84) |
+| 24 | mixed | 89937 | 1.3723 | 20.8 | 0.0 | no frame kept | no frame kept | no frame kept |
+| 25 | noise-like | 80062 | 1.2216 | 10.7 | 41.6 | pass (0.53) | **over** (1.93) | pass (0.57) |
+| 26 | noise-like | 79689 | 1.2160 | 9.9 | 26.1 | **over** (1.19) | **over** (2.52) | **over** (1.29) |
+| 27 (noise test not read) | noise-like | 84256 | 1.2856 | 12.8 | 12.7 | **over** (1.39) | **over** (2.20) | **over** (1.53) |
+| 28 | mixed | 88353 | 1.3482 | 12.1 | 0.0 | < 30 captures | < 30 captures | no frame kept |
+| 29 (noise test not read) | noise-like | 81904 | 1.2498 | 8.5 | 67.4 | pass (0.49) | pass (0.76) | pass (0.53) |
+| 30 | mixed | 112272 | 1.7131 | 17.3 | 0.1 | < 30 captures | no frame kept | < 30 captures |
+| 31 | mixed | 111005 | 1.6938 | 16.7 | 0.1 | < 30 captures | no frame kept | < 30 captures |
+| 32 | noise-like | 78837 | 1.2030 | 9.6 | 46.2 | pass (0.77) | **over** (1.17) | pass (0.94) |
+| 33 | coherent | 80948 | 1.2352 | 7.2 | 0.3 | < 30 captures | no frame kept | < 30 captures |
+| 34 | noise-like | 86903 | 1.3260 | 11.1 | 0.0 | no frame kept | no frame kept | no frame kept |
+| 35 | mixed | 84249 | 1.2855 | 16.8 | 1.5 | pass (0.86) | no frame kept | pass (0.95) |
+| 36 | noise-like | 172173 | 2.6272 | 61.7 | 0.3 | < 30 captures | < 30 captures | < 30 captures |
+
+Summary. On the whole era, 11 channels pass the steady test at their fixed words: 14, 16, 17, 18, 19, 21,
+23, 25, 29, 32 and 35 (17 and 35 keep about 1% of frames). On the last 12 months of each era the same words
+pass on 14, 16 and 29 only: channels 18, 19, 21, 23, 25 and 32 go over, by 1.04 to 2.40. At the 84% bound of
+the coupling, channel 18 goes over and the others keep their era outcome. A fixed word keeps the bound per
+frame, but the steady test reads the mean kept shelf, and on the last 12 months that mean is over the limit on
+six of the eleven.
 
 ## Commands
 

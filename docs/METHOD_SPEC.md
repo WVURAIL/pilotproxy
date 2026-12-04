@@ -121,10 +121,11 @@ The decision paths in the repository have different operational status:
   otherwise.
 - An exported bundle marks its profiles `pending_campaign`, and a pending
   profile never reaches a mask. `bind-fixed-words` marks the bound channels
-  `calibrated` and the control `control`. Kotekan turns the mask on only when
-  every calibrated channel of the bundle carries a `mask_qualification`
-  record. `bind-fixed-words` writes it with the SHA-256 of the word table and
-  the name of the reviewer.
+  `calibrated` and the control `control`. `calibrated` is the historical name
+  of the status of a bound word; no word is calibrated on data. Kotekan turns
+  the mask on only when every `calibrated` channel of the bundle carries a
+  `mask_qualification` record. `bind-fixed-words` writes it with the SHA-256
+  of the word table and the name of the reviewer.
 
 Thus, a decision path can be implemented and validated and still be inactive.
 A kernel entry point becomes an active observing policy only when its

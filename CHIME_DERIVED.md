@@ -19,8 +19,8 @@ listed under Not CHIME data so that each one is accounted for.
 | `docs/evidence/youden_j_2026-09-07/` (2 files) | Coarse-versus-fine ROC and Youden J on the released per-pilot products: channel 35 off-era frames as the null, channels 34 to 36 from 2025 as the signal |
 | `data/provenance/combine_subset_20260714/` (3 files) | Stack-subset decision record: the count of archive events per freq_id presence signature (190 signatures with counts, no event numbers) and the selected 16-channel block |
 | `data/provenance/dissertation_summary_v1.json`, `_v2.json`, `_v3.json` | Curated per-channel and per-epoch values of the archive trawl (mask fractions, retained frames, status) |
-| `tests/data/threshold_decisions_2026-10-12.json` | Threshold decisions per channel: deployed word or reason not deployed, shelf, exclusions and historical conversion inputs; a test golden for the deployment compiler |
-| `tests/data/v3_control_ch37_keep_words.npz` | The v3 keep words of the archive control, channel 37, sorted and split into night and day frames, with no frame times; a test golden for the v3 default words |
+| `tests/data/threshold_decisions_2026-10-12.json` | Threshold decisions per channel: deployed word or reason not deployed, shelf, exclusions and historical conversion inputs; a record of the archive-selected words, which the fixed words replaced. No test reads it |
+| `tests/data/v3_control_ch37_keep_words.npz` | The v3 keep words of the archive control, channel 37, sorted and split into night and day frames, with no frame times; a record of the removed default (control-quantile) word. No test reads it |
 
 ## Inline quotes
 
@@ -30,18 +30,16 @@ They stay in both cuts. Review them before any public release:
 - The archived inventory records: archive accounting (units, events,
   exclusions, frame counts).
 - `docs/DESIGN_DECISIONS.md`: archive measurements behind design choices (for example
-  the coarse flag's false-alarm rate on quiet frames, the control's all-frame and night
-  99th percentiles, and the least ratios of the BAO-word cross-check).
+  the coarse operating points and the 0.29% bulk tail), and the outcome of the archive
+  check of the fixed words.
 - `docs/PilotProxy_DD001_Design_Document.tex` and its PDF: the coarse operating points and
-  receiver operating characteristic measured on the archive, and the BAO-word cross-check
-  (the channels a plan without its offset and margin would pass).
+  receiver operating characteristic measured on the archive.
+- `docs/FIXED_WORD.md`: the words, which use the measured coupling, and the outcome of the
+  archive check of the fixed words.
 - `CHANGELOG.md`: archive results quoted in release notes (for example the control's
   99th percentiles 1.716 all-frame and 1.133 at night).
-- `docs/METHOD_SPEC.md`: the difference of the two fine-power definitions on the archive
-  frames (median relative 2.75e-6, p99 1.65e-5).
 - Test goldens written inline: verified off dates
-  (test_transmitter_off.py), era literals (tests/config/test_profile_literals.py), and the
-  control's frame counts and 99th-percentile words (tests/core/test_default_word_pin.py).
+  (test_transmitter_off.py) and era literals (tests/config/test_profile_literals.py).
   Tests that need the withheld files skip in the code-only cut, but their source
   still holds these values.
 
@@ -59,8 +57,9 @@ docs/evidence/v3_timing_laptop_2026-11-21/
 The era lists are held by the WVU RAIL group and are not in this tree. The two files the
 project profile reads, `projects/chime_atsc/eras/author_eras_2026-09-23.json` and
 `transmitter_off.json`, are empty stand-ins, so tests of era values skip. The detector,
-bundle export, `calibrate-bundle` and `test-bundle` do not use them. To repeat the archive
-characterization, copy the real lists over the stand-ins.
+bundle export and the fixed words do not use them. The archive scans that read them were made
+with an earlier release (tag `pre-purge-2026-11-23`); to repeat one, copy the real lists over
+the stand-ins.
 
 ## Code-only cut
 

@@ -415,7 +415,7 @@ def test_v3_flagged_and_kept_frames_match(tmp_path):
     bound = [row for row in report["comparisons"] if row["receiver_channel_id"] == 2408]
     assert [row["expected_decision"] for row in bound] == [1, 0]
     assert all(row["recorded_mask"] == 0 and row["mask_matches"] and row["stat_matches"] for row in bound)
-    # the default word keeps both blocks, so the flag comes from the power-limit word
+    # cfar_multiplier_q16 keeps both blocks, so the flag comes from the power-limit word
     calibration = read(plan.parent / "bundle/pilot_profiles.json")["profiles"][0]["fine_calibration"]
     pairs = [tuple(map(int, row["expected_stat"])) for row in bound]
     assert [fine_keep_v3(n, d, calibration["cfar_multiplier_q16"]) for n, d in pairs] == [1, 1]
@@ -450,7 +450,7 @@ def test_v3_nonzero_mask_row_fails(tmp_path):
 
 
 def test_v3_default_word_flags_with_zero_masks(tmp_path):
-    # no power-limit word, so the stage applies the default word, which flags the random block
+    # no power-limit word, so the stage applies cfar_multiplier_q16, which flags the random block
     plan = make_plan(tmp_path, decision_version=V3, v3_words={"cfar_multiplier_q16": 196608})
     artifacts = replay.replay_capture(plan)
     assert artifacts["replay.json"]["product_agreement"] is True

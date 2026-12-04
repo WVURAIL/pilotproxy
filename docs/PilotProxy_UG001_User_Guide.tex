@@ -856,7 +856,7 @@ The CHIME archive scans of record were made with an earlier release; the tag \co
 \textbf{Symptom} & \textbf{Cause} & \textbf{Action}\\ \hline
 \endhead
 \code{detector DISABLED}, all-zero masks & No bundle pilot on this node. & Check the node's frequency map against the bundle's receiver IDs.\\ \hline
-\code{inputs are summed but the bundle was calibrated with} & Many more or fewer inputs flagged than when the words were set. & Check \code{bufferBadInputs}; if it persists, set the words again for the new count.\\ \hline
+\code{inputs are summed but the words were set for} (\code{... the bundle was calibrated with} before kotekan\#1991) & Many more or fewer inputs flagged than when the words were set. & Check \code{bufferBadInputs}; if it persists, set the words again for the new count.\\ \hline
 No \code{dtv_mask} files & Recording off. & On the Pathfinder enable \code{/dtv_write_enabled}. On CHIME render with \code{dtv_write_enabled: true}.\\ \hline
 REST switch has no effect & POST sent before the stages started. & Send it again after startup.\\ \hline
 N2 falls behind & The detector holds the voltage ring. & Stop the detector and report its time per block from the stage's \code{/gpu_profile} endpoint.\\ \hline

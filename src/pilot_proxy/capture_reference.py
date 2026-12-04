@@ -429,7 +429,7 @@ def expected_products(
             continue
         calibration = profile["fine_calibration"]
         if calibration.get("status") not in ("calibrated", "control") or calibration.get("decision_version") not in FINE_DECISION_VERSIONS:
-            raise ValueError("bound profile requires a calibrated decision version; leave an uncalibrated channel unbound")
+            raise ValueError("bound profile requires a bound word and a known decision version; leave a pending channel unbound")
         decide, boundary = decision_functions(calibration["decision_version"])
         offset = _integer(profile["weight_bank_offset_bytes"], "weight_bank_offset_bytes")
         nbytes = _integer(profile["weight_bank_nbytes"], "weight_bank_nbytes", 1)

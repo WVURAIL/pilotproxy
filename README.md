@@ -1,9 +1,9 @@
 # PilotProxy
 
-PilotProxy detects the narrow pilot of ATSC 1.0 digital television (DTV) and
-uses its measured excess power to estimate the broadband DTV shelf. It provides
-the fixed-point GPU detector, archive reduction, threshold assignment, and
-runtime-bundle compiler used by the DTV papers.
+PilotProxy detects the narrow pilot of ATSC 1.0 digital television (DTV), whose
+excess power traces the broadband DTV shelf. It provides the fixed-point GPU
+detector, the fixed words that set each channel's threshold from the instrument
+and the forecast, and the runtime-bundle compiler used by the DTV papers.
 
 The [first-run walkthrough](docs/FIRST_RUN.md) describes how to install the
 code and reproduce a saved paper calculation without telescope access. It is

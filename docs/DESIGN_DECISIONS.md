@@ -111,8 +111,8 @@ the windows are integrated coherently by the padded window-axis FFT of each
 feed, and only the feed sum remains incoherent. For W = 128 windows, this
 recovers up to 10 log10(sqrt(W)) ~ 10.5 dB of deflection sensitivity over the
 coarse reduction, less a scalloping loss bounded at 3.92 dB at the fine-span
-edge. The calibrated any-bin CFAR then turns the refined spectrum into a
-decision with a pre-registered false-alarm rate.
+edge. The any-bin CFAR test then turns the refined spectrum into a decision at
+the channel's word.
 
 The fine path was chosen on the measured receiver operating characteristic
 (ROC) curves. On the archive, the coarse null bulk and the weak-signal bulk
@@ -192,8 +192,8 @@ The archive fixes the rank at the median of the intended bulk (`rho = 63`,
 zero-based `cfar_rank = 62`, and 60 and 53 on channels 20 and 34).
 The operating point (anchor, width, bulk mask, rank, and multiplier) is
 runtime-bundle data with provenance, held in the `fine_calibration` block. That
-block is exported as `pending_campaign` or `calibrated`, and the bundle
-validator checks it in both states. The arithmetic is code.
+block is exported as `pending_campaign`, and `bind-fixed-words` marks a bound
+channel `calibrated`. The bundle validator checks the block in both states. The arithmetic is code.
 
 The kernel is verified in two ways. First, a threaded CPU emulation of the
 extracted device code is run, with one pthread per CUDA thread and a real

@@ -84,7 +84,7 @@ def _stamp(path: str) -> tuple[int, int]:
 def _probe(path: str, stamp: tuple[int, int]) -> dict[str, Any] | None:
     """Return the dataset attributes of a one-frame file, or None for a file of several frames.
 
-    Cached per file and modification, as planning and calibration both read a file's attributes.
+    Cached per file and modification, as several readers ask for the same file's attributes.
     """
     with _open(path) as handle:
         if FRAMES in handle:

@@ -238,7 +238,7 @@ def _load_bundle(plan, base, bindings, paths, data, receiver, geometry):
     _require(bound, "Capture has no bound fine profiles")
     for row in bound:
         # the validator allows the control status only on the control channel
-        _require(row["fine_calibration"].get("status") in ("calibrated", "control"), "Bound fine profile is not calibrated")
+        _require(row["fine_calibration"].get("status") in ("calibrated", "control"), "Bound fine profile has no word")
         maprow = data["packing_contract"]["frequency_map"][list(geometry.frequency_ids).index(row["chord_channel_id"])]
         _same(row["coarse_channel_index"], maprow["coarse_channel_index"], "bundle coarse channel")
         _require(_fraction(row["coarse_channel_center_hz"], "bundle center") == _fraction(maprow["rf_center_hz"], "capture center"), "Bundle RF-center mismatch")

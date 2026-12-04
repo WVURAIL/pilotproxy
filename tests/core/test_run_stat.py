@@ -61,7 +61,7 @@ def _bundle(tmp_path):
 
 def test_v3_words_are_the_words_n2_applies(tmp_path):
     bundle = _bundle(tmp_path)
-    # the power-limit word where there is one, the default word otherwise, the control only with mask_control
+    # the power-limit word where there is one, cfar_multiplier_q16 otherwise, the control only with mask_control
     assert v3_words(bundle) == {V3: 2 * 65536, 2715: 3 * 65536}
     assert v3_words(bundle, mask_control=True) == {V3: 2 * 65536, 2715: 3 * 65536, 3115: 65536}
     assert v3_words(None) == {}

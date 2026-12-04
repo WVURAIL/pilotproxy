@@ -446,6 +446,14 @@ def _cmd_qualify_bundle(args: argparse.Namespace) -> None:
     print(json.dumps(summary, indent=2))
 
 
+def _cmd_bind_fixed_words(args: argparse.Namespace) -> None:
+    from pilot_proxy.fixed_word_bundle import bind_fixed_words
+
+    summary = bind_fixed_words(bundle_dir=args.bundle_dir, outcome=args.outcome, reviewer=args.reviewer,
+                               epoch=args.epoch, control_word_q16=args.control_word_q16, output_dir=args.output_dir)
+    print(json.dumps(summary, indent=2))
+
+
 def _cmd_list_channels(args: argparse.Namespace) -> None:
     weights = DetectorWeightBank(explicit_path=args.weights_path)
     layouts: list[Mapping[str, Any]] = []
@@ -988,6 +996,21 @@ def build_parser() -> argparse.ArgumentParser:
     qualify.add_argument("--reviewer", required=True, help="Person who read the report and qualifies the bundle.")
     qualify.add_argument("--output-dir", type=Path, required=True, help="New bundle directory.")
     qualify.set_defaults(func=_cmd_qualify_bundle)
+
+    bind = _add_command(
+        "bind-fixed-words",
+        "Bind the fixed words of a fixed-word outcome report into an exported bundle, qualified for masking.",
+    )
+    bind.add_argument("--bundle-dir", type=Path, required=True,
+                      help="Bundle from export-runtime-weight-bundle: the channels to mask and the control.")
+    bind.add_argument("--outcome", type=Path, required=True,
+                      help="outcome.json of tools/fixed_word_outcome.py, run with --corrections.")
+    bind.add_argument("--reviewer", required=True, help="Person who read the outcome report.")
+    bind.add_argument("--epoch", required=True, help="Label of the span the outcome was read on.")
+    bind.add_argument("--control-word-q16", type=int, required=True,
+                      help="Word of the control, recorded; it masks only with Kotekan's mask_control.")
+    bind.add_argument("--output-dir", type=Path, required=True, help="New bundle directory.")
+    bind.set_defaults(func=_cmd_bind_fixed_words)
 
     fine_capture = _add_command(
         "replay-fine-capture",

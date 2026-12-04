@@ -24,7 +24,7 @@ plan with a v3 profile and no `stat` files is refused.
 Install this branch in its own environment and run:
 
 ```sh
-python -m pip install -e '.[calibration]'
+python -m pip install -e .
 pilot-proxy replay-fine-capture --plan capture_plan.json --output-dir replay
 pilot-proxy validate-fine-capture-replay --replay-dir replay
 ```
@@ -58,8 +58,8 @@ The invalid row has `valid: false`, `n_bulk: 0`, `required_multiplier_q16: null`
 and recorded mask zero. It is never replaced by a numerical score or silently
 removed.
 
-`--valid-only` makes both blocks synthetic random draws, to test the
-calibration-file handoff. These tiny fixtures cannot qualify an operating
+`--valid-only` makes both blocks synthetic random draws, so every block has a
+score. These tiny fixtures cannot qualify an operating
 point. In the example, the saved products come from the CPU reference, and the
 binary and configuration evidence is labeled synthetic. Exact arithmetic and
 the refusal paths are checked by the component tests.
@@ -138,7 +138,7 @@ All JSON is UTF-8. Duplicate keys, nonfinite values, changed hashes, repeated
 raw file paths, repeated profiles, and missing capture members are refused.
 Each file reference is `{"path": "relative/or/absolute/path", "sha256": "..."}`
 with a full lowercase SHA256. References are relative to the JSON file that
-holds them, and population evidence references are relative to the plan.
+holds them.
 
 The plan has schema `pilotproxy_capture_fine_replay_plan_v1` and contains:
 
@@ -152,7 +152,7 @@ The plan has schema `pilotproxy_capture_fine_replay_plan_v1` and contains:
 | `producer` | Recorded runtime producer and configuration contract |
 | `bundle_files` | All five runtime bundle members, individually pinned, retaining their names in one directory |
 | `raw_files` | Explicit ordered arrays named `voltage`, `masks`, and `powers`, and `stat` for the `dtv_stat` frames; no globs or inferred sorting. `stat` is required when a bound profile uses `fine_decision_v3`, and optional otherwise |
-| `profiles` | One `{physical_channel, profile_id}` entry per bound captured profile, with optional population declaration |
+| `profiles` | One `{physical_channel, profile_id}` entry per bound captured profile |
 
 Packing schema `pilotproxy_capture_packing_v1` specifies `layout: TFPD`,
 `sample_encoding: int4x2_swapped_withoffset`, `voltage_tap: pre_dtv_mask`,
@@ -166,7 +166,7 @@ each frequency. The tool checks these against the receiver and bound profiles.
 Packing `timing` contains `time_downsampling_fpga` and `utc_reference`, with
 `fpga_seq_num`, `unix_seconds`, and `tick_period_seconds`. Decimal clock values
 are checked with rational arithmetic against the sample rate. Keep the same
-clock reference for calibration and evaluation. The actual start of each
+clock reference for every capture of one study. The actual start of each
 capture is given in its plan, and the packing contract stays the same.
 
 Input-state schema `pilotproxy_capture_input_state_v1` records
@@ -188,7 +188,7 @@ rendered configuration into that declaration, and it cannot show which binary
 ran on the hardware. Preserve the startup bindings and the independent review
 of the release and configuration with the evidence.
 
-## Calibration handoff and output interpretation
+## Output interpretation
 
 The output contains `replay.json`, `manifest.json`, `producer.json`,
 `profile_CH*.json`, and `scores_CH*.json`. The producer receipt binds the
@@ -201,32 +201,15 @@ is the word the stage applies: `cfar_multiplier_q16` for v1 and v2, and
 `v3_word` for v3. A valid always-masked boundary is written as the
 decimal string `18446744073709551616`, and an invalid row has a null boundary.
 
-The optional `population` declaration of a profile supplies `role`,
-`population_id`, `null_law`, `sampling`, pinned `null_evidence` and
-`sampling_design`, and an ordered `units` array with `block_index`, `trial_id`,
-and `independent_unit_id` for every captured block. The null and sampling
-objects follow the score-population contract
-(`src/pilot_proxy/runtime_calibration.py`). The exporter never invents an IID
-claim or a transmitter-off label. Unique unit names do not make the units
-independent, and a background population is never relabeled as verified
-noise.
-
 The exported `trial_id` is derived from native block content, timing, clock
-reference, and frequency order, so renaming the capture or supplied trial does
-not make the same block a new observation. The supplied trial name is kept as
-`declared_trial_id`, and the independent-unit identity is kept as supplied
-provenance.
+reference, and frequency order, so renaming the capture does
+not make the same block a new observation.
 
-When saved products agree, the declaration produces `population_CH*.json`.
 Invalid rows retain a false `valid` flag and a null `required_multiplier_q16`.
-When product parity fails, diagnostic scores remain but no population file
-is emitted. Do not edit out invalid or mismatching rows to claim qualification.
+When product parity fails, the scores remain as diagnostics. Do not edit out
+invalid or mismatching rows.
 
-Calibration and evaluation must use the same score profile, the same fixed
-packing and input state, and the same producer. Use one fixed clock reference
-and one state-validity interval that covers both independent captures, so that
-only their plans, raw files, and units differ. Point the calibration plan at the
-exported profile and population files with their exact hashes, and then follow
-the proposal and held-out validation procedure. The replay does not cover
-threshold selection, validation of full-rate invalid handling, the ten-second
-visibility endpoint, or the authorization of applied masks.
+The replay checks the kernel and the recorded products; it sets no word. A
+channel's word is its fixed word (FIXED_WORD.md). The replay does not cover
+validation of full-rate invalid handling, the ten-second visibility endpoint,
+or the authorization of applied masks.

@@ -31,7 +31,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-calibration = [
+testbench = [
   "scipy",
 ]
 test = [

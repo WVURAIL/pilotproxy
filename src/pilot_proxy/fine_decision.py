@@ -61,8 +61,7 @@ way, with no scan over a floating-point threshold grid.
 Rank and integer multiplier
 ---------------------------
 
-The float calibration of the survey (fine_reduction.calibrate_cfar) uses
-medians and interpolated quantiles. These operations do not define a
+A float threshold on medians and interpolated quantiles does not define a
 bit-exact result across NumPy, NVCC, and compiler implementations. With a
 rank reference and a Q16 multiplier, the test is exact, and the
 sensitivity to contamination in the upper background tail is reduced.

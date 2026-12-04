@@ -6,16 +6,12 @@ import pytest
 
 import pilot_proxy.fine_reduction as fine_reduction_module
 from pilot_proxy.fine_reduction import (
-    CFAR_MODE_MEDIAN_LEFT,
-    CFAR_MODE_QUANTILE_FALLBACK,
     FINE_PAD_FACTOR,
-    calibrate_cfar,
     fine_bin_count,
     fine_bin_frequencies_hz,
     fine_reduce,
     frame_powers_from_fine_u64,
     independent_bin_mask,
-    p_fa_to_threshold_k,
     coarse_power_ratio_from_powers,
 )
 
@@ -168,34 +164,3 @@ def test_independent_bin_mask_guard_and_census() -> None:
     assert mask[(10 + guard + FINE_PAD_FACTOR) % p2]
 
 
-def test_cfar_median_left_mode_and_detection() -> None:
-    rng = np.random.default_rng(RNG_SEED + 2)
-    p2 = fine_bin_count(WINDOWS)
-    f = 1.0 + 0.05 * rng.standard_normal(p2)
-    hot = 7 * FINE_PAD_FACTOR
-    f[hot] = 5.0
-    calibration = calibrate_cfar(f, designated_bins=[], p_fa=1.0e-3)
-    assert calibration.mode == CFAR_MODE_MEDIAN_LEFT
-    assert calibration.location == pytest.approx(1.0, abs=0.05)
-    assert 0.0 < calibration.scale < 0.2
-    assert calibration.null_bulk_exceedance_fraction < 0.05
-    assert "nd_flag_rate" not in calibration.as_dict()
-    assert "null_bulk_exceedance_fraction" in calibration.as_dict()
-
-
-def test_cfar_quantile_fallback_triggers_on_contaminated_bulk() -> None:
-    rng = np.random.default_rng(RNG_SEED + 3)
-    p2 = fine_bin_count(WINDOWS)
-    f = 1.0 + 0.02 * rng.standard_normal(p2)
-    # contaminate a third of the independent bins with a hot shelf
-    idx = np.flatnonzero(independent_bin_mask(p2))
-    f[idx[:: 3]] = 3.0
-    calibration = calibrate_cfar(f, p_fa=1.0e-3, fallback_flag_fraction=0.05)
-    assert calibration.mode == CFAR_MODE_QUANTILE_FALLBACK
-
-
-def test_threshold_k_matches_gaussian_tail() -> None:
-    assert p_fa_to_threshold_k(0.1587) == pytest.approx(1.0, abs=2e-3)
-    assert p_fa_to_threshold_k(1.0e-3) == pytest.approx(3.0902, abs=1e-3)
-    with pytest.raises(ValueError):
-        p_fa_to_threshold_k(0.9)

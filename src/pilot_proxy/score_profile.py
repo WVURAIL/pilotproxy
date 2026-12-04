@@ -1,9 +1,7 @@
-"""Score profiles and trial populations for fine-score measurements.
+"""Score profiles for fine-score measurements.
 
 A score profile records the receiver, weights, producer, and fine
-geometry of a frozen fine decision, version 1 or 2. Its population lists the
-minimum keeping Q16 word of each trial. These records are written and
-checked by capture replay.
+geometry of a frozen fine decision. Capture replay writes and checks it.
 
 Validation confirms that the declared identities and evidence are
 consistent with each other. Their physical accuracy is not covered here,
@@ -28,7 +26,6 @@ from pilot_proxy.fine_decision import (
 )
 
 PROFILE_SCHEMA = "pilotproxy_fine_score_profile_v1"
-POPULATION_SCHEMA = "pilotproxy_fine_score_population_v1"
 SCORE_ENCODING = "minimum_keeping_multiplier_q16_v1"
 SUPPORT_RULE = "positive_denominator_rank_v1"
 

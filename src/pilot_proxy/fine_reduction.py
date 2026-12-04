@@ -32,24 +32,6 @@ For the float prototype only, the Parseval identity
 ``sum_b S[n, b] == pad * windows * sum_m |z[n, m]|^2`` holds, and it is
 checked at ULP tolerance in its own tests.
 
-The CFAR prototype uses a pre-registered null-bulk calibration. Here, the
-location is the median and the scale is the left-side spread (the median
-minus the 15.87th percentile) of the independent, non-designated fine
-bins. These are every ``FINE_PAD_FACTOR``-th bin, with the designated
-transmitter bins and a guard margin removed, along with any
-census-excluded bins. The mean of the full mixture is never used. When
-the null bulk itself is contaminated (a flag fraction above
-``fallback_flag_fraction``), the calibration falls back to lower
-quantiles (location = P25, scale = (P25 - P2.275) / 2) and records the
-mode.
-
-Detections are declared on any bin against the null calibration, which
-removes the census dependency of designated-only rules. For the same
-null-bulk bins, the fraction that exceeds the fitted threshold is reported
-as ``null_bulk_exceedance_fraction``. Since this fraction is measured on the
-bins that set the threshold, it is an in-sample diagnostic and gives no
-independent estimate of the false-alarm rate.
-
 The float prototype runs on either backend, selected with ``xp=numpy``
 (default) or ``xp=cupy``. Its integer row energies are computed with
 integer dtypes on both backends. Under numpy, the FFTs use complex128
@@ -61,32 +43,16 @@ tolerance in the CUDA test
 from __future__ import annotations
 
 from dataclasses import dataclass
-from statistics import NormalDist
 from typing import Any, Sequence
 
 import numpy as np
 
 FINE_PAD_FACTOR = 2
-CFAR_LEFT_QUANTILE = 0.1587  # one-sided 1-sigma equivalent
-CFAR_FALLBACK_LOCATION_QUANTILE = 0.25
-CFAR_FALLBACK_LEFT_QUANTILE = 0.02275  # two-sided 2-sigma equivalent
-CFAR_DEFAULT_P_FA = 1.0e-3
 CFAR_DEFAULT_GUARD_FINE_BINS = 1
-CFAR_DEFAULT_FALLBACK_FLAG_FRACTION = 0.2
-CFAR_MODE_MEDIAN_LEFT = "median_left_side_scale"
-CFAR_MODE_QUANTILE_FALLBACK = "quantile_fallback"
 
 WEIGHT_TERM_TARGET = 0
 WEIGHT_TERM_REF_LOWER = 1
 WEIGHT_TERM_REF_UPPER = 2
-
-
-def p_fa_to_threshold_k(p_fa: float) -> float:
-    """Gaussian-consistent one-sided threshold multiplier for a target P_FA."""
-    p = float(p_fa)
-    if not 0.0 < p < 0.5:
-        raise ValueError("p_fa must be in (0, 0.5).")
-    return float(NormalDist().inv_cdf(1.0 - p))
 
 
 def fine_bin_count(windows_per_stream: int, pad_factor: int = FINE_PAD_FACTOR) -> int:
@@ -133,32 +99,6 @@ def independent_bin_mask(
     for b in census_excluded_bins:
         mask[int(b) % n] = False
     return mask
-
-
-@dataclass
-class CfarCalibration:
-    location: float
-    scale: float
-    threshold: float
-    threshold_k: float
-    p_fa: float
-    mode: str
-    num_null_bins: int
-    null_bulk_exceedance_fraction: float
-
-    def as_dict(self) -> dict[str, Any]:
-        return {
-            "location": float(self.location),
-            "scale": float(self.scale),
-            "threshold": float(self.threshold),
-            "threshold_k": float(self.threshold_k),
-            "p_fa": float(self.p_fa),
-            "mode": str(self.mode),
-            "num_null_bins": int(self.num_null_bins),
-            "null_bulk_exceedance_fraction": float(
-                self.null_bulk_exceedance_fraction
-            ),
-        }
 
 
 @dataclass
@@ -336,67 +276,4 @@ def fine_reduce(
         num_streams=streams,
         windows_per_stream=windows,
         pad_factor=int(pad_factor),
-    )
-
-
-def calibrate_cfar(
-    fine_power_ratio: np.ndarray,
-    *,
-    designated_bins: Sequence[int] = (),
-    census_excluded_bins: Sequence[int] = (),
-    guard_fine_bins: int = CFAR_DEFAULT_GUARD_FINE_BINS,
-    pad_factor: int = FINE_PAD_FACTOR,
-    p_fa: float = CFAR_DEFAULT_P_FA,
-    fallback_flag_fraction: float = CFAR_DEFAULT_FALLBACK_FLAG_FRACTION,
-) -> CfarCalibration:
-    """Return the pre-registered null-bulk calibration of the fine statistic.
-
-    Location and scale come from the independent non-designated bins
-    (median + left-side spread), never from the mean of the full mixture.
-    A contaminated null bulk (flag fraction above
-    ``fallback_flag_fraction``) triggers the lower-quantile fallback.
-    """
-    f = np.asarray(fine_power_ratio, dtype=np.float64)
-    mask = independent_bin_mask(
-        f.shape[-1],
-        pad_factor=pad_factor,
-        designated_bins=designated_bins,
-        guard_fine_bins=guard_fine_bins,
-        census_excluded_bins=census_excluded_bins,
-    )
-    null_bins = f[mask]
-    if null_bins.size < 8:
-        raise ValueError(
-            "too few independent null bins for CFAR calibration; check "
-            "designated/census exclusions."
-        )
-    k = p_fa_to_threshold_k(p_fa)
-
-    location = float(np.median(null_bins))
-    scale = float(location - np.quantile(null_bins, CFAR_LEFT_QUANTILE))
-    mode = CFAR_MODE_MEDIAN_LEFT
-    if scale <= 0.0:
-        scale = float(np.std(null_bins)) or 1.0
-    threshold = location + k * scale
-    null_bulk_exceedance_fraction = float(np.mean(null_bins > threshold))
-
-    if null_bulk_exceedance_fraction > float(fallback_flag_fraction):
-        location = float(np.quantile(null_bins, CFAR_FALLBACK_LOCATION_QUANTILE))
-        left = float(np.quantile(null_bins, CFAR_FALLBACK_LEFT_QUANTILE))
-        scale = max((location - left) / 2.0, 1.0e-12)
-        threshold = location + k * scale
-        null_bulk_exceedance_fraction = float(
-            np.mean(null_bins > threshold)
-        )
-        mode = CFAR_MODE_QUANTILE_FALLBACK
-
-    return CfarCalibration(
-        location=location,
-        scale=scale,
-        threshold=threshold,
-        threshold_k=float(k),
-        p_fa=float(p_fa),
-        mode=mode,
-        num_null_bins=int(null_bins.size),
-        null_bulk_exceedance_fraction=null_bulk_exceedance_fraction,
     )

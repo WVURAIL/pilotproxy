@@ -5,6 +5,9 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- Removed the last calibration paths: capture replay no longer exports score populations
+  (`population_CH*.json`), `fine_reduction.calibrate_cfar` and its constants are gone, and
+  `runtime_calibration.py` is `score_profile.py`. The `calibration` extra is now `testbench`.
 - Fixed words replace threshold calibration. `pilot-proxy fixed-words` writes each channel's word from the
   residual tolerance, the coupling and the detector geometry (`fixed_word.py`), with `r_c` and the null level
   from the channelizer model and the weights, and `bind-fixed-words` binds a word table into an exported

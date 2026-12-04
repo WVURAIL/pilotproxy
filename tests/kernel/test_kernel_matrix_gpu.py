@@ -111,11 +111,6 @@ def integer_rows(packed, weights):
     return np.stack((real.T, imag.T), axis=-1)
 
 
-def frame_powers(fine):
-    """Return the frame powers as the all-bin sums of the fine spectrum (kernel core 3.0.0)."""
-    return np.asarray(fine).sum(axis=-1, dtype=np.uint64)
-
-
 @pytest.mark.parametrize(
     "streams,batch,pattern",
     [
@@ -146,38 +141,32 @@ def test_all_exact_paths_and_reused_outputs(kernel_build, streams, batch, patter
     expected_fine = np.stack(
         [fine_power_fx(frame, num_streams=streams) for frame in expected_rows]
     )
-    expected_power = frame_powers(expected_fine)
     device_input = cp.asarray(packed)
     handle = kernel.create_raw_batch(rows, batch, device_input.data.ptr)
     tap = cp.full((batch, 3, rows, 2), -1, dtype=cp.int32)
-    powers = cp.full((batch, 3), UNWRITTEN, dtype=cp.uint64)
     fine = cp.full((batch, 3, FINE_BINS), UNWRITTEN, dtype=cp.uint64)
     mask = cp.full(batch, -1, dtype=cp.int32)
     bulk = np.zeros(FINE_BINS, dtype=bool)
     bulk[::2] = True
     try:
         # In the staged path, the row projections are computed and the fine
-        # stage is run over the same device buffer. The frame powers are formed
-        # on the host as the bin sums.
+        # stage is run over the same device buffer.
         kernel.compute_row_projections_i32(handle, weights.ctypes.data, tap.data.ptr)
         np.testing.assert_array_equal(cp.asnumpy(tap), expected_rows)
         kernel.compute_fine_powers_u64(
             tap.data.ptr, streams, WINDOWS, batch, fine.data.ptr
         )
         np.testing.assert_array_equal(cp.asnumpy(fine), expected_fine)
-        np.testing.assert_array_equal(frame_powers(cp.asnumpy(fine)), expected_power)
 
-        # fused path, which returns the fine powers and the device-reduced
-        # frame powers
+        # fused path
         kernel.compute_fused_fine_u64(
-            handle, weights.ctypes.data, fine.data.ptr, powers.data.ptr, tap.data.ptr
+            handle, weights.ctypes.data, fine.data.ptr, tap.data.ptr
         )
         np.testing.assert_array_equal(cp.asnumpy(fine), expected_fine)
-        np.testing.assert_array_equal(cp.asnumpy(powers), expected_power)
         np.testing.assert_array_equal(cp.asnumpy(tap), expected_rows)
 
         # Repeated calls must clear the counters and fine powers, even for zero
-        # frames. The optional frame-power tap must carry the same sums, and an
+        # frames. A bound row-projection tap must carry the exact rows, and an
         # unbound tap must be left untouched.
         for anchor, width, rank, multiplier in (
             (0, 2, 0, 1),
@@ -196,7 +185,7 @@ def test_all_exact_paths_and_reused_outputs(kernel_build, streams, batch, patter
                 for frame in expected_fine
             ]
             for taps in (True, False, False):
-                powers.fill(UNWRITTEN)
+                tap.fill(-1)
                 kernel.compute_fused_fine_mask_u64(
                     handle,
                     weights.ctypes.data,
@@ -207,16 +196,14 @@ def test_all_exact_paths_and_reused_outputs(kernel_build, streams, batch, patter
                     multiplier,
                     fine.data.ptr,
                     mask.data.ptr,
-                    powers.data.ptr if taps else 0,
                     tap.data.ptr if taps else 0,
                 )
                 np.testing.assert_array_equal(cp.asnumpy(fine), expected_fine)
                 np.testing.assert_array_equal(cp.asnumpy(mask), expected_mask)
                 if taps:
-                    np.testing.assert_array_equal(cp.asnumpy(powers), expected_power)
                     np.testing.assert_array_equal(cp.asnumpy(tap), expected_rows)
                 else:
-                    assert (cp.asnumpy(powers) == UNWRITTEN).all()
+                    assert (cp.asnumpy(tap) == -1).all()
         assert kernel.last_error() == ""
     finally:
         kernel.destroy(handle)
@@ -231,10 +218,9 @@ def test_weight_changes_across_live_handles(kernel_build):
     ]
     device_input = cp.asarray(packed)
     fine = cp.empty((3, FINE_BINS), dtype=cp.uint64)
-    powers = cp.empty(3, dtype=cp.uint64)
 
     def expected_for(w):
-        return frame_powers(fine_power_fx(integer_rows(packed, w), num_streams=1))
+        return fine_power_fx(integer_rows(packed, w), num_streams=1)
 
     handles = []
     try:
@@ -243,15 +229,15 @@ def test_weight_changes_across_live_handles(kernel_build):
         for index in (0, 1, 0, 1, 0):
             kernel.compute_fused_fine_u64(
                 handles[index], weights[index].ctypes.data,
-                fine.data.ptr, powers.data.ptr, 0,
+                fine.data.ptr, 0,
             )
-            np.testing.assert_array_equal(cp.asnumpy(powers), expected_for(weights[index]))
+            np.testing.assert_array_equal(cp.asnumpy(fine), expected_for(weights[index]))
         # A host buffer can change without its address changing.
         weights[0][:] = weights[1]
         kernel.compute_fused_fine_u64(
-            handles[0], weights[0].ctypes.data, fine.data.ptr, powers.data.ptr, 0
+            handles[0], weights[0].ctypes.data, fine.data.ptr, 0
         )
-        np.testing.assert_array_equal(cp.asnumpy(powers), expected_for(weights[0]))
+        np.testing.assert_array_equal(cp.asnumpy(fine), expected_for(weights[0]))
     finally:
         for handle in handles:
             kernel.destroy(handle)
@@ -282,18 +268,16 @@ def test_native_error_does_not_poison_the_next_call(kernel_build):
     cp, kernel, k = kernel_build
     weights = np.ones((3, k), dtype=np.int8)
     fine = cp.empty((3, FINE_BINS), dtype=cp.uint64)
-    powers = cp.empty(3, dtype=cp.uint64)
     with pytest.raises(RuntimeError, match="handle is null"):
         kernel.compute_fused_fine_u64(
-            None, weights.ctypes.data, fine.data.ptr, powers.data.ptr, 0
+            None, weights.ctypes.data, fine.data.ptr, 0
         )
     packed = cp.zeros((WINDOWS, k), dtype=cp.int8)
     handle = kernel.create_raw(WINDOWS, packed.data.ptr)
     try:
         kernel.compute_fused_fine_u64(
-            handle, weights.ctypes.data, fine.data.ptr, powers.data.ptr, 0
+            handle, weights.ctypes.data, fine.data.ptr, 0
         )
-        np.testing.assert_array_equal(cp.asnumpy(powers), [0, 0, 0])
         np.testing.assert_array_equal(
             cp.asnumpy(fine), np.zeros((3, FINE_BINS), dtype=np.uint64)
         )

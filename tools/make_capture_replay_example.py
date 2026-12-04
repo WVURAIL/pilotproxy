@@ -4,8 +4,7 @@
 The default pair has one valid random block and one invalid all-zero block.
 With --valid-only, both blocks are uniform synthetic draws, so every block has a
 score. With --decision-version fine_decision_v3, the bound
-channel carries a fine decision v3 word and the dtv_stat frames are written
-too. Neither fixture can qualify a threshold or test a GPU implementation.
+channel carries a fine decision v3 word. Neither fixture can qualify a threshold or test a GPU implementation.
 """
 
 from __future__ import annotations
@@ -67,13 +66,6 @@ def native_frame(payload, *, kind, sequence, counter, geometry):
             1,
         ),
         "masks": ("dtv_mask", 9, (geometry.num_freq,), ("F",), geometry.block_samples),
-        "powers": (
-            "dtv_powers",
-            6,
-            (geometry.num_freq, 3),
-            ("F", "W"),
-            geometry.block_samples,
-        ),
         "stat": ("dtv_stat", 6, (geometry.num_freq, 2), ("F", "S"), geometry.block_samples),
     }
     name, dtype, dims, names, downsampling = layouts[kind]
@@ -108,14 +100,13 @@ def make_example(
     valid_only=False,
     weight_coordinate_system=WEIGHT_COORDINATE_POST_NYQUIST_ZONE,
     decision_version=FINE_DECISION_VERSION,
-    stat=None,
     v3_words=None,
     control=False,
     frequency_ids=(2408, 1600),
 ):
     """Write a new example directory and return its replay plan path.
 
-    The dtv_stat frames are written when ``stat`` is true. By default they are written for fine_decision_v3 only.
+    The voltage, dtv_mask and dtv_stat frames are written, as Kotekan records them.
     ``v3_words`` replaces the Q16 words of a fine_decision_v3 calibration.
     ``control`` adds the channel-37 control row (chord id 3115), bound when 3115 is in ``frequency_ids``.
     """
@@ -123,8 +114,6 @@ def make_example(
         raise ValueError(f"unknown decision version {decision_version!r}")
     if v3_words is not None and decision_version != FINE_DECISION_V3_VERSION:
         raise ValueError("v3_words needs fine_decision_v3")
-    if stat is None:
-        stat = decision_version == FINE_DECISION_V3_VERSION
     output = Path(output_dir).resolve()
     output.mkdir(parents=True, exist_ok=False)
     receiver = json.loads(
@@ -304,7 +293,7 @@ def make_example(
         },
     }
     write_json(output / "producer.json", producer)
-    kinds = ("voltage", "masks", "powers") + (("stat",) if stat else ())
+    kinds = ("voltage", "masks", "stat")
     recordings = {kind: bytearray() for kind in kinds}
     weights = (output / "bundle/weights.bin").read_bytes()
     for block, seed in enumerate(np.random.SeedSequence(SEED).spawn(2)):
@@ -319,7 +308,6 @@ def make_example(
         payloads = {
             "voltage": voltage.tobytes(),
             "masks": products.masks.tobytes(),
-            "powers": products.powers.astype("<u8").tobytes(),
             "stat": products.stats.astype("<u8").tobytes(),
         }
         for kind in recordings:
@@ -373,7 +361,7 @@ def main():
         "--decision-version",
         choices=FINE_DECISION_VERSIONS,
         default=FINE_DECISION_VERSION,
-        help="fine decision of the bound channel (default: %(default)s); fine_decision_v3 also writes dtv_stat",
+        help="fine decision of the bound channel (default: %(default)s)",
     )
     args = parser.parse_args()
     print(make_example(args.output_dir, valid_only=args.valid_only, decision_version=args.decision_version))

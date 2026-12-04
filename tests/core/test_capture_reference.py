@@ -68,7 +68,6 @@ def metadata(geometry, kind="voltage", sequence=100, downsampling=4):
     layouts = {
         "voltage": (b"E", 8, (geometry.num_times, geometry.num_freq, 2, geometry.num_dishes), (b"T", b"F", b"P", b"D")),
         "mask": (b"dtv_mask", 9, (geometry.num_freq,), (b"F",)),
-        "power": (b"dtv_powers", 6, (geometry.num_freq, 3), (b"F", b"W")),
         "stat": (b"dtv_stat", 6, (geometry.num_freq, 2), (b"F", b"S")),
     }
     m.name, m.type, dims, names = layouts[kind]
@@ -110,13 +109,13 @@ def captured_frames(tmp_path, geometry):
     mask = write_frames(tmp_path / "mask.raw", [
         (metadata(geometry, "mask", downsampling=geometry.block_samples * 4), bytes(geometry.mask_frame_size)),
     ])
-    power = write_frames(tmp_path / "power.raw", [
-        (metadata(geometry, "power", downsampling=geometry.block_samples * 4), bytes(geometry.power_frame_size)),
+    stat = write_frames(tmp_path / "stat.raw", [
+        (metadata(geometry, "stat", downsampling=geometry.block_samples * 4), bytes(geometry.stat_frame_size)),
     ])
     return (
         read_raw_frames([voltage], geometry.voltage_frame_size),
         read_raw_frames([mask], geometry.mask_frame_size),
-        read_raw_frames([power], geometry.power_frame_size),
+        read_raw_frames([stat], geometry.stat_frame_size),
     )
 
 
@@ -124,8 +123,8 @@ def test_native_metadata_abi_and_frame_offsets(tmp_path, geometry):
     assert ctypes.sizeof(NativeMetadata) == CHORD_METADATA_SIZE == 148888
     assert NativeMetadata.nfreq.offset == CHORD_NFREQ_OFFSET == 528
     assert NativeMetadata.coarse_freq.offset == CHORD_COARSE_FREQ_OFFSET == 532
-    voltage, masks, powers = captured_frames(tmp_path, geometry)
-    assert validate_frames(voltage, masks, powers, 2, geometry=geometry) == 1
+    voltage, masks, stats = captured_frames(tmp_path, geometry)
+    assert validate_frames(voltage, masks, stats, 2, geometry=geometry) == 1
     assert voltage[0].frequency_ids == (2408, 1600)
     assert voltage[0].payload_offset == 4 + CHORD_METADATA_SIZE
     assert voltage[1].frame_offset == 4 + CHORD_METADATA_SIZE + geometry.voltage_frame_size
@@ -213,20 +212,17 @@ def test_frame_configuration_and_timing_refusals(tmp_path, geometry, kind, field
         validate_frames(*frames, 2, geometry=geometry)
 
 
-def test_stat_frames_are_checked_like_the_products(tmp_path, geometry):
-    frames = captured_frames(tmp_path, geometry)
-    path = write_frames(tmp_path / "stat.raw", [
-        (metadata(geometry, "stat", downsampling=geometry.block_samples * 4), bytes(geometry.stat_frame_size)),
-    ])
-    stats = read_raw_frames([path], geometry.stat_frame_size)
-    assert validate_frames(*frames, 2, geometry=geometry, stats=stats) == 1
-    with pytest.raises(ValueError, match="stat frame count"):
-        validate_frames(*frames, 2, geometry=geometry, stats=stats * 2)
+def test_stat_frames_are_checked_like_the_masks(tmp_path, geometry):
+    voltage, masks, stats = captured_frames(tmp_path, geometry)
+    assert validate_frames(voltage, masks, stats, 2, geometry=geometry) == 1
+    with pytest.raises(ValueError, match="frame counts"):
+        validate_frames(voltage, masks, stats * 2, 2, geometry=geometry)
     for field, value in (("array_name", "dtv_powers"), ("data_type", 9), ("dimensions", (2, 3)),
                          ("dimension_names", ("F", "W")), ("dimension_scaling", (1, 2)), ("fpga_seq_num", 101),
                          ("time_downsampling_fpga", 4), ("frequency_ids", (1600, 2408))):
         with pytest.raises(ValueError, match="stat frame 0"):
-            validate_frames(*frames, 2, geometry=geometry, stats=[dataclasses.replace(stats[0], **{field: value})])
+            validate_frames(voltage, masks, [dataclasses.replace(stats[0], **{field: value})], 2,
+                            geometry=geometry)
 
 
 def test_whole_blocks_and_complete_counts_required(tmp_path, geometry):
@@ -293,9 +289,9 @@ def test_exact_reference_matches_scalar_projection_and_fft(k, reverse, version):
     assert result.decisions[0] == boundary(fine, **args)
     assert result.masks[0] == decide(fine, multiplier_q16=65536, **args).mask
     assert result.decisions[0].valid
-    np.testing.assert_array_equal(result.powers[0], fine.sum(axis=1, dtype=np.uint64))
+    assert result.stats[0].tolist() == [0, 2**64 - 1]
     assert result.decisions[1] is None and result.masks[1] == 0
-    assert result.powers[1].tolist() == [0, 0, 0]
+    assert result.stats[1].tolist() == [0, 2**64 - 1]
 
 
 def v3_bundle(k, **words):

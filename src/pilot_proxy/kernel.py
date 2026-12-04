@@ -97,7 +97,7 @@ class KernelFeatures:
 # Only the core major version is bound to the PilotProxy C API. Older
 # libraries use a different symbol namespace and must be rebuilt together with
 # their consumers.
-REQUIRED_CORE_MAJOR = 4
+REQUIRED_CORE_MAJOR = 5
 
 
 @dataclass(frozen=True)
@@ -313,7 +313,6 @@ class PilotProxyKernel:
                 ctypes.c_void_p,  # handle
                 ctypes.c_void_p,  # weights pointer (host)
                 ctypes.c_void_p,  # device uint64 fine-power output pointer
-                ctypes.c_void_p,  # device uint64 frame powers (sum over fine bins)
                 ctypes.c_void_p,  # optional device int32 row-projection tap (or NULL)
             ]
             self._lib.PilotProxy_Compute_FusedFine_U64.restype = None
@@ -337,7 +336,6 @@ class PilotProxyKernel:
                 ctypes.c_ulonglong,  # multiplier_q16
                 ctypes.c_void_p,   # device uint64 fine-power accumulator
                 ctypes.c_void_p,   # device int32 mask output
-                ctypes.c_void_p,   # optional device uint64 frame powers (or NULL)
                 ctypes.c_void_p,   # optional device int32 row-projection tap (or NULL)
             ]
             self._lib.PilotProxy_Compute_FusedFineMask_U64.restype = None
@@ -355,7 +353,7 @@ class PilotProxyKernel:
                 ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int,
                 ctypes.POINTER(ctypes.c_uint64), ctypes.c_int, ctypes.c_ulonglong,
                 ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
-                ctypes.c_void_p, ctypes.c_void_p,
+                ctypes.c_void_p,
             ]
             self._lib.PilotProxy_Compute_FusedFineMaskWithSupport_U64.restype = None
         self._has_supports_fused_fine_mask_with_support = _has_symbol(
@@ -387,7 +385,7 @@ class PilotProxyKernel:
         if self._has_fine_stat_v3:
             self._lib.PilotProxy_Compute_FineStatV3_U64.argtypes = [
                 ctypes.c_void_p, ctypes.c_void_p,
-                ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+                ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
             ]
             self._lib.PilotProxy_Compute_FineStatV3_U64.restype = None
             self._lib.PilotProxy_Supports_FineStatV3.argtypes = []
@@ -695,21 +693,15 @@ class PilotProxyKernel:
         handle,
         weights_ptr: int,
         fine_powers_ptr: int,
-        powers_ptr: int,
         row_projections_tap_ptr: int = 0,
     ):
-        """Compute exact fine powers and frame powers from packed samples.
+        """Compute exact fine powers from packed samples.
 
         In the fused path (core 2.2.0), the row projections are kept in
         shared memory and the fxfft256 v1 fine powers are accumulated in one
         launch. fine_powers_ptr holds batch * num_weight_terms * 256 uint64
         elements, which the library zeros before accumulation. The output
         matches the composed path bit for bit.
-
-        powers_ptr holds batch * num_weight_terms uint64 elements. In core
-        3.0.0 and later, each element is the sum of the 256 finalized fine
-        powers, reduced after the fused launch, and it equals
-        fine.sum(axis=-1) on the host exactly.
 
         An optional row_projections_tap_ptr receives the same layout and
         bits as compute_row_projections_i32. It is zero in production, so no
@@ -723,7 +715,6 @@ class PilotProxyKernel:
             handle,
             weights_ptr,
             fine_powers_ptr,
-            powers_ptr,
             row_projections_tap_ptr if row_projections_tap_ptr else None,
         )
         self._check_call("PilotProxy_Compute_FusedFine_U64")
@@ -738,13 +729,13 @@ class PilotProxyKernel:
 
     def compute_fused_fine_mask_u64(
         self, handle, weights_ptr, anchor_bin, designated_half_width, bulk_mask_words,
-        cfar_rank, multiplier_q16, fine_powers_ptr, mask_ptr, powers_ptr=0,
+        cfar_rank, multiplier_q16, fine_powers_ptr, mask_ptr,
         row_projections_tap_ptr=0,
     ):
-        """Compute the fine decision v1 mask with optional frame-power and row-projection taps."""
+        """Compute the fine decision v1 mask with an optional row-projection tap."""
         self._compute_fused_fine_mask_u64(
             handle, weights_ptr, anchor_bin, designated_half_width, bulk_mask_words,
-            cfar_rank, multiplier_q16, fine_powers_ptr, mask_ptr, powers_ptr,
+            cfar_rank, multiplier_q16, fine_powers_ptr, mask_ptr,
             row_projections_tap_ptr,
         )
 
@@ -759,7 +750,7 @@ class PilotProxyKernel:
     def compute_fused_fine_mask_with_support_u64(
         self, handle, weights_ptr, anchor_bin, designated_half_width, bulk_mask_words,
         cfar_rank, multiplier_q16, fine_powers_ptr, mask_ptr, rank_valid_ptr,
-        n_bulk_ptr, powers_ptr=0, row_projections_tap_ptr=0,
+        n_bulk_ptr, row_projections_tap_ptr=0,
     ):
         """Write the mask bits and the int32[batch] rank_valid and n_bulk outputs.
 
@@ -774,7 +765,7 @@ class PilotProxyKernel:
         )
         self._compute_fused_fine_mask_u64(
             handle, weights_ptr, anchor_bin, designated_half_width, bulk_mask_words,
-            cfar_rank, multiplier_q16, fine_powers_ptr, mask_ptr, powers_ptr,
+            cfar_rank, multiplier_q16, fine_powers_ptr, mask_ptr,
             row_projections_tap_ptr, support=support,
         )
 
@@ -785,20 +776,20 @@ class PilotProxyKernel:
 
     def compute_fused_fine_mask_v2_u64(
         self, handle, weights_ptr, anchor_bin, designated_half_width, bulk_mask_words,
-        cfar_rank, multiplier_q16, fine_powers_ptr, mask_ptr, powers_ptr=0,
+        cfar_rank, multiplier_q16, fine_powers_ptr, mask_ptr,
         row_projections_tap_ptr=0,
     ):
         """Compute the fine decision v2 mask, with the arguments of the v1 call."""
         self._compute_fused_fine_mask_u64(
             handle, weights_ptr, anchor_bin, designated_half_width, bulk_mask_words,
-            cfar_rank, multiplier_q16, fine_powers_ptr, mask_ptr, powers_ptr,
+            cfar_rank, multiplier_q16, fine_powers_ptr, mask_ptr,
             row_projections_tap_ptr, version=2,
         )
 
     def compute_fused_fine_mask_v2_with_support_u64(
         self, handle, weights_ptr, anchor_bin, designated_half_width, bulk_mask_words,
         cfar_rank, multiplier_q16, fine_powers_ptr, mask_ptr, rank_valid_ptr,
-        n_bulk_ptr, powers_ptr=0, row_projections_tap_ptr=0,
+        n_bulk_ptr, row_projections_tap_ptr=0,
     ):
         """Compute the fine decision v2 mask with the rank-support outputs."""
         support = (
@@ -807,7 +798,7 @@ class PilotProxyKernel:
         )
         self._compute_fused_fine_mask_u64(
             handle, weights_ptr, anchor_bin, designated_half_width, bulk_mask_words,
-            cfar_rank, multiplier_q16, fine_powers_ptr, mask_ptr, powers_ptr,
+            cfar_rank, multiplier_q16, fine_powers_ptr, mask_ptr,
             row_projections_tap_ptr, support=support, version=2,
         )
 
@@ -822,7 +813,6 @@ class PilotProxyKernel:
         multiplier_q16: int,
         fine_powers_ptr: int,
         mask_ptr: int,
-        powers_ptr: int = 0,
         row_projections_tap_ptr: int = 0,
         *,
         support: tuple[int, int] | None = None,
@@ -840,13 +830,8 @@ class PilotProxyKernel:
         also uses it as the completion counter during the launch.
         ``fine_powers_ptr`` is the required exact accumulator.
 
-        When nonzero, ``powers_ptr`` receives the frame powers
-        ``P_r = sum over the 256 fine bins of S_r[f]`` (batch *
-        num_weight_terms uint64, kernel core 3.0.0). These are the same
-        values that ``compute_fused_fine_u64`` writes. When nonzero,
-        ``row_projections_tap_ptr`` receives the exact row projections.
-        Both are 0 in production, and the frame powers are never read by
-        the decision. The anchor, width, rank, and multiplier are taken from
+        When nonzero, ``row_projections_tap_ptr`` receives the exact row
+        projections. It is 0 in production. The anchor, width, rank, and multiplier are taken from
         the runtime bundle.
         """
         symbol = "PilotProxy_Compute_FusedFineMaskWithSupport_U64" if support is not None else "PilotProxy_Compute_FusedFineMask_U64"
@@ -902,7 +887,6 @@ class PilotProxyKernel:
             fine_powers_ptr,
             mask_ptr,
             *(support or ()),
-            powers_ptr if powers_ptr else None,
             row_projections_tap_ptr if row_projections_tap_ptr else None,
         )
         self._check_call(symbol)
@@ -913,7 +897,7 @@ class PilotProxyKernel:
                     and int(self._lib.PilotProxy_Supports_FineStatV3()) == 1)
 
     def compute_fine_stat_v3_u64(
-        self, handle, weights_ptr, fine_powers_ptr, stat_ptr, powers_ptr=0, row_projections_tap_ptr=0,
+        self, handle, weights_ptr, fine_powers_ptr, stat_ptr, row_projections_tap_ptr=0,
     ):
         """Compute the fine decision v3 statistic ``[n_peak, d_rho]`` of every batch entry.
 
@@ -928,7 +912,6 @@ class PilotProxyKernel:
             handle, weights_ptr,
             _checked_uint64(fine_powers_ptr, field="fine_powers_ptr", positive=True),
             _checked_uint64(stat_ptr, field="stat_ptr", positive=True),
-            powers_ptr if powers_ptr else None,
             row_projections_tap_ptr if row_projections_tap_ptr else None,
         )
         self._check_call(symbol)

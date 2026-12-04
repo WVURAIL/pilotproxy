@@ -31,14 +31,13 @@ def test_fractional_absolute_frequency_still_gives_orthogonal_equal_norm_weights
 
 def test_positive_tone_projection_sign_and_single_row_matches_cpu_reference():
     m=core()
-    from pilot_proxy.detector_reference import coarse_power_ratio_cpu_reference
     rng=np.random.default_rng(617)
     iq=rng.normal(size=128*7)+1j*rng.normal(size=128*7)
     z=m.projections(iq);r,status=m.ratios(z)
     assert status["positive_denominator"]==7
     for index in range(7):
-        expected,_=coarse_power_ratio_cpu_reference(iq[index*128:(index+1)*128][None,:],m.weights())
-        assert r[index]==pytest.approx(expected)
+        p=np.abs(iq[index*128:(index+1)*128]@m.weights().conj().T)**2
+        assert r[index]==pytest.approx(2*p[0]/(p[1]+p[2]))
     tone=np.exp(2j*np.pi*m.TARGET*np.arange(128*7)/m.FS)
     p=np.abs(m.projections(tone))**2
     np.testing.assert_allclose(p[:,0],128**2,rtol=1e-14)

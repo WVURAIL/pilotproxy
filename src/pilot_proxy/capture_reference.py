@@ -6,7 +6,8 @@ Adapted from Kotekan ``tools/verify_pilotproxy_pipeline.py`` at
 ``lib/cuda/cudaPilotProxyDetector.cpp`` define the serialized metadata ABI,
 array types and product layouts used here. Only its little-endian LP64 ABI is
 supported. That revision has no ``dtv_stat``, so the stat frame layout follows
-its mask and power layouts (see ``docs/CAPTURE_FINE_REPLAY.md``). No code is
+the layout Kotekan writes since kotekan#1924 (see ``docs/CAPTURE_FINE_REPLAY.md``).
+No code is
 imported from a Kotekan checkout at runtime.
 
 The geometry and file order are supplied by the recording's manifest, and the
@@ -114,10 +115,6 @@ class CaptureGeometry:
     @property
     def mask_frame_size(self) -> int:
         return self.num_freq
-
-    @property
-    def power_frame_size(self) -> int:
-        return self.num_freq * 3 * 8
 
     @property
     def stat_frame_size(self) -> int:
@@ -291,21 +288,19 @@ def read_raw_frames(paths: Sequence[str | Path], frame_size: int) -> list[RawFra
 
 
 def validate_frames(
-    voltage: Sequence[RawFrame], masks: Sequence[RawFrame], powers: Sequence[RawFrame],
-    expected_input_frames: int, *, geometry: CaptureGeometry, stats: Sequence[RawFrame] | None = None,
+    voltage: Sequence[RawFrame], masks: Sequence[RawFrame], stats: Sequence[RawFrame],
+    expected_input_frames: int, *, geometry: CaptureGeometry,
 ) -> int:
     """Require complete blocks, identical frequency order and absolute timing.
 
-    ``stats`` are the optional dtv_stat frames. Like the mask and power frames, there is one per block.
+    There is one mask frame and one dtv_stat frame per block.
     """
     expected_input_frames = _integer(expected_input_frames, "expected_input_frames", 1)
     if expected_input_frames % geometry.frames_per_block:
         raise ValueError("input frame count must contain whole detector blocks")
     num_blocks = expected_input_frames // geometry.frames_per_block
-    if (len(voltage), len(masks), len(powers)) != (expected_input_frames, num_blocks, num_blocks):
-        raise ValueError("voltage/mask/power frame counts do not match complete capture geometry")
-    if stats is not None and len(stats) != num_blocks:
-        raise ValueError("stat frame count does not match complete capture geometry")
+    if (len(voltage), len(masks), len(stats)) != (expected_input_frames, num_blocks, num_blocks):
+        raise ValueError("voltage/mask/stat frame counts do not match complete capture geometry")
     start = voltage[0].fpga_seq_num
     downsampling = voltage[0].time_downsampling_fpga
     layouts = (
@@ -313,12 +308,9 @@ def validate_frames(
          ("T", "F", "P", "D"), geometry.num_times, downsampling, geometry.voltage_frame_size),
         ("mask", masks, "dtv_mask", 9, (geometry.num_freq,), ("F",), geometry.block_samples,
          geometry.block_samples * downsampling, geometry.mask_frame_size),
-        ("power", powers, "dtv_powers", 6, (geometry.num_freq, 3), ("F", "W"), geometry.block_samples,
-         geometry.block_samples * downsampling, geometry.power_frame_size),
+        ("stat", stats, "dtv_stat", 6, (geometry.num_freq, 2), ("F", "S"), geometry.block_samples,
+         geometry.block_samples * downsampling, geometry.stat_frame_size),
     )
-    if stats is not None:
-        layouts += (("stat", stats, "dtv_stat", 6, (geometry.num_freq, 2), ("F", "S"), geometry.block_samples,
-                     geometry.block_samples * downsampling, geometry.stat_frame_size),)
     for kind, frames, name, dtype, dims, names, step, expected_downsampling, frame_size in layouts:
         stride, strides = 1, []
         for extent in reversed(dims):
@@ -389,7 +381,6 @@ def expected_matched_filter_row_projections(real: np.ndarray, imag: np.ndarray, 
 @dataclass(frozen=True)
 class ExpectedProducts:
     masks: np.ndarray
-    powers: np.ndarray
     decisions: tuple[FineRequiredMultiplier | None, ...]
     stats: np.ndarray
     stat_decisions: tuple[int | None, ...]
@@ -398,12 +389,9 @@ class ExpectedProducts:
 def expected_products(
     block_bytes: Any, bundle: dict[str, Any], weight_bank: bytes, *, geometry: CaptureGeometry,
 ) -> ExpectedProducts:
-    """Compute fine masks, exact frame powers, exact Q16 keep boundaries and the v3 statistic.
+    """Compute fine masks, exact Q16 keep boundaries and the v3 statistic.
 
-    The frame powers are the all-bin sums of the exact fxfft256 fine powers,
-    ``P_r = sum_f S_r[f]`` in uint64 (kernel core 3.0.0). These are the values
-    in the stage's ``d_power_out``.
-    Unbound frequencies have zero mask/powers and a ``None`` decision, as in
+    Unbound frequencies have a zero mask and a ``None`` decision, as in
     the submitted stage. Every bound frequency must have a fine calibration.
     A bound control row (channel 37) is decided like a pilot and its mask is
     zero, as the stage writes it without ``mask_control``.
@@ -429,7 +417,6 @@ def expected_products(
     if not isinstance(reverse, bool):
         raise ValueError("time reversal preprocessing must be a boolean")
     masks = np.zeros(geometry.num_freq, dtype=np.uint8)
-    powers = np.zeros((geometry.num_freq, 3), dtype=np.uint64)
     stats = np.zeros((geometry.num_freq, 2), dtype=np.uint64)
     stats[:, 1] = MISSING_ROW  # [0, 2^64 - 1] marks a row the detector does not evaluate
     decisions = []
@@ -451,7 +438,6 @@ def expected_products(
         real, imag = detector_rows_from_voltage(block_bytes, index, reverse, geometry=geometry)
         projections = expected_matched_filter_row_projections(real, imag, weight_bank[offset:offset + nbytes])
         fine = fine_power_fx(projections, num_streams=geometry.num_streams)
-        powers[index] = fine.sum(axis=1, dtype=np.uint64)
         if calibration["decision_version"] != FINE_DECISION_V3_VERSION:
             words = calibration["bulk_mask_words_hex"]
             if not isinstance(words, list) or len(words) != 4 or any(not isinstance(word, str) for word in words):
@@ -475,6 +461,6 @@ def expected_products(
                 masks[index] = decide(fine, multiplier_q16=calibration["cfar_multiplier_q16"], **args).mask
             stat_decisions.append(None)
         decisions.append(boundary(fine, **args))
-    for array in (masks, powers, stats):
+    for array in (masks, stats):
         array.flags.writeable = False
-    return ExpectedProducts(masks, powers, tuple(decisions), stats, tuple(stat_decisions))
+    return ExpectedProducts(masks, tuple(decisions), stats, tuple(stat_decisions))

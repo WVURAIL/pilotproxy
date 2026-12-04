@@ -7,8 +7,7 @@ from pathlib import Path
 import pytest
 
 from pilot_proxy.detector_contract import (
-    ALL_ROWS_DETECTOR_POWER_RATIO_DEFINITION,
-    DETECTOR_POWER_RATIO_DEFINITION,
+    REVISION_2_FIELDS,
     WEIGHT_COORDINATE_POST_NYQUIST_ZONE,
     WEIGHT_COORDINATE_RAW_INPUT,
     build_detector_contract,
@@ -47,102 +46,40 @@ def test_canonical_detector_core_identity_and_filename() -> None:
         == CORE_ID
     )
     contract = core.to_dict()["kernel_contract"]
-    assert "statistic" not in contract
-    assert "pilot_excess" not in contract
-    assert contract["coarse_power_ratio_definition"] == (
-        "R_coarse = 2 * sum_f S_target[f] / "
-        "(sum_f S_ref_lower[f] + sum_f S_ref_upper[f]); "
-        "S = fxfft256_v1 fine powers"
-    )
-    assert contract["raw_pilot_excess_definition"] == (
-        "rho_raw = R_coarse - 1 (diagnostic only)"
-    )
+    assert not any("coarse" in key or "excess" in key for key in contract)
 
 
-def test_public_detector_contract_uses_power_ratio_keys() -> None:
-    contract = build_detector_contract(
+def _contract() -> dict:
+    return build_detector_contract(
         detector_window_samples=128,
         skipped_guard_bins=1,
         reference_offset_bins=2,
         num_weight_terms=3,
         weight_coordinate_system=WEIGHT_COORDINATE_POST_NYQUIST_ZONE,
     )
-    assert "statistic" not in contract
-    assert ("all_rows_" + "statistic") not in contract
-    assert (
-        contract["coarse_power_ratio_definition"]
-        == DETECTOR_POWER_RATIO_DEFINITION
-    )
-    assert (
-        contract["all_rows_coarse_power_ratio_definition"]
-        == ALL_ROWS_DETECTOR_POWER_RATIO_DEFINITION
-    )
 
 
-def test_detector_contract_validates_optional_fine_reduction_block() -> None:
-    contract = build_detector_contract(
-        detector_window_samples=128,
-        skipped_guard_bins=1,
-        reference_offset_bins=2,
-        num_weight_terms=3,
-        weight_coordinate_system=WEIGHT_COORDINATE_POST_NYQUIST_ZONE,
-    )
-    contract["fine_reduction"] = {
-        "pad_factor": 2,
-        "cfar_policy": "null_bulk_median_left_side_scale",
-        "p_fa": 1.0e-3,
-        "guard_fine_bins": 1,
-        "designated_bins": [0, 1],
-        "census_excluded_bins": [0, 1, 255],
-        "coarse_power_definition": "sum_of_fxfft256_fine_powers",
-    }
-    validate_detector_contract(contract)
-
-    contract["fine_reduction"]["p_fa"] = 0.0
-    with pytest.raises(ValueError, match="fine_reduction.p_fa"):
-        validate_detector_contract(contract)
+def test_detector_contract_revision_three_has_no_coarse_ratio() -> None:
+    contract = _contract()
+    assert contract["schema_version"] == "pilotproxy_detector_contract_v3"
+    assert not set(REVISION_2_FIELDS) & set(contract)
+    assert validate_detector_contract(contract) == 3
+    for field, value in REVISION_2_FIELDS.items():
+        with pytest.raises(ValueError, match="unknown fields"):
+            validate_detector_contract({**contract, field: value})
 
 
-def test_detector_contract_revision_two_defines_frame_powers_from_fine_powers() -> None:
-    contract = build_detector_contract(
-        detector_window_samples=128,
-        skipped_guard_bins=1,
-        reference_offset_bins=2,
-        num_weight_terms=3,
-        weight_coordinate_system=WEIGHT_COORDINATE_POST_NYQUIST_ZONE,
-    )
-    assert contract["schema_version"] == "pilotproxy_detector_contract_v2"
-    assert contract["coarse_power_ratio_definition"] == (
-        "R_coarse = 2 * sum_f S_target[f] / "
-        "(sum_f S_ref_lower[f] + sum_f S_ref_upper[f]); "
-        "S = fxfft256_v1 fine powers"
-    )
-    assert contract["all_rows_coarse_power_ratio_definition"] == (
-        "R_coarse = 2 * sum(sum_f S_target[f]) / "
-        "(sum(sum_f S_ref_lower[f]) + sum(sum_f S_ref_upper[f])); "
-        "S = fxfft256_v1 fine powers"
-    )
-    contract["fine_reduction"] = {
-        "pad_factor": 2,
-        "cfar_policy": "null_bulk_median_left_side_scale",
-        "p_fa": 1.0e-3,
-        "guard_fine_bins": 1,
-        "designated_bins": [0],
-        "census_excluded_bins": [],
-        "coarse_power_definition": "sum_of_fxfft256_fine_powers",
-    }
-    validate_detector_contract(contract)
-    # The revision-1 field name and any other definition are rejected.
-    retired = dict(contract["fine_reduction"])
-    retired["v1_marginal_identity"] = retired.pop("coarse_power_definition")
-    with pytest.raises(ValueError, match="coarse_power_definition"):
-        validate_detector_contract({**contract, "fine_reduction": retired})
-    contract["fine_reduction"]["coarse_power_definition"] = "row_domain_marginal"
-    with pytest.raises(ValueError, match="coarse_power_definition"):
-        validate_detector_contract(contract)
-    contract["schema_version"] = "pilotproxy_detector_contract_v1"
+def test_revision_two_contract_of_a_shipped_bundle_is_accepted() -> None:
+    contract = {**_contract(), **REVISION_2_FIELDS,
+                "schema_version": "pilotproxy_detector_contract_v2"}
+    assert validate_detector_contract(contract) == 2
+    with pytest.raises(ValueError, match="missing required fields"):
+        validate_detector_contract(
+            {k: v for k, v in contract.items() if k != "mask_rule"})
+    with pytest.raises(ValueError, match="revision-2 detector contract combine_mode"):
+        validate_detector_contract({**contract, "combine_mode": "per_row"})
     with pytest.raises(ValueError, match="schema_version"):
-        validate_detector_contract(contract)
+        validate_detector_contract({**contract, "schema_version": "pilotproxy_detector_contract_v1"})
 
 
 def test_detector_contract_rejects_time_reversal_for_raw_input_weights() -> None:

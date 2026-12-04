@@ -50,7 +50,7 @@ def test_public_replay_and_validation_preserve_invalid_support_and_source(tmp_pa
     assert _hashes(plan.parent) == before
 
 
-@pytest.mark.parametrize("kind", ["masks", "powers"])
+@pytest.mark.parametrize("kind", ["masks", "stat"])
 def test_public_replay_mismatch_returns_failure_and_retains_diagnostics(tmp_path, capsys, kind):
     plan = make_plan(tmp_path)
     update_raw(plan, kind, lambda data: data.__setitem__(

@@ -69,8 +69,8 @@ void assert_mul(
 // A unit impulse in window 0 of one stream is transformed to a flat spectrum
 // of exactly one per bin. The impulse only enters a butterfly as the top leg,
 // and every bottom leg is an exact zero, so no rounding occurs. The fine
-// reference must therefore give S[f] = 1 for all 256 bins and a frame power
-// equal to the transform length. The two terms with no impulse stay zero.
+// reference must therefore give S[f] = 1 for all 256 bins. The two terms with
+// no impulse stay zero.
 void assert_impulse_fine_powers(int component)
 {
     std::vector<int> row_sums(static_cast<std::size_t>(TERMS) * WINDOWS * 2, 0);
@@ -84,22 +84,14 @@ void assert_impulse_fine_powers(int component)
         assert(fine[PILOTPROXY_UPPER_REFERENCE_WEIGHT_INDEX][f] == ZERO_POWER);
     }
 
-    unsigned long long powers[TERMS];
-    pilotproxy_ref_powers_from_fine_u64(fine, powers);
-    assert(powers[PILOTPROXY_TARGET_WEIGHT_INDEX] == static_cast<unsigned long long>(BINS));
-    assert(powers[PILOTPROXY_LOWER_REFERENCE_WEIGHT_INDEX] == ZERO_POWER);
-    assert(powers[PILOTPROXY_UPPER_REFERENCE_WEIGHT_INDEX] == ZERO_POWER);
-
     // two streams with the same impulse double the feed sum exactly
     std::vector<int> two(static_cast<std::size_t>(TERMS) * TWO_STREAMS * WINDOWS * 2, 0);
     two[static_cast<std::size_t>(component)] = 1;
     two[static_cast<std::size_t>(WINDOWS) * 2 + component] = 1;
     pilotproxy_ref_fine_powers_u64(two.data(), TWO_STREAMS, fine);
-    pilotproxy_ref_powers_from_fine_u64(fine, powers);
     for (int f = 0; f < BINS; ++f) {
         assert(fine[PILOTPROXY_TARGET_WEIGHT_INDEX][f] == 2ULL * UNIT_POWER);
     }
-    assert(powers[PILOTPROXY_TARGET_WEIGHT_INDEX] == 2ULL * BINS);
 }
 
 void assert_null_arguments_are_harmless()
@@ -117,33 +109,6 @@ void assert_null_arguments_are_harmless()
         }
     }
     pilotproxy_ref_fine_powers_u64(nullptr, SINGLE_STREAM, nullptr);
-    pilotproxy_ref_powers_from_fine_u64(fine, nullptr);
-
-    unsigned long long powers[TERMS] = {5ULL, 5ULL, 5ULL};
-    pilotproxy_ref_powers_from_fine_u64(nullptr, powers);
-    for (int n = 0; n < TERMS; ++n) {
-        assert(powers[n] == ZERO_POWER);
-    }
-}
-
-// The frame power is the exact sum over all bins. A hand-built spectrum with
-// bin values above 2^32 must sum to its closed form in uint64.
-void assert_frame_power_is_the_all_bin_sum()
-{
-    unsigned long long fine[TERMS][BINS];
-    for (int n = 0; n < TERMS; ++n) {
-        for (int f = 0; f < BINS; ++f) {
-            fine[n][f] = (1ULL << 40) * static_cast<unsigned long long>(n + 1)
-                + static_cast<unsigned long long>(f);
-        }
-    }
-    unsigned long long powers[TERMS];
-    pilotproxy_ref_powers_from_fine_u64(fine, powers);
-    const unsigned long long bin_sum =
-        static_cast<unsigned long long>(BINS) * (BINS - 1) / 2ULL;
-    for (int n = 0; n < TERMS; ++n) {
-        assert(powers[n] == (1ULL << 40) * BINS * (n + 1) + bin_sum);
-    }
 }
 
 }  // namespace
@@ -218,11 +183,10 @@ static void run_row_sums_reference_checks()
 }
 
 // Random rows are passed through the whole reference chain, from row sums to
-// fine spectra to frame powers. The checks are (a) the frame power is the
-// exact sum over all bins of the fine spectrum, (b) the feed sum is additive
-// over streams, which confirms the stream indexing of the term-major buffer,
-// and (c) the Parseval relation P ~ L_F * sum|z|^2 holds to the rounding of
-// the frozen transform.
+// fine spectra. The checks are (b) the feed sum is additive over streams,
+// which confirms the stream indexing of the term-major buffer, and (c) the
+// Parseval relation sum_f S[f] ~ L_F * sum|z|^2 holds to the rounding of the
+// frozen transform.
 static void run_fine_reference_checks()
 {
     const int rows = TWO_STREAMS * WINDOWS;
@@ -249,15 +213,11 @@ static void run_fine_reference_checks()
     unsigned long long fine[TERMS][BINS];
     unsigned long long powers[TERMS];
     pilotproxy_ref_fine_powers_u64(row_sums.data(), TWO_STREAMS, fine);
-    pilotproxy_ref_powers_from_fine_u64(fine, powers);
-
-    // (a) P_n == sum_f S_n[f], with the sum formed independently here
     for (int n = 0; n < TERMS; ++n) {
-        unsigned long long total = 0ULL;
+        powers[n] = 0ULL;
         for (int f = 0; f < BINS; ++f) {
-            total += fine[n][f];
+            powers[n] += fine[n][f];
         }
-        assert(total == powers[n]);
         assert(powers[n] > ZERO_POWER);
     }
 
@@ -358,7 +318,6 @@ int main()
     assert_impulse_fine_powers(0);  // real unit impulse
     assert_impulse_fine_powers(1);  // imaginary unit impulse
     assert_null_arguments_are_harmless();
-    assert_frame_power_is_the_all_bin_sum();
 
     return 0;
 }

@@ -5,6 +5,15 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- Kernel core 5.0.0: frame powers removed. No compute entry point takes `d_power_out`, and the
+  reduction kernel, `pilotproxy_ref_powers_from_fine_u64` and the frame-power overflow bound are gone.
+  Every decision reads the fine powers only. The coarse ratio goes with them: `pilot-proxy detect`,
+  `result_schema.py`, the coarse helpers of `dtv_units.py`, the frame-power references of
+  `detector_reference.py` (replaced by `fine_powers_cpu_reference_packed`) and of `fine_reduction.py`.
+  Detector contract revision 3 and detector-core profile revision 4 drop the coarse-ratio and
+  positive-excess fields; bundles at contract revision 2, such as the Pathfinder bundles in Kotekan,
+  are still read, and their `positive_excess_half_threshold_*` must still equal the weight norms.
+  Capture replay reads voltage, mask and `dtv_stat` files and no longer `dtv_powers`.
 - Removed the last calibration paths: capture replay no longer exports score populations
   (`population_CH*.json`), `fine_reduction.calibrate_cfar` and its constants are gone, and
   `runtime_calibration.py` is `score_profile.py`. The `calibration` extra is now `testbench`.

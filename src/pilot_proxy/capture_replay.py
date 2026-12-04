@@ -260,14 +260,9 @@ def replay_capture(plan_path):
     paths, data, receiver, geometry = _load_contracts(plan, path.parent, bindings)
     bundle, weights, bound = _load_bundle(plan, path.parent, bindings, paths, data, receiver, geometry)
     raw = _object(plan.get("raw_files"), "raw_files")
-    kinds = {"voltage": geometry.voltage_frame_size, "masks": geometry.mask_frame_size, "powers": geometry.power_frame_size}
-    # The stat files are optional for v1 and v2. A v3 row's dtv_mask holds 0, and DtvRfiMask decides it from dtv_stat.
-    if "stat" in raw:
-        kinds["stat"] = geometry.stat_frame_size
-    else:
-        _require(all(row["fine_calibration"]["decision_version"] != FINE_DECISION_V3_VERSION for row in bound),
-                 "A fine_decision_v3 capture needs raw_files.stat: DtvRfiMask decides its rows from dtv_stat, "
-                 "and their dtv_mask rows hold 0")
+    # A v3 row's dtv_mask holds 0, and DtvRfiMask decides it from dtv_stat.
+    kinds = {"voltage": geometry.voltage_frame_size, "masks": geometry.mask_frame_size,
+             "stat": geometry.stat_frame_size}
     captures = {}
     seen = set()
     for kind, size in kinds.items():
@@ -277,7 +272,7 @@ def replay_capture(plan_path):
         _require(not seen.intersection(files) and len(set(files)) == len(files), "Repeated raw capture file")
         seen.update(files)
         captures[kind] = capture_reference.read_raw_frames(files, size)
-    nblocks = capture_reference.validate_frames(captures["voltage"], captures["masks"], captures["powers"], plan["expected_input_frames"], geometry=geometry, stats=captures.get("stat"))
+    nblocks = capture_reference.validate_frames(captures["voltage"], captures["masks"], captures["stat"], plan["expected_input_frames"], geometry=geometry)
     first = captures["voltage"][0]
     timing = data["packing_contract"]["timing"]
     _same(first.fpga_seq_num, plan["first_fpga_seq_num"], "capture first FPGA sequence")
@@ -334,7 +329,7 @@ def replay_capture(plan_path):
         payload = np.concatenate([frame.payload for frame in voltage])
         expected = capture_reference.expected_products(payload, bundle, weights, geometry=geometry)
         recorded_mask = captures["masks"][block].payload
-        recorded_powers = np.frombuffer(captures["powers"][block].payload, dtype="<u8").reshape(geometry.num_freq, 3)
+        recorded_stat = np.frombuffer(captures["stat"][block].payload, dtype="<u8").reshape(geometry.num_freq, 2)
         provenance = {
             "capture_id": capture_id,
             "block_index": block,
@@ -342,12 +337,8 @@ def replay_capture(plan_path):
             "time_downsampling_fpga": voltage[0].time_downsampling_fpga,
             "voltage_frames": [frame.provenance() for frame in voltage],
             "mask_frame": captures["masks"][block].provenance(),
-            "power_frame": captures["powers"][block].provenance(),
+            "stat_frame": captures["stat"][block].provenance(),
         }
-        recorded_stat = None
-        if "stat" in captures:
-            recorded_stat = np.frombuffer(captures["stat"][block].payload, dtype="<u8").reshape(geometry.num_freq, 2)
-            provenance["stat_frame"] = captures["stat"][block].provenance()
         # The trial identity is formed from the voltage hash, timing and
         # frequencies, so it is unchanged when a capture, file or trial is
         # relabeled. Independent-unit labels still require the supplied
@@ -362,21 +353,16 @@ def replay_capture(plan_path):
         provenance["trial_id"] = "native-" + hashlib.sha256(_encoded_json(trial_identity)).hexdigest()
         for freq_index, freq in enumerate(geometry.frequency_ids):
             mask_ok = int(recorded_mask[freq_index]) == int(expected.masks[freq_index])
-            powers_ok = np.array_equal(recorded_powers[freq_index], expected.powers[freq_index])
             comparison = {
                 "block_index": block,
                 "receiver_channel_id": freq,
                 "recorded_mask": int(recorded_mask[freq_index]),
                 "expected_mask": int(expected.masks[freq_index]),
-                "recorded_coarse_powers": [str(int(v)) for v in recorded_powers[freq_index]],
-                "expected_coarse_powers": [str(int(v)) for v in expected.powers[freq_index]],
                 "mask_matches": mask_ok,
-                "powers_match": bool(powers_ok),
+                "recorded_stat": [str(int(v)) for v in recorded_stat[freq_index]],
+                "expected_stat": [str(int(v)) for v in expected.stats[freq_index]],
+                "stat_matches": bool(np.array_equal(recorded_stat[freq_index], expected.stats[freq_index])),
             }
-            if recorded_stat is not None:
-                comparison["recorded_stat"] = [str(int(v)) for v in recorded_stat[freq_index]]
-                comparison["expected_stat"] = [str(int(v)) for v in expected.stats[freq_index]]
-                comparison["stat_matches"] = bool(np.array_equal(recorded_stat[freq_index], expected.stats[freq_index]))
             if expected.stat_decisions[freq_index] is not None:
                 # DtvRfiMask's decision from the reference pair at the applied word: 1 rejects, 0 keeps
                 comparison["expected_decision"] = expected.stat_decisions[freq_index]
@@ -400,7 +386,7 @@ def replay_capture(plan_path):
                 "required_multiplier_q16": None if decision.multiplier_q16 is None else str(decision.multiplier_q16),
                 "bundle_multiplier_q16": str(word),
             })
-    parity = all(row["mask_matches"] and row["powers_match"] and row.get("stat_matches", True) for row in comparisons)
+    parity = all(row["mask_matches"] and row["stat_matches"] for row in comparisons)
     invalid = sum(not row["valid"] for rows in rows_by_channel.values() for row in rows)
     for channel, profile in profiles.items():
         rows = rows_by_channel[channel]

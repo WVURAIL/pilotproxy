@@ -49,14 +49,6 @@ from pilot_proxy.integration.schemas import (
     STREAM_MAP_SCHEMA_TOKEN,
 )
 from pilot_proxy.integration.stream_layout import load_stream_map
-from pilot_proxy.result_schema import (
-    MASK_CONVENTION_SCHEMA_NAME,
-    MASK_CONVENTION_SCHEMA_REVISION,
-    MASK_CONVENTION_SCHEMA_TOKEN,
-    RESULT_SCHEMA_NAME,
-    RESULT_SCHEMA_REVISION,
-    RESULT_SCHEMA_TOKEN,
-)
 from pilot_proxy.runtime_bundle import (
     RUNTIME_BUNDLE_VALIDATION_SCHEMA_NAME,
     RUNTIME_BUNDLE_VALIDATION_SCHEMA_REVISION,
@@ -75,8 +67,6 @@ EXPECTED = {
     "receiver_profile": (RECEIVER_PROFILE_SCHEMA_NAME, RECEIVER_PROFILE_SCHEMA_REVISION, RECEIVER_PROFILE_SCHEMA_TOKEN, "pilotproxy_receiver_profile"),
     "stream_map": (STREAM_MAP_SCHEMA_NAME, STREAM_MAP_SCHEMA_REVISION, STREAM_MAP_SCHEMA_TOKEN, "pilotproxy_stream_map"),
     "stream_layout": (STREAM_LAYOUT_SCHEMA_NAME, STREAM_LAYOUT_SCHEMA_REVISION, STREAM_LAYOUT_SCHEMA_TOKEN, "pilotproxy_stream_layout"),
-    "result_schema": (RESULT_SCHEMA_NAME, RESULT_SCHEMA_REVISION, RESULT_SCHEMA_TOKEN, "pilotproxy_result_schema"),
-    "mask_convention": (MASK_CONVENTION_SCHEMA_NAME, MASK_CONVENTION_SCHEMA_REVISION, MASK_CONVENTION_SCHEMA_TOKEN, "pilotproxy_mask_convention"),
     "detector_contract": (DETECTOR_CONTRACT_SCHEMA_NAME, DETECTOR_CONTRACT_SCHEMA_REVISION, DETECTOR_CONTRACT_SCHEMA_TOKEN, "pilotproxy_detector_contract"),
     "chime_run_config": (CHIME_RUN_CONFIG_SCHEMA_NAME, CHIME_RUN_CONFIG_SCHEMA_REVISION, CHIME_RUN_CONFIG_SCHEMA_TOKEN, "pilotproxy_chime_run_config"),
     "chime_stats": (CHIME_STATS_SCHEMA_NAME, CHIME_STATS_SCHEMA_REVISION, CHIME_STATS_SCHEMA_TOKEN, "pilotproxy_chime_stats"),
@@ -85,12 +75,11 @@ EXPECTED = {
     "runtime_pilots": (RUNTIME_PILOT_PROFILES_SCHEMA_NAME, RUNTIME_PILOT_PROFILES_SCHEMA_REVISION, RUNTIME_PILOT_PROFILES_SCHEMA_TOKEN, "pilotproxy_runtime_pilot_profiles"),
     "runtime_validation": (RUNTIME_BUNDLE_VALIDATION_SCHEMA_NAME, RUNTIME_BUNDLE_VALIDATION_SCHEMA_REVISION, RUNTIME_BUNDLE_VALIDATION_SCHEMA_TOKEN, "pilotproxy_runtime_bundle_validation"),
 }
-# Every current schema is at revision 1 except the three whose meaning changed
-# with kernel core 3.0.0, where the frame powers are the all-bin sums of the
-# fine powers. These are the detector contract (2), the result schema (2) and
-# the detector-core profile (3), whose revision 2 token is in RETIRED below.
-# The earlier revisions survive only in outputs of record.
-EXPECTED_REVISION = {"detector_contract": 2, "result_schema": 2, "detector_core_profile": 3}
+# Every current schema is at revision 1 except two. Kernel core 5.0.0 removed
+# the coarse power ratio, so the detector contract is at revision 3 (bundles
+# exported before it, at revision 2, are still read) and the detector-core
+# profile at revision 4 (its revision 2 token is in RETIRED below).
+EXPECTED_REVISION = {"detector_contract": 3, "detector_core_profile": 4}
 PROFILE_FILES = ("reference_800mhz_pfb.json", "chime_dtv_fengine.json", "chord_dtv_fengine.json", "chord_pathfinder_dtv_fengine.json")
 STREAM_MAP_FILES = ("chime_feed_pol_example.json", "chord_dish_pol_example.json", "chord_pathfinder_dish_pol_example.json")
 ACTIVE_MANIFESTS = ("chime_dtv_weights_k128.bin.manifest.json", "chord_dtv_weights_k64.bin.manifest.json")

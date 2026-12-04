@@ -145,18 +145,19 @@ After this translation, the CUDA kernel sees only:
 
 - packed int4 detector rows;
 - packed int4 weights;
-- uint64 fine powers per term and fine bin, and the uint64 target/reference
-  frame powers that are their all-bin sums.
+- uint64 fine powers per term and fine bin.
 
-CHIME run products record the detector contract in
-`run_config.json` and `stats.json` with:
+A runtime bundle records the detector contract in `detector_contract.json`
+with:
 
-- `schema_version = pilotproxy_detector_contract_v2`;
+- `schema_version = pilotproxy_detector_contract_v3`;
 - K, weight-term, skipped-guard, and reference-offset geometry;
 - packed input and uint64 accumulator metadata;
-- the all-row summation rule;
-- the positive-excess mask policy;
+- the weight and input coordinate systems and the window reversal;
 - reference-placement summary metadata.
+
+Bundles exported before kernel core 5.0.0 carry revision 2, which adds the
+retired coarse-ratio and positive-excess strings, and are still read.
 
 The integration metadata is validated with:
 
@@ -378,9 +379,8 @@ For the target CHIME profile and one selected coarse channel, the row count is:
 
 Thus, one frame in this profile is packed as `(262144, 128)`, and a batch is
 packed as `(frames_in_chunk, 262144, 128)`. The fine power spectrum of each term
-is formed over every stream and window, and the frame powers are its all-bin
-sums. One local-reference power ratio is formed from those sums for the frame or
-block. This geometry holds for the 16384-sample frame of the profile.
+is formed over every stream and window, and one fine decision is formed from it
+for the frame or block. This geometry holds for the 16384-sample frame of the profile.
 `check-layout` prints and validates the geometry derived from the profile:
 
 ```bash

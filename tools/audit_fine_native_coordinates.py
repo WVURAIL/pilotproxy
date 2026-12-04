@@ -147,15 +147,13 @@ def native_pack(normal_rows, *, streams, channel, coarse_channel):
 def gpu_integer(packed, weights, kernel, cp):
     device_packed = cp.asarray(packed)
     fine = cp.empty((3, FINE), dtype=cp.uint64)
-    coarse = cp.empty(3, dtype=cp.uint64)
     rows = cp.empty((3, packed.shape[0], 2), dtype=cp.int32)
     handle = kernel.create_raw(packed.shape[0], device_packed.data.ptr)
     try:
-        kernel.compute_fused_fine_u64(
-            handle, weights.ctypes.data, fine.data.ptr, coarse.data.ptr, rows.data.ptr
-        )
+        kernel.compute_fused_fine_u64(handle, weights.ctypes.data, fine.data.ptr, rows.data.ptr)
         cp.cuda.get_current_stream().synchronize()
-        return cp.asnumpy(rows), cp.asnumpy(fine), cp.asnumpy(coarse)
+        host_fine = cp.asnumpy(fine)
+        return cp.asnumpy(rows), host_fine, host_fine.sum(axis=-1, dtype=np.uint64)
     finally:
         kernel.destroy(handle)
 

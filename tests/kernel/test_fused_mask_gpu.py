@@ -11,11 +11,7 @@ fine powers, with no tolerance.
 1. The mask must equal the reference on noise frames and on frames that carry
    an injected pilot line, so that both mask outcomes are exercised across a
    batch. In the same launch, the fine accumulator is compared bit for bit
-   with the fxfft reference chain through the row-projection tap. On every
-   launch that binds the optional frame-power tap, the tap must equal the
-   all-bin sum of the fine accumulator (``d_power_out`` equal to
-   ``fine.sum(axis=-1)``, kernel core 3.0.0). An unbound tap must be left
-   untouched.
+   with the fxfft reference chain through the row-projection tap.
 2. Degenerate rules are tested on the device. An empty bulk mask forces mask
    0, and a designated set whose denominators are live fires only where the
    reference fires.
@@ -33,7 +29,7 @@ fine powers, with no tolerance.
    epilogue waits for every power writer.
 
 The rate report is printed only. It compares the deployed mask form with the
-fused-powers form at 2048 streams.
+fused fine form at 2048 streams.
 
 The CPU-side verification (threaded emulation, a pthread barrier, and a
 2M-trial fuzz of the 128-bit and 192-bit compares against Python big
@@ -64,7 +60,6 @@ RNG_SEED = 20260806
 ANCHOR = 62
 HALF_WIDTH = 2
 MULT_Q16 = int(1.5 * 65536)
-UNWRITTEN_POWER = 123  # sentinel an unbound frame-power tap must keep
 
 
 def _kernel_or_skip() -> PilotProxyKernel:
@@ -136,7 +131,6 @@ def _run_mask(cp, kernel, packed, weights, *, anchor, half_width, bulk,
         handle = kernel.create_raw(rows, d_in.data.ptr)
     d_fine = cp.zeros((batch, TERMS, FINE_BINS), dtype=cp.uint64)
     d_mask = cp.zeros(batch, dtype=cp.int32)
-    d_pow = cp.full((batch, TERMS), UNWRITTEN_POWER, dtype=cp.uint64)
     d_tap = cp.zeros(batch * TERMS * rows * 2, dtype=cp.int32)
     d_rank_valid = cp.full(batch, 77, dtype=cp.int32)
     d_n_bulk = cp.full(batch, 77, dtype=cp.int32)
@@ -154,14 +148,12 @@ def _run_mask(cp, kernel, packed, weights, *, anchor, half_width, bulk,
             int(d_fine.data.ptr),
             int(d_mask.data.ptr),
             *((int(d_rank_valid.data.ptr), int(d_n_bulk.data.ptr)) if with_support else ()),
-            int(d_pow.data.ptr) if with_taps else 0,
             int(d_tap.data.ptr) if with_taps else 0,
         )
         cp.cuda.Device().synchronize()
         assert kernel.last_error() == ""
         fine = cp.asnumpy(d_fine)
         mask = cp.asnumpy(d_mask)
-        powers = cp.asnumpy(d_pow)
         tap = (
             cp.asnumpy(d_tap).reshape(batch, TERMS, rows, 2)
             if with_taps
@@ -169,12 +161,6 @@ def _run_mask(cp, kernel, packed, weights, *, anchor, half_width, bulk,
         )
     finally:
         kernel.destroy(handle)
-    if with_taps:
-        # the frame-power tap must hold the all-bin sum of the fine
-        # accumulator (kernel core 3.0.0)
-        np.testing.assert_array_equal(powers, fine.sum(axis=-1, dtype=np.uint64))
-    else:
-        assert (powers == UNWRITTEN_POWER).all(), "unbound frame-power tap was written"
     if with_support:
         return fine, mask, tap, cp.asnumpy(d_rank_valid), cp.asnumpy(d_n_bulk)
     return fine, mask, tap
@@ -421,18 +407,16 @@ def test_mask_rate_margin_report():
     handle = kernel.create_raw(rows, d_in.data.ptr)
     d_fine = cp.zeros((TERMS, FINE_BINS), dtype=cp.uint64)
     d_mask = cp.zeros(1, dtype=cp.int32)
-    d_pow = cp.zeros(TERMS, dtype=cp.uint64)
 
     def mask_form():
         kernel.compute_fused_fine_mask_u64(
             handle, weights.ctypes.data, ANCHOR, HALF_WIDTH, words, rank,
-            MULT_Q16, int(d_fine.data.ptr), int(d_mask.data.ptr), 0, 0,
+            MULT_Q16, int(d_fine.data.ptr), int(d_mask.data.ptr), 0,
         )
 
-    def powers_form():
+    def fine_form():
         kernel.compute_fused_fine_u64(
-            handle, weights.ctypes.data, int(d_fine.data.ptr),
-            int(d_pow.data.ptr), 0,
+            handle, weights.ctypes.data, int(d_fine.data.ptr), 0,
         )
 
     def measure(fn, n=50):
@@ -446,7 +430,7 @@ def test_mask_rate_margin_report():
 
     try:
         ms_mask = measure(mask_form)
-        ms_powers = measure(powers_form)
+        ms_fine = measure(fine_form)
     finally:
         kernel.destroy(handle)
 
@@ -456,7 +440,7 @@ def test_mask_rate_margin_report():
         f"(cadence {frame_ms:.1f} ms):\n"
         f"  fused + decision epilogue (production): {ms_mask:.3f} ms "
         f"(margin x{frame_ms / ms_mask:.0f})\n"
-        f"  fused powers only (2.2.0 form):         {ms_powers:.3f} ms "
-        f"(epilogue cost {ms_mask - ms_powers:+.3f} ms)"
+        f"  fused fine powers only (2.2.0 form):    {ms_fine:.3f} ms "
+        f"(epilogue cost {ms_mask - ms_fine:+.3f} ms)"
     )
     assert kernel.last_error() == ""

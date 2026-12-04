@@ -3,7 +3,6 @@
 | Quantity | Implementation |
 |---|---|
 | Fixed-point projection and fine spectrum | cuda/pilotproxy_detector.cu; fxfft.py |
-| Frame powers | fine_reduction.py |
 | Exact rank score and Q16 keep boundary | fine_decision.py; detectors/narrowband_marker/scores.py |
 | Fixed word from the tolerance, the coupling and the detector geometry | fixed_word.py; channel_table.py |
 | Receiver configuration and mask application | runtime_bundle.py; fixed_word_bundle.py; kotekan |

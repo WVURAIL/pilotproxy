@@ -18,13 +18,8 @@ module is stage 2:
    formed.
 
 In deployment, the transform is the frozen fixed-point ``fxfft256``
-(:func:`pilot_proxy.fxfft.fine_power_fx`), and the frame powers are
-defined from it as ``P[n] = sum_b S[n, b]`` over the exact uint64 fine
-powers (:func:`frame_powers_from_fine_u64`). This sum is the reference for
-``PilotProxy_Compute_FinePowers_U64`` summed over bins and for the
-``d_power_out`` of the fused entry point. Since the rounded transform does
-not conserve energy exactly, ``P[n]`` differs from
-``pad * windows * sum_m |z[n, m]|^2``, and the two are never compared.
+(:func:`pilot_proxy.fxfft.fine_power_fx`), the reference for
+``PilotProxy_Compute_FinePowers_U64``.
 
 :func:`fine_reduce` is the float prototype (``numpy.fft`` or
 ``cupy.fft``), and the deployed statistic is the fixed-point one above.
@@ -103,18 +98,10 @@ def independent_bin_mask(
 
 @dataclass
 class FineReductionResult:
-    """Per-frame products of the float prototype.
-
-    ``coarse_power_by_term`` is the row energy ``sum_m |z[n, m]|^2`` of the
-    prototype (exact int64 for integer input). By the Parseval identity of
-    the float transform, the float spectra reproduce it as
-    ``sum_b fine_power[n, b] / (pad * windows)``. The deployed frame power
-    is given by :func:`frame_powers_from_fine_u64`.
-    """
+    """Per-frame products of the float prototype."""
 
     fine_power: np.ndarray  # [num_weight_terms, num_bins] float
     fine_power_ratio: np.ndarray  # [num_bins] float
-    coarse_power_by_term: np.ndarray  # [num_weight_terms] int64 row energy
     num_streams: int
     windows_per_stream: int
     pad_factor: int
@@ -144,59 +131,6 @@ def _as_complex_rows(matched_filter_row_projections: Any, num_weight_terms: int,
     return arr
 
 
-def _row_energy_by_term(arr: Any, num_weight_terms: int, xp: Any) -> np.ndarray:
-    """Return the exact int64 ``sum_m |z[n, m]|^2`` of integer rows for the Parseval check of the float prototype."""
-    rows = _as_complex_rows(arr, num_weight_terms, xp)  # [terms, rows, 2] ints
-    wide = rows.astype(xp.int64)
-    mags = wide[..., 0] * wide[..., 0] + wide[..., 1] * wide[..., 1]
-    out = mags.sum(axis=1)
-    if hasattr(out, "get"):
-        out = out.get()
-    return np.asarray(out, dtype=np.int64)
-
-
-def frame_powers_from_fine_u64(
-    matched_filter_row_projections: Any,
-    *,
-    num_streams: int,
-    windows_per_stream: int = 128,
-    num_weight_terms: int = 3,
-) -> np.ndarray:
-    """Sum exact fine powers over bins to obtain the deployed frame powers.
-
-    P[n] = sum_b S[n, b], returned as uint64[num_weight_terms]. S is the
-    frozen fxfft256 output from pilot_proxy.fxfft.fine_power_fx, already
-    summed over streams. This is the CPU reference for the host sum of
-    PilotProxy_Compute_FinePowers_U64 and the fused entry's d_power_out.
-
-    The deployed per-bin bound keeps the 256-bin sum below 2**64. Check
-    the total with Python integers before conversion, because NumPy's
-    uint64 addition would otherwise wrap on overflow.
-    """
-    from pilot_proxy.fxfft import fine_power_fx
-
-    fine = fine_power_fx(
-        matched_filter_row_projections,
-        num_streams=int(num_streams),
-        windows_per_stream=int(windows_per_stream),
-        num_weight_terms=int(num_weight_terms),
-    )
-    powers = fine.sum(axis=-1, dtype=np.uint64)
-    for term in range(fine.shape[0]):
-        if sum(int(value) for value in fine[term]) != int(powers[term]):
-            raise OverflowError("frame power exceeds uint64")
-    return powers
-
-
-def coarse_power_ratio_from_powers(powers: Sequence[int]) -> float:
-    """Return F = 2 P_t / (P_l + P_u), or zero when the denominator vanishes."""
-    p = np.asarray(powers, dtype=np.float64)
-    den = float(p[WEIGHT_TERM_REF_LOWER] + p[WEIGHT_TERM_REF_UPPER])
-    if den <= 0.0:
-        return 0.0
-    return float(2.0 * p[WEIGHT_TERM_TARGET] / den)
-
-
 def fine_reduce(
     matched_filter_row_projections: Any,
     *,
@@ -210,12 +144,8 @@ def fine_reduce(
 
     ``matched_filter_row_projections`` accepts the kernel's flat int32
     buffer, an ``[terms, rows, 2]`` integer array, or a complex
-    ``[terms, rows]`` array. Integer input records the exact integer row
-    energy. Complex input records ``coarse_power_by_term`` from the rounded
-    Parseval sum of the float spectra, so integer input is preferred. The
-    deployed spectra and frame powers are the fixed-point ones of
-    :func:`pilot_proxy.fxfft.fine_power_fx` and
-    :func:`frame_powers_from_fine_u64`.
+    ``[terms, rows]`` array. The deployed spectra are the fixed-point ones of
+    :func:`pilot_proxy.fxfft.fine_power_fx`.
     """
     terms = int(num_weight_terms)
     streams = int(num_streams)
@@ -235,7 +165,6 @@ def fine_reduce(
             raise ValueError(
                 f"row count {norm.shape[1]} != num_streams * windows_per_stream = {rows}."
             )
-        row_energy = _row_energy_by_term(arr, terms, xp)
         complex_dtype = xp.complex128 if xp is np else xp.complex64
         z = norm[..., 0].astype(complex_dtype) + 1j * norm[..., 1].astype(
             complex_dtype
@@ -246,19 +175,12 @@ def fine_reduce(
                 f"row count {norm.shape[1]} != num_streams * windows_per_stream = {rows}."
             )
         z = norm
-        row_energy = None
 
     z = z.reshape(terms, streams, windows)
     spectra = xp.fft.fft(z, n=p2, axis=-1)
     power = (spectra.real * spectra.real + spectra.imag * spectra.imag).sum(
         axis=1
     )
-
-    if row_energy is None:
-        approx = power.sum(axis=-1) / float(p2)
-        if hasattr(approx, "get"):
-            approx = approx.get()
-        row_energy = np.rint(np.asarray(approx, dtype=np.float64)).astype(np.int64)
 
     s_t = power[WEIGHT_TERM_TARGET]
     s_l = power[WEIGHT_TERM_REF_LOWER]
@@ -272,7 +194,6 @@ def fine_reduce(
     return FineReductionResult(
         fine_power=np.asarray(power_host, dtype=np.float32),
         fine_power_ratio=np.asarray(pilotproxy_host, dtype=np.float32),
-        coarse_power_by_term=np.asarray(row_energy, dtype=np.int64),
         num_streams=streams,
         windows_per_stream=windows,
         pad_factor=int(pad_factor),

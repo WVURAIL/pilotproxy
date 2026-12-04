@@ -8,7 +8,6 @@ from types import SimpleNamespace
 import pytest
 
 from pilot_proxy import cli
-from pilot_proxy import detect as detect_module
 from pilot_proxy.detector_contract import WEIGHT_COORDINATE_POST_NYQUIST_ZONE
 from pilot_proxy.paths import CONFIGS_DIR, DEFAULT_WEIGHTS_PATH, PACKAGE_ROOT
 
@@ -17,12 +16,7 @@ SMOKE_IQ_SAMPLES = "128"
 SMOKE_TS_PACKETS = "16"
 CHANNEL_14 = "14"
 THRESHOLD_SNR_SHELF_DB = "-26"
-PILOT_BELOW_DATA_DB = "11.3"
-DTV_BANDWIDTH_HZ_TEXT = "6000000"
-NORMALIZED_DTV_BANDWIDTH_HZ_TEXT = "6000000.0"
 MAX_DENOMINATOR_TEXT = "1024"
-PILOT_FREQUENCY_TOLERANCE_HZ_TEXT = "5"
-NORMALIZED_PILOT_FREQUENCY_TOLERANCE_HZ_TEXT = "5.0"
 NUM_INPUT_STREAMS_TEXT = "2"
 FRAME_SIZE_TEXT = "16384"
 CHECK_LAYOUT_ROWS_TEXT = "256, True, ok"
@@ -207,88 +201,6 @@ def test_audit_atsc_forwards_fail_on_quality(monkeypatch, tmp_path) -> None:
         "pilot_proxy.testbench.audit_atsc_signal",
     ]
     assert "--fail-on-quality" in cmd
-
-
-def test_detect_wrapper_forwards_public_calibration_controls(monkeypatch, tmp_path) -> None:
-    calls = []
-
-    # noinspection PyShadowingNames
-
-    def fake_run(cmd, *, cwd, env):
-        calls.append((cmd, cwd, env))
-        return SimpleNamespace(returncode=0)
-
-    monkeypatch.setattr(cli.subprocess, "run", fake_run)
-
-    result = cli.main(
-        [
-            "detect",
-            "--input-detector-matrix",
-            str(tmp_path / "matrix.npy"),
-            "--physical-channel",
-            CHANNEL_14,
-            "--pilot-below-data-db",
-            PILOT_BELOW_DATA_DB,
-            "--dtv-bandwidth-hz",
-            DTV_BANDWIDTH_HZ_TEXT,
-            "--pilot-frequency-tolerance-hz",
-            PILOT_FREQUENCY_TOLERANCE_HZ_TEXT,
-        ]
-    )
-
-    assert result == 0
-    cmd = calls[0][0]
-    assert cmd[:3] == [cli.sys.executable, "-m", "pilot_proxy.detect"]
-    assert "--pilot-below-data-db" in cmd
-    assert cmd[cmd.index("--dtv-bandwidth-hz") + 1] == (
-        NORMALIZED_DTV_BANDWIDTH_HZ_TEXT
-    )
-    assert cmd[cmd.index("--pilot-frequency-tolerance-hz") + 1] == (
-        NORMALIZED_PILOT_FREQUENCY_TOLERANCE_HZ_TEXT
-    )
-
-
-@pytest.mark.parametrize(
-    "removed_option",
-    ("--threshold-data-shelf-snr-db", "--max-denominator"),
-)
-def test_detect_parsers_reject_removed_noop_options(removed_option: str) -> None:
-    for parser, prefix in (
-        (cli.build_parser(), ["detect"]),
-        (detect_module.build_parser(), []),
-    ):
-        with pytest.raises(SystemExit) as exc_info:
-            parser.parse_args([*prefix, removed_option, "1"])
-        assert exc_info.value.code == 2
-
-
-def test_detect_wrapper_has_default_detector_input(monkeypatch) -> None:
-    calls = []
-
-    # noinspection PyShadowingNames
-
-    def fake_run(cmd, *, cwd, env):
-        calls.append((cmd, cwd, env))
-        return SimpleNamespace(returncode=0)
-
-    monkeypatch.setattr(cli.subprocess, "run", fake_run)
-
-    result = cli.main(
-        [
-            "detect",
-            "--physical-channel",
-            CHANNEL_14,
-        ]
-    )
-
-    assert result == 0
-    cmd = calls[0][0]
-    assert "--input-detector-matrix" in cmd
-    assert cmd[cmd.index("--input-detector-matrix") + 1].endswith(
-        "generated/detector_input/detector_matrix_i4.npy"
-    ) or cmd[cmd.index("--input-detector-matrix") + 1].endswith(
-        "generated\\detector_input\\detector_matrix_i4.npy"
-    )
 
 
 def test_check_layout_reports_detector_rows(capsys) -> None:

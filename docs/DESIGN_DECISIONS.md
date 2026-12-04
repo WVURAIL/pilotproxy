@@ -4,31 +4,26 @@ The purpose of this file is to record the choices that affect the
 interpretation of CHIME DTV products. Each choice is kept with its reason and
 its limits, so that a reviewer finds the reasoning in one place.
 
-## The CHIME default is norm-corrected positive excess
+## Every decision reads the fine powers only
 
-The CHIME real-data path uses the following comparison:
-
-```text
-valid = p_ref_sum != 0
-mask  = valid && (p_target * reference_norm_sum_sq > target_norm_sq * p_ref_sum)
-```
-
-This is the exact integer form of `F > null_power_ratio`, where
+Every fine decision is formed from the exact fine powers `S_r[f]`, and each
+channel's word is set relative to its own noise-only level
 
 ```text
-null_power_ratio = 2 * target_norm_sq / reference_norm_sum_sq
+mu_0 = null_power_ratio = 2 * target_norm_sq / reference_norm_sum_sq
 ```
 
-is the flat-floor `H0` zero point implied by the packed weights. Int4
-quantization leaves the target and reference norms unequal. By independent
-recomputation from the shipped manifest for ATSC channels 14 to 36, we find
-that `null_power_ratio` ranges from 0.9853298815 to 1.0111111111 instead of
-being exactly 1.
+implied by the packed weights. Int4 quantization leaves the target and
+reference norms unequal. By independent recomputation from the shipped
+manifest for ATSC channels 14 to 36, we find that `mu_0` ranges from
+0.9853298815 to 1.0111111111 instead of being exactly 1.
 
-We compare each channel with its own `null_power_ratio` so that the rule is defined by the
-shipped weights and can be reproduced from integer powers, with no fitted
-operational threshold. Each product records its rule in `mask_rule`, and
-products made under the plain `F > 1` rule are read under that rule.
+Earlier releases also formed the frame powers `P_r = sum_f S_r[f]` and masked
+frames with a norm-corrected positive-excess rule on their ratio,
+`2 P_target / (P_ref_lower + P_ref_upper) > mu_0`. No deployed decision used
+them, and kernel core 5.0.0 removed the frame powers, the coarse ratio and that
+rule. Bundles exported before it still carry the rule's strings in a revision-2
+detector contract and are still read.
 
 ## `K = 128` for CHIME and `K = 64` for CHORD
 
@@ -198,10 +193,7 @@ zero-based `cfar_rank = 62`, and 60 and 53 on channels 20 and 34).
 The operating point (anchor, width, bulk mask, rank, and multiplier) is
 runtime-bundle data with provenance, held in the `fine_calibration` block. That
 block is exported as `pending_campaign` or `calibrated`, and the bundle
-validator checks it in both states. The arithmetic is code. In the archive
-product contract, `fine_candidate_decision.active` is false, and `reject_mask`
-is the coarse norm-corrected positive-excess decision. Changing that requires a
-revision of the schema and decision contract at a survey epoch boundary.
+validator checks it in both states. The arithmetic is code.
 
 The kernel is verified in two ways. First, a threaded CPU emulation of the
 extracted device code is run, with one pthread per CUDA thread and a real
@@ -268,8 +260,7 @@ and 4.58 against 4.48 ms for 16 in one call, a path this change does not touch.
 Each channel's word is computed from the checked power limit of the BAO
 forecast, the coupling, the pilot passband factor of the channelizer model,
 the null level of the weights and the detector geometry (`fixed_word.py`,
-[FIXED_WORD.md](FIXED_WORD.md)). No word is set from measured frame powers or
-captures. `bind-fixed-words` binds the words into a bundle. This replaces the
+[FIXED_WORD.md](FIXED_WORD.md)). No word is set from measured data or captures. `bind-fixed-words` binds the words into a bundle. This replaces the
 earlier words calibrated on recorded data and the earlier control-scaled
 thresholds. Setting a word from data recorded on the telescope is future work.
 
@@ -305,29 +296,16 @@ the CFAR location, scale, threshold, and mode, the null-bulk exceedance
 fraction, and the ragged exceedance list. Products that violate the public
 contract are unsupported and must be regenerated from authoritative inputs.
 
-## The frame powers are the sums of the fine powers
+## The frame powers were removed
 
-Each frame power is `P_r = sum_f S_r[f]`, the all-bin sum of the fixed-point
-fine spectrum that the fine statistic is built from. The coarse ratio and the
-fine statistic are therefore two readings of one spectrum. This means that only
-one measurement path needs validation, and no identity between paths needs to
-be enforced. A row-domain sum `sum_m |z[n, m]|^2` would agree only
-approximately, because the rounded `fxfft256` does not satisfy Parseval exactly
-(a median relative difference of `2.75e-6` on the archive frames, and up to
-about 2 percent on near-empty fill frames). The host applies the coarse
-rational-half rule in exact integers, because `P_0 * half_den` does not fit
-`uint64` at the fine-sum scale.
-
-Product schema v6 and detector contract revision 2
-(`coarse_power_definition = sum_of_fxfft256_fine_powers`) state this
-definition. The schema v5 products of record store row-domain powers, but they
-also store `fine_power_u64` for every frame, so readers form the v6 frame
-powers from it and ignore the stored row-domain powers. We find that
-re-deriving the archive's threshold decisions of record in this way changes no word,
-outcome, or reason. `r_hi` moves by at most `1.6e-5` relative on channels 14 to
-36 and `6.1e-5` on the channel 37 control. Over the 770474 archive frames, the
-sign of the excess, and with it `reject_mask`, changes on 50 frames (18 of the
-40606 channel 37 frames), each no more than `7e-6` from the boundary.
+Kernel cores 3.0.0 to 4.2.1 formed each frame power as `P_r = sum_f S_r[f]`,
+the all-bin sum of the fine spectrum, and wrote them beside every decision.
+Only the coarse ratio and the archive products read them, and no deployed
+decision did. Kernel core 5.0.0 removed them from every entry point, and
+Kotekan no longer allocates or records `dtv_powers`. Capture replay compares
+the recorded masks and `dtv_stat` instead. The fine-validation testbench still
+sums the fine powers on the host to compare the fine statistic with the coarse
+ratio.
 
 ## The v1 and v2 search is 65 bins
 

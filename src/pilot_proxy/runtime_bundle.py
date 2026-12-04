@@ -124,8 +124,6 @@ CURRENT_RUNTIME_PROFILE_REQUIRED_FIELDS = frozenset(
         "target_norm_sq",
         "reference_norm_sum_sq",
         "null_power_ratio",
-        "positive_excess_half_threshold_num",
-        "positive_excess_half_threshold_den",
         "reference_placement_status",
         "placement_warnings",
         "fine_calibration",
@@ -394,13 +392,7 @@ def _validate_runtime_profile_offsets(
                 "pilot_profiles.reference_placement_status",
                 f"profile row {index} is missing reference_placement_status",
             )
-        norm_fields = {
-            "target_norm_sq",
-            "reference_norm_sum_sq",
-            "null_power_ratio",
-            "positive_excess_half_threshold_num",
-            "positive_excess_half_threshold_den",
-        }
+        norm_fields = {"target_norm_sq", "reference_norm_sum_sq", "null_power_ratio"}
         if norm_fields <= set(row):
             if 0 <= offset and offset + nbytes <= weights_size and nbytes > 0:
                 raw = weights_path.read_bytes()[offset : offset + nbytes]
@@ -415,12 +407,13 @@ def _validate_runtime_profile_offsets(
                     continue
                 got_nt, got_nl, got_nu = weight_term_norms_sq(packed)
                 got_nrs = int(got_nl + got_nu)
-                declared = {
-                    "target_norm_sq": got_nt,
-                    "reference_norm_sum_sq": got_nrs,
-                    "positive_excess_half_threshold_num": got_nt,
-                    "positive_excess_half_threshold_den": got_nrs,
-                }
+                declared = {"target_norm_sq": got_nt, "reference_norm_sum_sq": got_nrs}
+                # Bundles exported before kernel core 5.0.0 also carry the norms as the
+                # half threshold of the retired coarse mask.
+                for key, value in (("positive_excess_half_threshold_num", got_nt),
+                                   ("positive_excess_half_threshold_den", got_nrs)):
+                    if key in row:
+                        declared[key] = value
                 for key, expected_value in declared.items():
                     try:
                         matches = _coerce_int_metadata(
@@ -1748,16 +1741,11 @@ def export_runtime_weight_bundle(
                 "weight_bank_index": int(index),
                 "weight_bank_offset_bytes": int(offset),
                 "weight_bank_nbytes": int(profile_nbytes),
-                # Exact integer weight-norm zero point of this channel. The
-                # kernel's rational half threshold half_num:half_den = nt:(nl+nu)
-                # places the mask threshold at F = null_power_ratio, so the
-                # norm-corrected positive-excess rule is set with the kernel's
-                # half-threshold arguments.
+                # Exact integer weight norms of this channel and the noise-only
+                # level they set, 2 nt / (nl + nu).
                 "target_norm_sq": int(row_nt),
                 "reference_norm_sum_sq": row_nrs,
                 "null_power_ratio": float(null_power_ratio_from_weight_norms(row_nt, row_nrs)),
-                "positive_excess_half_threshold_num": int(row_nt),
-                "positive_excess_half_threshold_den": row_nrs,
                 "reference_placement_status": str(
                     layout["reference_placement_status"]
                 ),

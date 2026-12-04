@@ -15,7 +15,6 @@ void test_pilotproxy_c_header(void)
     int pad_factor = 0;
     int fine_bins = 0;
     unsigned long long fine[PILOTPROXY_NUM_WEIGHT_TERMS][PILOTPROXY_FINE_NUM_BINS];
-    unsigned long long powers[PILOTPROXY_NUM_WEIGHT_TERMS];
 
     (void)sizeof(InputType);
     PilotProxy_GetSpecs(
@@ -28,13 +27,12 @@ void test_pilotproxy_c_header(void)
     (void)PilotProxy_Create(0, 1);
     (void)PilotProxy_Create_Batch(0, 1, 1);
     (void)PilotProxy_Supports_FusedFine();
-    PilotProxy_Compute_FusedFine_U64(0, 0, 0, 0, 0);
+    PilotProxy_Compute_FusedFine_U64(0, 0, 0, 0);
     (void)PilotProxy_Supports_FusedFineMaskWithSupport();
     PilotProxy_Compute_FusedFineMaskWithSupport_U64(
-        0, 0, 0, 0, 0, 0, 1ULL, 0, 0, 0, 0, 0, 0);
+        0, 0, 0, 0, 0, 0, 1ULL, 0, 0, 0, 0, 0);
     (void)PilotProxy_Supports_FineStatV3();
-    PilotProxy_Compute_FineStatV3_U64(0, 0, 0, 0, 0, 0);
+    PilotProxy_Compute_FineStatV3_U64(0, 0, 0, 0, 0);
     (void)pilotproxy_v3_keep(1, 1, 1);
     pilotproxy_ref_fine_powers_u64(0, 0, fine);
-    pilotproxy_ref_powers_from_fine_u64(fine, powers);
 }

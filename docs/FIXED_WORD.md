@@ -116,8 +116,7 @@ and `summed_inputs` in the bundle; `fixed-words` refuses more inputs than the pr
 `sqrt(2048 / N_live)` and loosen the bound. Re-evaluated at the live count, the binding bound of the five
 channels within budget rises by 0.06 to 0.12% per 1% of missing inputs (at 10% missing, 0.7 to 1.4% over
 its shelf; in power, about twice that). The widening of 1.25 was measured on real frames, which had bad
-inputs of their own, so it may already absorb part of this. A Kotekan warning at 5% missing inputs holds
-the bound within 1% of its shelf; stop masking past 10%.
+inputs of their own, so it may already absorb part of this.
 
 ## Commands
 

@@ -18,7 +18,8 @@ from pilot_proxy.fixed_word import (
     WIDTH_FACTOR,
     WORST_SCALLOP,
     bin_excess,
-    coupling_fraction,
+    COUPLING_LEVEL,
+    SURVEY_PHASES,
     coupling_rule,
     fixed_word,
     fixed_words,
@@ -28,6 +29,7 @@ from pilot_proxy.fixed_word import (
     noise_flag_rate,
     phase_call,
     second_test_shelf,
+    steady_coupling,
     table_digest,
     tolerated_shelf,
     words_from_inputs,
@@ -221,8 +223,8 @@ def test_noise_widening_lowers_the_word():
     assert word["word_q16"] < _word(width_factor=1.0)["word_q16"]
 
 
-@pytest.mark.parametrize("worst_case, words", [(False, {16: 71261, 19: 65864, 30: 65630, 32: 70498, 33: 65912}),
-                                               (True, {16: 66440, 19: 65864, 32: 64696})])
+@pytest.mark.parametrize("worst_case, words", [(False, {14: 86791, 16: 86349, 23: 73024, 25: 74257, 29: 78999, 32: 64696}),
+                                               (True, {14: 66566, 16: 66440, 32: 64696})])
 def test_regression_pins_of_the_project_words(worst_case, words):
     # a regression pin, not an independent check: the proposal's scripts/analytic_words.py copies this code.
     # Its data/assembly/analytic/words.json ("measured", "worst_case") holds the same words.
@@ -255,18 +257,16 @@ def test_doc_word_table_matches_the_committed_words():
         assert r[9].strip() == words[c]["set_by"]
 
 
-def test_worst_case_is_never_looser_than_the_table_of_record_except_where_it_drops_the_second_test():
+def test_worst_case_is_never_looser_than_the_table_of_record():
     record = json.loads((PROJECT_INPUTS / "words.json").read_text())["channels"]
     worst = json.loads((PROJECT_INPUTS / "words_worst_case.json").read_text())["channels"]
-    looser = {c for c in record if worst[c]["word_q16"] > record[c]["word_q16"]}
-    # the worst case keeps the steady test alone; where the second test sets the word of record, it is looser
-    assert all(record[c]["set_by"] == "mean square" and record[c]["coupling"] == 1.0 for c in looser)
+    assert all(worst[c]["word_q16"] <= record[c]["word_q16"] for c in record)
 
 
-def test_worst_case_takes_full_coupling_and_the_steady_test_alone():
+def test_worst_case_takes_full_coupling_and_keeps_the_second_test():
     table = words_from_inputs(PROJECT_INPUTS, inputs=INPUTS, worst_case=True)["channels"]
-    assert all(r["coupling"] == 1.0 and r["second_test"] is None and r["binding_test"] == "steady"
-               and r["tolerated_over_limit"] == 1.0 and r["within_budget"] is None for r in table.values())
+    assert all(r["coupling"] == 1.0 and r["second_test"] is not None and r["steady_tolerated_shelf"] == r["shelf_limit"]
+               and r["within_budget"] is None for r in table.values())
 
 
 def _inputs(tmp_path, edit, name):
@@ -294,8 +294,9 @@ def _c(n):
     ("coupling.json", _json_edit(lambda g: _c(32)(g).update(coupling=0.0108)), "the rule gives"),
     ("coupling.json", _json_edit(lambda g: g.update(schema="pilotproxy-coupling-v1")), "is not a pilotproxy-coupling-v2"),
     ("second_test.json", _json_edit(lambda g: g.update(schema="other")), "is not a pilotproxy-second-test-v2"),
-    ("coupling.json", _json_edit(lambda g: _c(32)(g).update({"class": "coherent"})), "the rule calls"),
-    ("coupling.json", _json_edit(lambda g: _c(32)(g).update(captures=5)), "the rule gives"),
+    ("coupling.json", _json_edit(lambda g: _c(14)(g).update({"class": "mixed"})), "the rule calls"),
+    ("coupling.json", _json_edit(lambda g: _c(32)(g).update(survey_phases=300)), "not the policy values"),
+    ("coupling.json", _json_edit(lambda g: _c(14)(g).update(coupling_level=0.99)), "not the policy values"),
     ("second_test.json", _json_edit(lambda g: _c(32)(g).update(noise_fraction=1e-4)), "the rule gives"),
     ("second_test.json", _json_edit(lambda g: _c(14)(g).update(test="remainder", steady_fraction=0.5)),
      "noise-like and takes the noise test"),
@@ -331,21 +332,28 @@ def test_a_refusal_names_its_channel():
                     second_test={32: LOOSE})
 
 
-def test_coupling_fraction():
-    assert coupling_fraction(False, 21) == 1.0
-    assert coupling_fraction(True, 21) == 1.0 / 21
-    assert coupling_fraction(True, 365, 0.999) == pytest.approx(math.log(1000) / 365, rel=1e-12)
-    for args in ((True, 0), (True, 21.0), (True, 21, 1.0)):
+def test_steady_coupling_is_the_level_quantile_over_the_survey_phases():
+    assert (SURVEY_PHASES, COUPLING_LEVEL) == (365, 0.999)
+    assert steady_coupling() == pytest.approx(math.log(1000) / 365, rel=1e-15) == pytest.approx(0.018925357, rel=1e-8)
+    # the power of the mean of N random unit phasors is close to exponential with mean 1/N
+    rng = np.random.default_rng(5)
+    power = np.abs(np.exp(2j * np.pi * rng.random((20000, 365))).mean(axis=1)) ** 2
+    assert np.quantile(power, 0.999) <= steady_coupling() * 1.1
+    for args in ((0.999, 0), (0.999, 365.0), (1.0, 365)):
         with pytest.raises(ValueError):
-            coupling_fraction(*args)
+            steady_coupling(*args)
 
 
 def test_coupling_rule():
-    assert coupling_rule(20, "noise-like", "noise") == dict(coupling=0.05, noise_fraction=0.05)
-    assert coupling_rule(20, "mixed", "noise") == dict(coupling=1.0, noise_fraction=0.05)
-    assert coupling_rule(20, "coherent", "remainder") == dict(coupling=1.0, noise_fraction=0.05, steady_fraction=0.95)
-    assert coupling_rule(1, "noise-like", "noise") == dict(coupling=1.0, noise_fraction=1.0)
-    for args in ((0, "mixed", "noise"), (20, "unknown", "noise"), (20.0, "mixed", "noise"), (20, "mixed", "other")):
+    f_c = steady_coupling()
+    assert coupling_rule("noise-like", "noise") == dict(coupling=f_c, noise_fraction=1 / 365)
+    assert coupling_rule("mixed", "noise") == dict(coupling=1.0, noise_fraction=1 / 365)
+    assert coupling_rule("coherent", "remainder") == dict(coupling=1.0, noise_fraction=1 / 365,
+                                                          steady_fraction=1 - 1 / 365)
+    assert coupling_rule("failed", "remainder") == coupling_rule("mixed", "remainder")
+    assert coupling_rule("noise-like", "noise", phases=20, level=0.5) == dict(coupling=math.log(2) / 20,
+                                                                              noise_fraction=0.05)
+    for args in (("unknown", "noise"), ("mixed", "other")):
         with pytest.raises(ValueError):
             coupling_rule(*args)
 
@@ -379,11 +387,12 @@ def test_kept_shelf_bound_refuses_other_powers():
         kept_shelf_bound(78000, 2.67e-5, null_level=1.0, power=3, **GEOMETRY)
 
 
-def test_mean_square_sets_channels_16_and_29_at_their_mean_words():
-    # dissertation proposal: 16 and 29 are set by the mean-square bound at the same integers as before
+def test_mean_square_sets_the_mixed_remainder_channels():
+    # dissertation proposal: on 24, 30 and 35 the mean-square bound of the remainder test stops the next word
     table = words_from_inputs(PROJECT_INPUTS, inputs=INPUTS)["channels"]
-    assert {c: (table[c]["word_q16"], table[c]["set_by"]) for c in (16, 29)} == {
-        16: (71261, "mean square"), 29: (71592, "mean square")}
+    assert {c: (table[c]["word_q16"], table[c]["set_by"]) for c in (24, 30, 35)} == {
+        24: (64469, "mean square"), 30: (65852, "mean square"),
+        35: (63953, "mean square")}
 
 
 def test_phase_call_threshold():
@@ -442,13 +451,13 @@ def test_builder_names_the_channels_it_cannot_fill(tmp_path):
         _builder().build(_records(tmp_path / "b", **edit), TEMPLATE, (32,))
 
 
-def test_builder_refuses_a_remainder_reference_of_another_n(tmp_path):
+def test_builder_refuses_a_remainder_reference_not_at_the_survey_phases(tmp_path):
     builder = _builder()
     edit = {"analytic/inputs/second_test.json": lambda v: v["channels"].update(
                 {"32": dict(test="remainder", bias_at_limit=0.5)}),
             "analytic/inputs/remainder_reference.json": lambda v: v["channels"].update(
                 {"32": dict(N=20, growth_per_power=1e8)})}
-    with pytest.raises(ValueError, match="remainder_reference.json has N = 20, phase_call.json 21"):
+    with pytest.raises(ValueError, match="remainder_reference.json is at N = 20, not the survey's 365"):
         builder.build(_records(tmp_path, **edit), TEMPLATE, (32,))
 
 
@@ -463,7 +472,7 @@ def test_a_wider_real_width_up_to_the_widening_never_loosens_a_word():
             assert r["word_q16"] <= looser, (c, w)
 
 
-@pytest.mark.parametrize("channel", ["14", "16", "29"])
+@pytest.mark.parametrize("channel", ["14", "29", "30"])
 def test_kept_mean_and_mean_square_stay_within_their_shelves_for_every_two_shelf_population(channel):
     # independent of kept_shelf_bound: frames at two shelves s0 <= s1 in any proportion q, kept with the modeled
     # probability; every population that keeps at least 1/B of its frames has a kept mean within x_s and a kept

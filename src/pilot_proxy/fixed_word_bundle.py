@@ -112,8 +112,8 @@ def bind_fixed_words(*, bundle_dir: Path, words: Path, reviewer: str, epoch: str
         raise ValueError(f"{bundle_dir} failed validation: {validation['errors']}")
     table, digest = _words(words)
     if table["worst_case"] and not allow_worst_case:
-        raise ValueError(f"{words} is a worst-case table (steady test only, f_c = 1); it drops the second test and "
-                         "is looser than the table of record on some channels. Pass allow_worst_case to bind it")
+        raise ValueError(f"{words} is a worst-case table (every channel at f_c = 1), a reference and not the table "
+                         "of record. Pass allow_worst_case to bind it")
     inputs = table["inputs"]
     if type(inputs) is not int:
         raise ValueError(f"{words}: inputs must be an integer")

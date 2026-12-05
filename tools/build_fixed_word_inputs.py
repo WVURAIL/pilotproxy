@@ -6,16 +6,15 @@
 Every input is read from a hashed record of the dissertation proposal, or computed from the packaged receiver
 profile and weights. All by channel:
 
-  coupling.json       N, the phase call (coherent if s > 0.7, noise-like if s <= floor / 0.886 = 1/sqrt(N) for
-                      unit phasors, mixed otherwise; recomputed here) and the coupling rule from
-                      coupling/phase_call.json, over all captures of the channel. Geometry bounds gamma at 1,
-                      and a phase random between N captures leaves 1/N of the power: a noise-like channel has
-                      f_c = f_n = 1/N, a mixed or coherent one f_c = 1, f_n = 1/N, and a remainder test
-                      f_s = 1 - 1/N (1/N if noise-like).
+  coupling.json       the phase call of coupling/phase_call.json (recomputed here: noise-like, the pass, if
+                      s <= floor / 0.886 = 1/sqrt(N) for unit phasors) with its capture count N, and the coupling
+                      rule of pilot_proxy.fixed_word: a channel that passes has f_c = ln(1/(1 - 0.999))/N_s and
+                      f_n = 1/N_s, N_s = 365 daily phases of the survey; any other f_c = 1, f_n = 1/N_s and a
+                      remainder f_s = 1 - 1/N_s.
   second_test.json    test and bias_at_limit b from analytic/inputs/second_test.json; growth_per_power G from
                       coupling/noise_budget.json "s_meas" for the noise test and, for the remainder test,
-                      analytic/inputs/remainder_reference.json, the forecast at P_ref = a_lim/(N - 1); f_n and
-                      f_s of the rule. noise_test_mixed (from the template) lists the mixed channels that the
+                      analytic/inputs/remainder_reference.json, the forecast at P_ref = a_lim/(N_s - 1); f_n
+                      and f_s of the rule. noise_test_mixed (from the template) lists the mixed channels that the
                       forecast gives a noise test.
   power_limits.json   checked power limit a_lim (model_thresholds.json)
   pilot_passband.json r_c of the channelizer model (pilot_passband.json "model")
@@ -109,15 +108,17 @@ def build(records: Path, template: dict, channels: tuple[int, ...] = DTV_CHANNEL
                 dropped[c] = "no remainder reference"
                 continue
             m = remainder_reference[c]
-            if m["N"] != ph["N"]:
-                raise ValueError(f"channel {c}: remainder_reference.json has N = {m['N']}, phase_call.json {ph['N']}")
+            if m["N"] != fixed_word.SURVEY_PHASES:
+                raise ValueError(f"channel {c}: remainder_reference.json is at N = {m['N']}, not the survey's "
+                                 f"{fixed_word.SURVEY_PHASES}")
             row["growth_per_power"] = m["growth_per_power"]
         call = fixed_word.phase_call(ph["s"], ph["floor"])
         if call != ph["call"]:
             raise ValueError(f"channel {c}: phase_call.json calls {ph['call']}, the rule (T_CALL) calls {call}")
-        rule = fixed_word.coupling_rule(ph["N"], call, test)
+        rule = fixed_word.coupling_rule(call, test)
         row.update({k: v for k, v in rule.items() if k != "coupling"})
         coupling[c] = dict(rule, captures=ph["N"], temporal_factor=ph["s"], temporal_floor=ph["floor"],
+                           survey_phases=fixed_word.SURVEY_PHASES, coupling_level=fixed_word.COUPLING_LEVEL,
                            **{"class": call})
         second[c] = row
     if dropped:
@@ -143,8 +144,9 @@ def build(records: Path, template: dict, channels: tuple[int, ...] = DTV_CHANNEL
     schemas = fixed_word.INPUT_SCHEMAS
     return {
         "coupling.json": dict(schema=schemas["coupling.json"], provenance=provenance,
-                              note="Coupling rule: noise-like call f_c = f_n = 1/N; mixed or coherent f_c = 1, f_n = 1/N, "
-                                   "remainder f_s = 1 - 1/N. N and the call over all captures (coupling/phase_call.json).",
+                              note="Coupling rule: a channel that passes the phase call (noise-like) has f_c = "
+                                   "ln(1/(1 - level))/N_s and f_n = 1/N_s; any other f_c = 1, f_n = 1/N_s and a remainder "
+                                   "f_s = 1 - 1/N_s. The call and N (captures) from coupling/phase_call.json.",
                               channels={str(c): coupling[c] for c in built}),
         "second_test.json": dict(schema=schemas["second_test.json"], note=template["note"], provenance=provenance,
                                  noise_test_mixed=noise_test_mixed, channels={str(c): second[c] for c in built}),

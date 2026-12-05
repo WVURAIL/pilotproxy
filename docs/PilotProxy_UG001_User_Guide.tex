@@ -602,7 +602,7 @@ Every profile of the export is \code{pending_campaign} and \code{fine_decision_v
 pilot-proxy fixed-words --inputs-dir projects/chime_atsc/fixed_word \
   --summed-inputs 2048 --output words.json
 \end{lstlisting}
-\code{--summed-inputs} is the number of inputs the detector sums, 2048 on CHIME. \code{--worst-case} gives the words at \(f_c=1\) with the steady test alone. The command refuses an existing output file and prints each channel's word, its \(\eta\) and the test that set it. For CHIME, \code{tools/build_fixed_word_inputs.py} writes the inputs (Table~\ref{tab:wordinputs}). The power scale of each channel comes from the channel table packaged with PilotProxy, and the shelf scale \(C_s\) is a constant of the code.
+\code{--summed-inputs} is the number of inputs the detector sums, 2048 on CHIME. \code{--worst-case} gives the words of every channel as if it failed the phase call, \(f_c=1\) with the second test kept, never looser than the table of record. The command refuses an existing output file and prints each channel's word, its \(\eta\) and the test that set it. For CHIME, \code{tools/build_fixed_word_inputs.py} writes the inputs (Table~\ref{tab:wordinputs}). The power scale of each channel comes from the channel table packaged with PilotProxy, and the shelf scale \(C_s\) is a constant of the code.
 
 \begin{table}[H]
 \centering
@@ -612,7 +612,7 @@ pilot-proxy fixed-words --inputs-dir projects/chime_atsc/fixed_word \
 \begin{tabularx}{\linewidth}{|L{0.24\linewidth}|Y|}
 \hline
 \textbf{File} & \textbf{Holds}\\ \hline
-\code{coupling.json} & The coupling \(f_c\), the fraction of the kept shelf power that reaches the map, as \code{coupling}: \(1/N\) for a channel called noise-like over its \(N\) captures and 1 otherwise, with the call and \(N\).\\ \hline
+\code{coupling.json} & The coupling \(f_c\), the fraction of the kept shelf power that reaches the map, as \code{coupling}: \(\ln(1000)/365\) for a channel that passes the phase call (called noise-like) and 1 otherwise, with the call, its capture count \(N\), the survey phases \(N_s=365\) and the level 0.999 (\code{docs/FIXED_WORD.md}).\\ \hline
 \code{second_test.json} & The second test of the channel: \code{test} (\code{noise} for a noise-like channel, \code{remainder} for a mixed or coherent one), \code{bias_at_limit}, \code{growth_per_power}, \code{noise_fraction}, and for the remainder test \code{steady_fraction}.\\ \hline
 \code{power_limits.json} & The checked power limit of the channel, in mK\(^2\).\\ \hline
 \code{pilot_passband.json} & The pilot passband factor \(r_c\) of the channelizer model.\\ \hline

@@ -690,7 +690,7 @@ def build_parser() -> argparse.ArgumentParser:
                             "null_level.json, as tools/build_fixed_word_inputs.py writes them.")
     words.add_argument("--summed-inputs", type=int, required=True, help="Inputs the detector sums (2048 on CHIME).")
     words.add_argument("--worst-case", action="store_true",
-                       help="Words at f_c = 1 with the steady test alone, instead of the coupling of record.")
+                       help="Words of every channel as if it failed the phase call (f_c = 1, second test kept).")
     words.add_argument("--output", type=Path, required=True, help="New word table (JSON).")
     words.set_defaults(func=_cmd_fixed_words)
 
@@ -710,7 +710,7 @@ def build_parser() -> argparse.ArgumentParser:
                       help="Qualify the bound channels for masking with the report of their detect-only run; its "
                            "SHA-256 goes into mask_qualification. Without it the bundle is detect-only.")
     bind.add_argument("--allow-worst-case", action="store_true",
-                      help="Bind a --worst-case table (steady test only, f_c = 1); recorded in each fixed_word record.")
+                      help="Bind a --worst-case table (every channel at f_c = 1); recorded in each fixed_word record.")
     bind.add_argument("--allow-over-budget", action="store_true",
                       help="Bind channels over budget, without an archive result, or whose word keeps under 1/B of "
                            "noise-only frames; recorded in each fixed_word record.")

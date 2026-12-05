@@ -65,7 +65,7 @@ Every input describes the instrument, the forecast or the coupling. None is meas
 pilot-proxy fixed-words --inputs-dir projects/chime_atsc/fixed_word --summed-inputs 2048 --output words.json
 ```
 
-`--summed-inputs` is the number of inputs the detector sums (2048 on CHIME); the command refuses more than the receiver profile has. `--worst-case` writes the words at `f_c = 1` with the steady test alone, a reference that is looser than the table of record on some mixed channels. The table gives each channel its Q16 word, its eta, both tolerated shelves, the test with the smaller shelf (`binding_test`), the bound that set the word (`set_by`) and the archive result of the word (`within_budget`, `cost_years`).
+`--summed-inputs` is the number of inputs the detector sums (2048 on CHIME); the command refuses more than the receiver profile has. `--worst-case` writes the words of every channel as if it failed the phase call (`f_c = 1`, second test kept), a reference never looser than the table of record. The table gives each channel its Q16 word, its eta, both tolerated shelves, the test with the smaller shelf (`binding_test`), the bound that set the word (`set_by`) and the archive result of the word (`within_budget`, `cost_years`).
 
 Whether a channel is useful at its word, how many frames it keeps and at what observing cost, is read on the CHIME archive by the dissertation proposal (see the archive section of [FIXED_WORD.md](FIXED_WORD.md)); the table carries that result for each word. The reviewer chooses the channels to bind from it.
 

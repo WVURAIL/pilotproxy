@@ -63,11 +63,14 @@ the second solved in closed form for x. The steady shelf x_s bounds the mean, an
 the mean square, of the kept shelf; `binding_test` names the smaller shelf and `set_by` the bound that
 stops the next word. These inputs come from the forecast and the coupling rule, never from the outcome.
 
-The coupling rule: the phase call of a channel is coherent if its temporal factor s > 0.7, noise-like if
-s <= floor / 0.886 (1/sqrt(N) for unit phasors, T_CALL), and mixed otherwise. A noise-like channel has
-f_c = f_n = 1/N, a mixed or coherent one f_c = 1 and f_n = 1/N, and a remainder test f_s = 1 - 1/N (1/N if
-noise-like). `words_from_inputs` recomputes every fraction from N, s and the floor and refuses inputs that
-disagree.
+The coupling rule: geometry bounds the coupled power at gamma = 1, and a DTV phase random from one day to
+the next leaves the survey, which averages N_s = SURVEY_PHASES daily phases, a stacked power close to
+exponential with mean 1/N_s. The phase call tests that assumption on the captures, pass or fail: a channel
+passes (noise-like) when its temporal factor s <= floor / 0.886 (1/sqrt(N) for unit phasors, T_CALL). A
+channel that passes has f_c = ln(1 / (1 - COUPLING_LEVEL)) / N_s, the COUPLING_LEVEL quantile, and
+f_n = 1/N_s, the mean; any other has f_c = 1, f_n = 1/N_s and a remainder f_s = 1 - 1/N_s.
+`words_from_inputs` recomputes the call from s and the floor and every fraction from the policy values, and
+refuses inputs that disagree.
 
 The word assumes INPUTS summed inputs. Fewer live inputs widen sigma by sqrt(N / N_live) and loosen the
 bound (docs/FIXED_WORD.md gives the rate); the table and the bound bundle record the count.
@@ -101,9 +104,15 @@ GRID_SIGMA = 0.01
 REACH_SIGMA = 40.0
 BELOW_SIGMA = 80.0
 REF_STRIDE = 5
-# the phase call: noise-like when s <= T_CALL * floor, coherent when s > COHERENT
+# the phase call, a pass/fail check that the DTV phase is random between days: a channel passes (noise-like)
+# when s <= T_CALL * floor; COHERENT and mixed fail alike
 T_CALL = 1 / 0.886
 COHERENT = 0.7
+PHASE_CALLS = ("noise-like", "mixed", "coherent", "failed")
+# the coupling (2026-12-05): the survey averages SURVEY_PHASES independent phases, one per day of its one retained
+# year, and the steady test takes the COUPLING_LEVEL quantile of their stacked power (policy values)
+SURVEY_PHASES = 365
+COUPLING_LEVEL = 0.999
 # plausible ranges of the instrument inputs; a value outside is a units or file slip
 PASSBAND_MAX = 1.05
 NULL_RANGE = (0.9, 1.1)
@@ -127,34 +136,34 @@ def phase_call(s: float, floor: float) -> str:
     return "coherent" if s > COHERENT else "noise-like" if s <= T_CALL * floor else "mixed"
 
 
-def coupling_fraction(passes: bool, phases: int, level: float | None = None) -> float:
-    """Return f_c: 1 for a channel that fails the phase call, and for one that passes the share of the power
-    that a phase random over `phases` independent phases leaves, 1/phases on average or -ln(1 - level)/phases
-    at the percentile `level` of the stacked power.
-
-    The one place the coupling value is set; the capture-count rule of record calls it with N captures and no
-    level.
-    """
+def steady_coupling(level: float | None = None, phases: int | None = None) -> float:
+    """Return the steady coupling of a channel that passes the phase call: the `level` quantile of the power of
+    the mean of `phases` random unit phasors, ln(1 / (1 - level)) / phases."""
+    level = COUPLING_LEVEL if level is None else level
+    phases = SURVEY_PHASES if phases is None else phases
     if type(phases) is not int or phases < 1:
         raise ValueError(f"the number of independent phases must be a positive integer, not {phases!r}")
-    if not passes:
-        return 1.0
-    if level is None:
-        return 1.0 / phases
     if not 0 < level < 1:
-        raise ValueError(f"the percentile level must be in (0, 1), not {level!r}")
-    return -math.log1p(-level) / phases
+        raise ValueError(f"the coupling level must be in (0, 1), not {level!r}")
+    return math.log(1.0 / (1.0 - level)) / phases
 
 
-def coupling_rule(captures: int, call: str, test: str) -> dict[str, float]:
-    """Return f_c, f_n and, for the remainder test, f_s of a channel with N captures and its phase call."""
-    if type(captures) is not int or captures < 1 or call not in ("noise-like", "mixed", "coherent"):
-        raise ValueError(f"no coupling rule for N = {captures!r} and call {call!r}")
+def coupling_rule(call: str, test: str, *, phases: int = SURVEY_PHASES,
+                  level: float = COUPLING_LEVEL) -> dict[str, float]:
+    """Return f_c, f_n and, for the remainder test, f_s of a channel from its phase call and test.
+
+    The one place the coupling is set. The call is pass/fail: a channel called noise-like passes, and has
+    f_c = ln(1 / (1 - level)) / N_s and f_n = 1/N_s, with N_s the independent phases the survey averages; any
+    other channel has f_c = 1, f_n = 1/N_s and, for the remainder test, f_s = 1 - 1/N_s.
+    """
+    if call not in PHASE_CALLS:
+        raise ValueError(f"no coupling rule for the call {call!r}")
     if test not in SECOND_TEST_FIELDS:
         raise ValueError(f"test must be noise or remainder, not {test!r}")
-    rule = dict(coupling=coupling_fraction(call == "noise-like", captures), noise_fraction=1.0 / captures)
+    passes = call == "noise-like"
+    rule = dict(coupling=steady_coupling(level, phases) if passes else 1.0, noise_fraction=1.0 / phases)
     if test == "remainder":
-        rule["steady_fraction"] = 1.0 - 1.0 / captures if call != "noise-like" else 1.0 / captures
+        rule["steady_fraction"] = steady_coupling(level, phases) if passes else 1.0 - 1.0 / phases
     return rule
 
 
@@ -395,7 +404,7 @@ def fixed_words(*, limits: Mapping[int, float], power_scales: Mapping[int, float
 
     Every channel needs its own coupling, passband factor, null level and second test. None is defaulted:
     a missing coupling would otherwise fall to a value that nobody measured. `second_test=None` sets every
-    word by the steady test alone (the worst case).
+    word by the steady test alone.
     """
     channels: dict[int, dict[str, Any]] = {}
     for channel in sorted(limits):
@@ -461,7 +470,10 @@ def check_coupling_rule(coupling: Mapping[int, Mapping[str, Any]], second: Mappi
             raise ValueError(f"{where} is noise-like and takes the noise test, not {test!r}")
         if call != "noise-like" and test == "noise" and channel not in noise_test_mixed:
             raise ValueError(f"{where} is {call} and takes the remainder test unless listed in noise_test_mixed")
-        rule = coupling_rule(given["captures"], call, test)
+        if given.get("survey_phases") != SURVEY_PHASES or given.get("coupling_level") != COUPLING_LEVEL:
+            raise ValueError(f"{where}: coupling.json has N_s {given.get('survey_phases')!r} and level "
+                             f"{given.get('coupling_level')!r}, not the policy values {SURVEY_PHASES} and {COUPLING_LEVEL}")
+        rule = coupling_rule(call, test)
         if given["coupling"] != rule["coupling"] or given.get("noise_fraction") != rule["noise_fraction"]:
             raise ValueError(f"{where}: coupling.json has f_c {given['coupling']!r}, f_n "
                              f"{given.get('noise_fraction')!r}; the rule gives {rule['coupling']!r}, "
@@ -477,9 +489,10 @@ def words_from_inputs(directory: str | Path, *, inputs: int, worst_case: bool = 
     """Return the fixed words of the channels of an inputs directory, with the SHA-256 of every input.
 
     The directory holds INPUT_FILES as tools/build_fixed_word_inputs.py writes them. Every file's schema is
-    checked, and the coupling rule is recomputed from N, the temporal factor and the floor. With
-    ``worst_case`` every channel takes f_c = 1 and the steady test alone; that table drops the second test,
-    and bind-fixed-words refuses it unless asked for. The table carries the receiver of the weights, each
+    checked, and the coupling rule is recomputed from the call (the temporal factor and floor) and the policy
+    values. With ``worst_case`` every channel takes the coupling of a failed phase call, f_c = 1, with its second
+    test kept, so no worst-case word is looser than the rule's; bind-fixed-words refuses that table unless
+    asked for. The table carries the receiver of the weights, each
     channel's mu_0 and the archive result of its word, which bind-fixed-words checks, and ``table_sha256``,
     the digest of everything else in it.
     """
@@ -507,7 +520,10 @@ def words_from_inputs(directory: str | Path, *, inputs: int, worst_case: bool = 
     coupling = {c: v["coupling"] for c, v in coupling_rows.items()}
     second_tests: dict[int, Any] | None = second
     if worst_case:
-        coupling, second_tests = {c: 1.0 for c in limits}, None
+        # every channel as one that fails the phase call, with its second test kept: never looser than the rule
+        coupling = {c: 1.0 for c in limits}
+        second_tests = {c: {**v, **{k: x for k, x in coupling_rule("failed", v["test"]).items() if k != "coupling"}}
+                        for c, v in second.items()}
     source = load_table() if table is None else table
     try:
         scales = {c: power_scale(source, c) for c in limits}

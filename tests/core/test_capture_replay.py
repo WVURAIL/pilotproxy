@@ -393,12 +393,12 @@ def test_v3_replay_checks_the_stat_and_exports_the_applied_decision(tmp_path):
     assert rows[0]["recorded_stat"] == rows[0]["expected_stat"] == ["286283146", "61866904"]
     assert rows[0]["required_multiplier_q16"] == "303262"
     assert (rows[0]["recorded_mask"], rows[0]["expected_mask"], rows[0]["expected_decision"]) == (0, 0, 1)
-    # the decision and the reported word are the power-limit word, which the stage applies
+    # the decision and the reported word are the bundle's word, which the stage applies
     calibration = read(plan.parent / "bundle/pilot_profiles.json")["profiles"][0]["fine_calibration"]
+    assert "power_limit_multiplier_q16" not in calibration
     n_peak, d_rho = map(int, rows[0]["expected_stat"])
-    assert fine_keep_v3(n_peak, d_rho, calibration["cfar_multiplier_q16"]) == 1
-    assert fine_keep_v3(n_peak, d_rho, calibration["power_limit_multiplier_q16"]) == 0
-    assert [row["bundle_multiplier_q16"] for row in rows] == [str(calibration["power_limit_multiplier_q16"])] * 2
+    assert fine_keep_v3(n_peak, d_rho, calibration["cfar_multiplier_q16"]) == 0
+    assert [row["bundle_multiplier_q16"] for row in rows] == [str(calibration["cfar_multiplier_q16"])] * 2
     # the zero block has d_rho = 0, so it has no decision and is masked
     assert rows[1]["expected_stat"] == ["0", "0"]
     assert (rows[1]["valid"], rows[1]["required_multiplier_q16"], rows[1]["expected_decision"]) == (False, None, 1)
@@ -415,10 +415,10 @@ def test_v3_flagged_and_kept_frames_match(tmp_path):
     bound = [row for row in report["comparisons"] if row["receiver_channel_id"] == 2408]
     assert [row["expected_decision"] for row in bound] == [1, 0]
     assert all(row["recorded_mask"] == 0 and row["mask_matches"] and row["stat_matches"] for row in bound)
-    # cfar_multiplier_q16 keeps both blocks, so the flag comes from the power-limit word
+    # the bundle's word flags the first block and keeps the second
     calibration = read(plan.parent / "bundle/pilot_profiles.json")["profiles"][0]["fine_calibration"]
     pairs = [tuple(map(int, row["expected_stat"])) for row in bound]
-    assert [fine_keep_v3(n, d, calibration["cfar_multiplier_q16"]) for n, d in pairs] == [1, 1]
+    assert [fine_keep_v3(n, d, calibration["cfar_multiplier_q16"]) for n, d in pairs] == [0, 1]
 
 
 @pytest.mark.parametrize(("block", "freq_index", "column"), ((0, 0, 0), (0, 0, 1), (1, 1, 1)))

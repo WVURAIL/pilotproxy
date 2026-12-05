@@ -5,6 +5,25 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- Fixed words use the survey coupling rule (dissertation-proposal 7ca69cc): a channel that passes the phase call
+  has `f_c = ln(1/(1 - 0.999)) / 365` and `f_n = 1/365`, any other `f_c = 1`, `f_n = 1/365` and a remainder
+  `f_s = 1 - 1/365`; the capture count enters only the call. New policy values `SURVEY_PHASES` and
+  `COUPLING_LEVEL`. The worst case keeps the second test and is never looser than the rule. Inputs and words
+  are regenerated from the complete-capture phase call; five channels are within budget (14, 16, 23, 25, 29).
+- Fixed-word hardening (review of 2026-12-05). `bind-fixed-words` binds detect-only by default and writes
+  `mask_qualification` only with `--qualify <report>`, the digest of the detect-only run's report. It refuses a
+  table of another schema, edited after `fixed-words` (`table_sha256`), with rows short of the full record or
+  a non-integer word, or whose word its recorded shelves do not set; another receiver profile, `mu_0` or
+  summed-input count than the bundle's; a bundle without the control; a worst-case table unless
+  `--allow-worst-case`; and a channel over budget or whose word keeps under 1/B of noise-only frames unless
+  `--allow-over-budget`. The binding record is `pilotproxy-fixed-word-binding-v3` (v2 is still read).
+  `fixed-words` (schema v7) checks every input schema, refuses duplicate channel keys, recomputes the phase
+  call and the coupling rule (now in `fixed_word.py`, `coupling_rule`),
+  bounds `r_c`, the null level and `b`, requires an integer input count no larger than the receiver's, names
+  the channel of any refusal, hashes the packaged channel table and carries the receiver, each `mu_0` and the
+  archive result (`receiver.json`, `budget.json`). The builder reads `b` and the test from the proposal's
+  record, refuses channels it cannot fill, and lists the failed-call channels with a noise test.
+  New exports and binds never write `power_limit_multiplier_q16`, which is documented as legacy.
 - The remainder test's growth per unit power `G` comes from the forecast at the rule power
   `a_lim / (N - 1)` (dissertation-proposal `analytic/inputs/remainder_reference.json`), not at the
   measured-coupling power; `build_fixed_word_inputs.py` checks its `N` against the phase call. Channel 30's

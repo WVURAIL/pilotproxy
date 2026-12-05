@@ -32,7 +32,7 @@ Freeze these bundle fields for every bound detector row of CH14 to CH36. CH37 is
 | Fine score | `decision_version` `fine_decision_v3`, which carries no anchor, half-width, reference bins or rank |
 | Word | Exact integer `cfar_multiplier_q16` of each bound channel, from the word table of `pilot-proxy fixed-words` |
 | Control word | Exact integer `cfar_multiplier_q16` of CH37, given with `--control-word-q16` |
-| Provenance | The `fixed_word` record and the `mask_qualification` record, with the word table's SHA-256 and the reviewer |
+| Provenance | The `fixed_word` record, with the word table's SHA-256 and digest, and, after the detect-only run, the `mask_qualification` record with the SHA-256 of that run's report and the reviewer |
 | Validity | Summed inputs and applicable receiver/input conditions |
 
 The detector takes the largest target power `n_peak` over all 256 fine bins and the median reference power `d_rho` of the 128 even bins, and publishes the pair in `dtv_stat`. A consumer keeps a frame when `n_peak * 2^16 <= word * d_rho` (`pilotproxy_v3_keep`), so a frame at equality is kept. It uses `power_limit_multiplier_q16` where an older bundle carries one, and `cfar_multiplier_q16` otherwise. A bundle from `bind-fixed-words` carries only `cfar_multiplier_q16`. A row with `d_rho = 0` has no decision and is masked.
@@ -41,7 +41,7 @@ The bundle fixes no search geometry. A pilot anywhere in the channel is searched
 
 Freeze the word table and the channels to bind before the detect-only run. Never change a word on the results of a run. CH37 is a control channel, and a null on CH37 does not show a null on every channel. Synthetic qualification must stay labeled as synthetic. Account for temporal dependence before binomial confidence bounds are used on telescope observations.
 
-`pilot-proxy export-runtime-weight-bundle` exports the channels to mask and the control, and `pilot-proxy bind-fixed-words` binds the words and fills the provenance the validator and Kotekan require (Steps 2 and 3 of [RUNNING_THE_DETECTOR.md](RUNNING_THE_DETECTOR.md)). The same bundle runs detect-only first and masked later.
+`pilot-proxy export-runtime-weight-bundle` exports the channels to mask and the control, and `pilot-proxy bind-fixed-words` binds the words detect-only (Steps 2 and 3 of [RUNNING_THE_DETECTOR.md](RUNNING_THE_DETECTOR.md)). After the detect-only run, the same words are bound again with `--qualify` and that run's report, which writes the `mask_qualification` record Kotekan requires before it masks.
 
 Bind only channels that carry a word. A bound channel whose profile is still `pending_campaign` stops the whole kotekan instance at its first voltage frame on any node where that channel binds, and on the Pathfinder this stops the correlators of that node as well. A channel with no word can be handled in two ways. It can be dropped from the exported bundle, so that it stays unbound and its `dtv_stat` row holds `[0, 2^64 - 1]`, which every word keeps. It can also be listed in the `permanent_mask_freq_ids` of the detector and `DtvRfiMask`, so that the detector does not evaluate it and the applied mask rejects it outright. That list may name only receiver IDs present on the node, and the Pathfinder template does not set it yet.
 

@@ -442,8 +442,8 @@ This file is the one an operator reads most. It holds the receiver binding and t
 \pfield{bulk_mask_words_hex} & v1 and v2 only. Four 64-bit hex strings. Bit \(b \bmod 64\) of word \(\lfloor b/64\rfloor\) is set when bin \(b\) is a bulk bin. Bits within \(\max(w,2)\) bins of the anchor must be clear. & \yes\\ \hline
 \pfield{provenance} & Object with \code{epochs}, \code{source_product_sha256}, \code{null_quantile}, a \code{note}, and optionally \code{summed_inputs}, \code{fixed_word} and \code{mask_qualification}. For a fixed word, \code{epochs} is the \code{--epoch} label, \code{source_product_sha256} the SHA-256 of the word table, and \code{null_quantile} is \code{null}. An earlier calibrated bundle holds the digest of its calibration plan and its quantile there. & part\\ \hline
 \pfield{provenance.summed_inputs} & Inputs summed when the word was set: for a fixed word, the \code{inputs} of the word table. Kotekan warns while the live count differs from it by more than 10\%. & \yes\\ \hline
-\pfield{provenance.fixed_word} & \code{schema} (\code{pilotproxy-fixed-word-binding-v2}), \code{words_sha256} (SHA-256 of the word table) and \code{word_q16}, which must equal \code{cfar_multiplier_q16}. Written by \code{bind-fixed-words} for the validator and the reader. & \no\\ \hline
-\pfield{provenance.mask_qualification} & \code{test_report_sha256} and \code{reviewer}. \code{bind-fixed-words} writes the SHA-256 of the word table and the person who chose the channels to mask (Section~\ref{sec:bind}). Only a \code{calibrated} channel may carry it. Kotekan masks only when every \code{calibrated} channel does. & \yes\\ \hline
+\pfield{provenance.fixed_word} & \code{schema} (\code{pilotproxy-fixed-word-binding-v3}), \code{words_sha256} (SHA-256 of the word file), \code{table_sha256} (the table's own digest), \code{word_q16}, which must equal \code{cfar_multiplier_q16}, and \code{worst_case} and \code{over_budget_allowed}. A \code{-v2} record (the first three fields) is still read. Written by \code{bind-fixed-words} for the validator and the reader. & \no\\ \hline
+\pfield{provenance.mask_qualification} & \code{test_report_sha256} and \code{reviewer}. \code{bind-fixed-words --qualify} writes the SHA-256 of the detect-only run's report and the person who chose the channels to mask (Section~\ref{sec:bind}). Only a \code{calibrated} channel may carry it. Kotekan masks only when every \code{calibrated} channel does. & \yes\\ \hline
 \end{longtable}
 
 The \code{note} of a profile states where its word came from. A fixed word reads ``Fixed word from \code{words.json}: set from the tolerance, the coupling and the detector geometry, not calibrated.'' The shipped bundles carry ``Detect-only, not a calibration.'' in their notes. Kotekan does not read this text. It reads \code{mask_qualification} instead (Section~\ref{sec:applymask}).
@@ -568,7 +568,7 @@ No forecast applies to the CHORD Pathfinder, and its channels have no fixed word
   stp/.style={rectangle,rounded corners,draw=PilotProxyRed,thick,fill=LightGray,minimum height=1.3cm,text width=2.6cm,align=center,font=\small}]
   \node[stp] (exp) at (0,0) {\textbf{1. Export}\\ \scriptsize \code{export-runtime-weight-bundle}: channels to mask and 37};
   \node[stp] (wrd) at (3.45,0) {\textbf{2. Words}\\ \scriptsize \code{fixed-words}: word table from the inputs};
-  \node[stp] (bnd) at (6.9,0) {\textbf{3. Bind}\\ \scriptsize \code{bind-fixed-words}: words and \code{mask_qualification}};
+  \node[stp] (bnd) at (6.9,0) {\textbf{3. Bind}\\ \scriptsize \code{bind-fixed-words}: words; \code{--qualify} after the detect-only run};
   \node[stp] (det) at (10.35,0) {\textbf{4. Detect-only run}\\ \scriptsize check the detector live};
   \node[stp] (msk) at (13.8,0) {\textbf{5. Masked run}\\ \scriptsize Kotekan pull request; mask on};
   \draw[->,thick] (exp) -- (wrd);
@@ -602,7 +602,7 @@ Every profile of the export is \code{pending_campaign} and \code{fine_decision_v
 pilot-proxy fixed-words --inputs-dir projects/chime_atsc/fixed_word \
   --summed-inputs 2048 --output words.json
 \end{lstlisting}
-\code{--summed-inputs} is the number of inputs the detector sums, 2048 on CHIME. \code{--worst-case} gives the words at \(f_c=1\) with the steady test alone. The command refuses an existing output file and prints each channel's word, its \(\eta\) and the test that set it. For CHIME, \code{tools/build_fixed_word_inputs.py} writes the inputs (Table~\ref{tab:wordinputs}). The power scale of each channel comes from the channel table packaged with PilotProxy, and the shelf scale \(C_s\) is a constant of the code.
+\code{--summed-inputs} is the number of inputs the detector sums, 2048 on CHIME. \code{--worst-case} gives the words of every channel as if it failed the phase call, \(f_c=1\) with the second test kept, never looser than the table of record. The command refuses an existing output file and prints each channel's word, its \(\eta\) and the test that set it. For CHIME, \code{tools/build_fixed_word_inputs.py} writes the inputs (Table~\ref{tab:wordinputs}). The power scale of each channel comes from the channel table packaged with PilotProxy, and the shelf scale \(C_s\) is a constant of the code.
 
 \begin{table}[H]
 \centering
@@ -612,7 +612,7 @@ pilot-proxy fixed-words --inputs-dir projects/chime_atsc/fixed_word \
 \begin{tabularx}{\linewidth}{|L{0.24\linewidth}|Y|}
 \hline
 \textbf{File} & \textbf{Holds}\\ \hline
-\code{coupling.json} & The coupling \(f_c\), the fraction of the kept shelf power that reaches the map, as \code{coupling}: \(1/N\) for a channel called noise-like over its \(N\) captures and 1 otherwise, with the call and \(N\).\\ \hline
+\code{coupling.json} & The coupling \(f_c\), the fraction of the kept shelf power that reaches the map, as \code{coupling}: \(\ln(1000)/365\) for a channel that passes the phase call (called noise-like) and 1 otherwise, with the call, its capture count \(N\), the survey phases \(N_s=365\) and the level 0.999 (\code{docs/FIXED_WORD.md}).\\ \hline
 \code{second_test.json} & The second test of the channel: \code{test} (\code{noise} for a noise-like channel, \code{remainder} for a mixed or coherent one), \code{bias_at_limit}, \code{growth_per_power}, \code{noise_fraction}, and for the remainder test \code{steady_fraction}.\\ \hline
 \code{power_limits.json} & The checked power limit of the channel, in mK\(^2\).\\ \hline
 \code{pilot_passband.json} & The pilot passband factor \(r_c\) of the channelizer model.\\ \hline
@@ -635,7 +635,7 @@ pilot-proxy bind-fixed-words --bundle-dir exported --words words.json \
   --reviewer "Name" --epoch "2026-12 forecast" --control-word-q16 <word> \
   --output-dir bound
 \end{lstlisting}
-Each channel takes its word from the table as \code{cfar_multiplier_q16}, with status \code{calibrated}, \code{null_quantile} \code{null}, the table's \code{inputs} as \code{summed_inputs}, a \code{fixed_word} record, and the \code{mask_qualification} record that Kotekan's \code{DtvRfiMask} requires. That record holds the SHA-256 of the word table and the reviewer, the person who chose the channels to mask. The control takes the word given by \code{--control-word-q16}, with status \code{control}. It masks only with Kotekan's \code{dtv_mask_control}. The command refuses an existing output directory, a bundle that fails validation, a channel that is not \code{pending_campaign} or not \code{fine_decision_v3}, a channel with no word in the table, and a bundle with no channel besides the control. It validates the new bundle and removes it if it fails. The new bundle has new digests, so it gets a new \code{<purpose>-<digest>} name. Kotekan needs no change to read it.
+Each channel takes its word from the table as \code{cfar_multiplier_q16}, with status \code{calibrated}, \code{null_quantile} \code{null}, the table's \code{inputs} as \code{summed_inputs} and a \code{fixed_word} record. The bundle is detect-only. After the detect-only run, \code{--qualify} with that run's report writes the \code{mask_qualification} record that Kotekan's \code{DtvRfiMask} requires, with the report's SHA-256 and the reviewer, the person who chose the channels to mask. The control takes the word given by \code{--control-word-q16}, with status \code{control}. It masks only with Kotekan's \code{dtv_mask_control}. The command refuses an existing output directory, a bundle that fails validation or has no control, a channel that is not \code{pending_campaign} or not \code{fine_decision_v3}, a channel with no word in the table, and a bundle with no channel besides the control. It also refuses a table of another schema or whose \code{table_sha256} does not match, a row without its full record or whose word its recorded shelves do not set, another receiver profile, \code{mu_0} or summed-input count than the bundle's, a worst-case table unless \code{--allow-worst-case}, and a channel over budget or whose word keeps under \(1/B\) of noise-only frames unless \code{--allow-over-budget} (\code{docs/FIXED_WORD.md}). It validates the new bundle and removes it if it fails. The new bundle has new digests, so it gets a new \code{<purpose>-<digest>} name. Kotekan needs no change to read it.
 
 \subsection{Step 4: Detect-only Run}
 \label{sec:record}

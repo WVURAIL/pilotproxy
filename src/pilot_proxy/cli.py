@@ -295,15 +295,18 @@ def _cmd_fixed_words(args: argparse.Namespace) -> None:
     table = words_from_inputs(args.inputs_dir, inputs=args.summed_inputs, worst_case=args.worst_case)
     write_json_strict(args.output, table)
     for channel, row in table["channels"].items():
-        print(f"channel {channel}: word {row['word_q16']} (eta {row['eta']:.4f}), set by the {row['binding_test']} test, "
-              f"detection {row['detection_probability_at_tolerated']:.3f} at the tolerated shelf")
+        budget = {True: "within budget", False: "over budget", None: "no archive result"}[row["within_budget"]]
+        print(f"channel {channel}: word {row['word_q16']} (eta {row['eta']:.4f}), set by the {row['set_by']} bound; "
+              f"smaller shelf: {row['binding_test']} test; {budget}")
 
 
 def _cmd_bind_fixed_words(args: argparse.Namespace) -> None:
     from pilot_proxy.fixed_word_bundle import bind_fixed_words
 
     summary = bind_fixed_words(bundle_dir=args.bundle_dir, words=args.words, reviewer=args.reviewer,
-                               epoch=args.epoch, control_word_q16=args.control_word_q16, output_dir=args.output_dir)
+                               epoch=args.epoch, control_word_q16=args.control_word_q16, output_dir=args.output_dir,
+                               qualify_report=args.qualify, allow_worst_case=args.allow_worst_case,
+                               allow_over_budget=args.allow_over_budget)
     print(json.dumps(summary, indent=2))
 
 def _cmd_list_channels(args: argparse.Namespace) -> None:
@@ -687,7 +690,7 @@ def build_parser() -> argparse.ArgumentParser:
                             "null_level.json, as tools/build_fixed_word_inputs.py writes them.")
     words.add_argument("--summed-inputs", type=int, required=True, help="Inputs the detector sums (2048 on CHIME).")
     words.add_argument("--worst-case", action="store_true",
-                       help="Words at f_c = 1 with the steady test alone, instead of the coupling of record.")
+                       help="Words of every channel as if it failed the phase call (f_c = 1, second test kept).")
     words.add_argument("--output", type=Path, required=True, help="New word table (JSON).")
     words.set_defaults(func=_cmd_fixed_words)
 
@@ -703,6 +706,14 @@ def build_parser() -> argparse.ArgumentParser:
     bind.add_argument("--control-word-q16", type=int, required=True,
                       help="Word of the control, recorded; it masks only with Kotekan's mask_control.")
     bind.add_argument("--output-dir", type=Path, required=True, help="New bundle directory.")
+    bind.add_argument("--qualify", type=Path, default=None, metavar="REPORT",
+                      help="Qualify the bound channels for masking with the report of their detect-only run; its "
+                           "SHA-256 goes into mask_qualification. Without it the bundle is detect-only.")
+    bind.add_argument("--allow-worst-case", action="store_true",
+                      help="Bind a --worst-case table (every channel at f_c = 1); recorded in each fixed_word record.")
+    bind.add_argument("--allow-over-budget", action="store_true",
+                      help="Bind channels over budget, without an archive result, or whose word keeps under 1/B of "
+                           "noise-only frames; recorded in each fixed_word record.")
     bind.set_defaults(func=_cmd_bind_fixed_words)
 
     fine_capture = _add_command(

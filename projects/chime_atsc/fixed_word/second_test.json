@@ -1,161 +1,172 @@
 {
- "schema": "pilotproxy-second-test-v1",
- "note": "Second test per channel (dissertation Section 5.4, Appendix C.5). bias_at_limit is b = |dlnDV/sigma_d| from Table A.6. test is noise for noise-like channels, remainder for mixed or coherent ones. Null fields are filled by build_fixed_word_inputs.py: growth_per_power G = g_ref/a_ref from the reference noise forecast, and the fractions of the coupling rule, noise_fraction = 1/N and the remainder steady_fraction = 1 - 1/N. The tools refuse any null field. Fractions are of the coupled power. Filled by tools/build_fixed_word_inputs.py.",
+ "schema": "pilotproxy-second-test-v2",
+ "note": "Second test per channel (dissertation Section 5.4, Appendix C.5). test and bias_at_limit b come from the proposal's analytic/inputs/second_test.json. A channel that passes the phase call (noise-like) takes the noise test, and one that fails it the remainder test, except the channels of noise_test_mixed, which the forecast gives a noise test. G comes from the reference forecast, and the fractions from the coupling rule, noise_fraction = 1/N_s and the remainder steady_fraction = 1 - 1/N_s. Fractions are of the coupled power.",
+ "provenance": {
+  "records": "dissertation-proposal/data/assembly",
+  "sha256": {
+   "coupling/phase_call.json": "cc39caf23404b1bf07192df12e9dc49f180be9bca4840b99c66674f2fd7057a6",
+   "pilot_passband.json": "ea4b1e99c7d8fde957301d9dc2b0aa9a04790d1c7c6419ea3abcf81c420690e9",
+   "model_thresholds.json": "a3f63a11e05f40a847a0eb514eb21bc348db677423cf037def443a185bd462b7",
+   "coupling/noise_budget.json": "e9fceb4c867b6378416abbd2a09d09b87d2c68f071ff85b8bb1640ccdbeaecb6",
+   "analytic/inputs/remainder_reference.json": "76e8e3d164184e8eb07587ab2e87fc214ff5fc1fe6a5bb5a48ff0970c37bd934",
+   "analytic/inputs/second_test.json": "b3a28dee006327eef76979f1de2c6c972366f2d47cd4a6cbc2ac282a1ab632f0",
+   "analytic/archive.json": "df25987002e785a177ef9564acbf58ec3a6522dab6082b40dfebddb1d24cbefb"
+  }
+ },
+ "noise_test_mixed": [
+  15,
+  19,
+  20,
+  22,
+  26,
+  27,
+  32
+ ],
  "channels": {
   "14": {
    "test": "noise",
    "bias_at_limit": 0.414,
    "growth_per_power": 176440225.72113502,
-   "noise_fraction": 0.02631578947368421
+   "noise_fraction": 0.0027397260273972603
   },
   "15": {
    "test": "noise",
    "bias_at_limit": 0.136,
    "growth_per_power": 135529192.48191774,
-   "noise_fraction": 0.02564102564102564
+   "noise_fraction": 0.0027397260273972603
   },
   "16": {
    "test": "noise",
    "bias_at_limit": 0.16,
    "growth_per_power": 172138247.7190182,
-   "noise_fraction": 0.02857142857142857
+   "noise_fraction": 0.0027397260273972603
   },
   "17": {
    "test": "remainder",
    "bias_at_limit": 0.639,
-   "growth_per_power": 171763452.7429501,
-   "noise_fraction": 0.029411764705882353,
-   "steady_fraction": 0.9705882352941176
+   "growth_per_power": 171863796.0514373,
+   "noise_fraction": 0.0027397260273972603,
+   "steady_fraction": 0.9972602739726028
   },
   "18": {
    "test": "noise",
    "bias_at_limit": 0.793,
    "growth_per_power": 169673976.09439936,
-   "noise_fraction": 0.0625
+   "noise_fraction": 0.0027397260273972603
   },
   "19": {
    "test": "noise",
    "bias_at_limit": 0.809,
    "growth_per_power": 183445011.03510293,
-   "noise_fraction": 0.014285714285714285
+   "noise_fraction": 0.0027397260273972603
   },
   "20": {
    "test": "noise",
    "bias_at_limit": 0.844,
    "growth_per_power": 189003716.05748788,
-   "noise_fraction": 0.045454545454545456
+   "noise_fraction": 0.0027397260273972603
   },
   "21": {
    "test": "noise",
    "bias_at_limit": 0.871,
    "growth_per_power": 202425493.89428848,
-   "noise_fraction": 0.029411764705882353
+   "noise_fraction": 0.0027397260273972603
   },
   "22": {
    "test": "noise",
    "bias_at_limit": 0.874,
    "growth_per_power": 168168483.34027642,
-   "noise_fraction": 0.02631578947368421
+   "noise_fraction": 0.0027397260273972603
   },
   "23": {
    "test": "noise",
    "bias_at_limit": 0.9,
    "growth_per_power": 217247559.43944204,
-   "noise_fraction": 0.029411764705882353
+   "noise_fraction": 0.0027397260273972603
   },
   "24": {
    "test": "remainder",
    "bias_at_limit": 0.858,
-   "growth_per_power": 222121715.755406,
-   "noise_fraction": 0.041666666666666664,
-   "steady_fraction": 0.9583333333333334
+   "growth_per_power": 222190146.73569784,
+   "noise_fraction": 0.0027397260273972603,
+   "steady_fraction": 0.9972602739726028
   },
   "25": {
    "test": "noise",
    "bias_at_limit": 0.78,
    "growth_per_power": 225970674.1390809,
-   "noise_fraction": 0.029411764705882353
+   "noise_fraction": 0.0027397260273972603
   },
   "26": {
    "test": "noise",
    "bias_at_limit": 0.702,
    "growth_per_power": 229653562.95299456,
-   "noise_fraction": 0.029411764705882353
+   "noise_fraction": 0.0027397260273972603
   },
   "27": {
    "test": "noise",
    "bias_at_limit": 0.615,
    "growth_per_power": 235091998.8071942,
-   "noise_fraction": 0.06666666666666667
+   "noise_fraction": 0.0027397260273972603
   },
   "28": {
    "test": "remainder",
    "bias_at_limit": 0.497,
-   "growth_per_power": 245988117.00355116,
-   "noise_fraction": 0.0125,
-   "steady_fraction": 0.9875
+   "growth_per_power": 246023578.75396898,
+   "noise_fraction": 0.0027397260273972603,
+   "steady_fraction": 0.9972602739726028
   },
   "29": {
    "test": "noise",
    "bias_at_limit": 0.268,
    "growth_per_power": 254837455.35984075,
-   "noise_fraction": 0.030303030303030304
+   "noise_fraction": 0.0027397260273972603
   },
   "30": {
    "test": "remainder",
    "bias_at_limit": 0.149,
-   "growth_per_power": 264507552.84887454,
-   "noise_fraction": 0.041666666666666664,
-   "steady_fraction": 0.9583333333333334
+   "growth_per_power": 264929859.71535528,
+   "noise_fraction": 0.0027397260273972603,
+   "steady_fraction": 0.9972602739726028
   },
   "31": {
    "test": "remainder",
    "bias_at_limit": 0.493,
-   "growth_per_power": 269910989.14647126,
-   "noise_fraction": 0.043478260869565216,
-   "steady_fraction": 0.9565217391304348
+   "growth_per_power": 270374264.7127629,
+   "noise_fraction": 0.0027397260273972603,
+   "steady_fraction": 0.9972602739726028
   },
   "32": {
    "test": "noise",
    "bias_at_limit": 0.797,
    "growth_per_power": 269971343.89575016,
-   "noise_fraction": 0.047619047619047616
+   "noise_fraction": 0.0027397260273972603
   },
   "33": {
    "test": "remainder",
    "bias_at_limit": 0.888,
-   "growth_per_power": 271469063.2948517,
-   "noise_fraction": 0.06666666666666667,
-   "steady_fraction": 0.9333333333333333
+   "growth_per_power": 272005836.89065164,
+   "noise_fraction": 0.0027397260273972603,
+   "steady_fraction": 0.9972602739726028
   },
   "34": {
    "test": "noise",
    "bias_at_limit": 0.884,
    "growth_per_power": 237661317.00588253,
-   "noise_fraction": 0.043478260869565216
+   "noise_fraction": 0.0027397260273972603
   },
   "35": {
    "test": "remainder",
    "bias_at_limit": 0.881,
-   "growth_per_power": 283088829.184416,
-   "noise_fraction": 0.02857142857142857,
-   "steady_fraction": 0.9714285714285714
+   "growth_per_power": 283245705.7388568,
+   "noise_fraction": 0.0027397260273972603,
+   "steady_fraction": 0.9972602739726028
   },
   "36": {
    "test": "noise",
    "bias_at_limit": 0.844,
    "growth_per_power": 251228701.50048748,
-   "noise_fraction": 0.02702702702702703
-  }
- },
- "provenance": {
-  "records": "dissertation-proposal/data/assembly",
-  "sha256": {
-   "coupling/phase_call.json": "7584e4ba36ddf5bbdee7c60501f1964ca417882b8ecfaa2c27aaa92a7cd61856",
-   "pilot_passband.json": "ea4b1e99c7d8fde957301d9dc2b0aa9a04790d1c7c6419ea3abcf81c420690e9",
-   "model_thresholds.json": "a3f63a11e05f40a847a0eb514eb21bc348db677423cf037def443a185bd462b7",
-   "coupling/noise_budget.json": "e9fceb4c867b6378416abbd2a09d09b87d2c68f071ff85b8bb1640ccdbeaecb6",
-   "analytic/inputs/remainder_reference.json": "0a4f50e7368c64c7225f9114a06a8e1dc8c3cc1302bd191fc980b4bcbb8fb41b"
+   "noise_fraction": 0.0027397260273972603
   }
  }
 }

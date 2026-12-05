@@ -34,6 +34,7 @@ from pilot_proxy.fine_decision import (
 from pilot_proxy.fine_reduction import independent_bin_mask
 from pilot_proxy.runtime_bundle import (
     DEFAULT_SHA256SUMS_FILENAME,
+    FIXED_WORD_RECORD_SCHEMA,
     REQUIRED_RUNTIME_BUNDLE_FILES,
     export_runtime_weight_bundle,
 )
@@ -150,9 +151,9 @@ def make_example(
     bundle_path = output / "bundle/pilot_profiles.json"
     bundle = json.loads(bundle_path.read_text())
     if decision_version == FINE_DECISION_V3_VERSION:
-        # v3 has no search geometry. The stage applies the power-limit word, which flags the first
-        # random block and keeps the second of --valid-only. cfar_multiplier_q16 alone keeps both.
-        fields = {"cfar_multiplier_q16": 393216, "power_limit_multiplier_q16": 278528}
+        # v3 has no search geometry. The word flags the first random block and keeps the second of
+        # --valid-only; 393216 keeps both. New bundles carry no power_limit_multiplier_q16 (legacy).
+        fields = {"cfar_multiplier_q16": 278528}
         if v3_words is not None:
             fields = dict(v3_words)
     else:
@@ -164,18 +165,20 @@ def make_example(
             "cfar_rank": int(sum(bulk) // 2),
             "cfar_multiplier_q16": 196608,
         }
+    evidence = file_ref(output / "synthetic_evidence.json", output)["sha256"]
     for row in bundle["profiles"]:
+        provenance = {"epochs": ["synthetic_fixture_only"], "null_quantile": None, "source_product_sha256": [evidence]}
+        if decision_version == FINE_DECISION_V3_VERSION:
+            provenance["fixed_word"] = {"schema": FIXED_WORD_RECORD_SCHEMA, "words_sha256": evidence,
+                                        "table_sha256": evidence, "word_q16": fields["cfar_multiplier_q16"],
+                                        "worst_case": False, "over_budget_allowed": False}
+        else:
+            provenance["null_quantile"] = 0.99  # a v1/v2 block is calibrated on a null quantile
         row["fine_calibration"] = {
             "status": "control" if row["physical_channel"] == 37 else "calibrated",
             "decision_version": decision_version,
             **fields,
-            "provenance": {
-                "epochs": ["synthetic_fixture_only"],
-                "null_quantile": 0.99,
-                "source_product_sha256": [
-                    file_ref(output / "synthetic_evidence.json", output)["sha256"]
-                ],
-            },
+            "provenance": provenance,
         }
     write_json(bundle_path, bundle)
     sums = output / "bundle" / DEFAULT_SHA256SUMS_FILENAME

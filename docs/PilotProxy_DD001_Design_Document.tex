@@ -627,8 +627,9 @@ measured false-alarm rate.
 writes the words into a copy of an exported bundle. Each bound channel gets
 its word as \code{cfar_multiplier_q16}, status \code{calibrated},
 \code{null_quantile} \code{null}, a \code{fixed_word} record
-\(\{\)\code{schema}: \code{pilotproxy-fixed-word-binding-v2},
-\code{words_sha256}, \code{word_q16}\(\}\), and the \code{mask_qualification}
+\(\{\)\code{schema}: \code{pilotproxy-fixed-word-binding-v3},
+\code{words_sha256}, \code{table_sha256}, \code{word_q16}, \code{worst_case},
+\code{over_budget_allowed}\(\}\), and, with \code{--qualify}, the \code{mask_qualification}
 record that \code{DtvRfiMask} requires, with the SHA-256 of the word table and
 the reviewer. The operator chooses which channels to bind. Only the channels
 in the exported bundle are bound, and the others go on Kotekan's
@@ -1009,7 +1010,7 @@ and a \code{fine_calibration} block:
 \code{decision_version} & \code{fine_decision_v3}, which export writes. \code{fine_decision_v2} and \code{fine_decision_v1}, in earlier bundles, stay valid.\\ \hline
 \code{cfar_multiplier_q16} & The word, in \([1,2^{64}-1]\). For a bound fixed word, the word of the word table.\\ \hline
 \code{power_limit_multiplier_q16} & v3 only, optional, in bundles calibrated by an earlier release. A second word in \([1,2^{64}-1]\), which \code{DtvRfiMask} applies in place of \code{cfar_multiplier_q16}. Refused beside a \code{fixed_word} record.\\ \hline
-\code{provenance} & \code{epochs}, \code{source_product_sha256}, \code{null_quantile}, optional \code{note}, \code{summed_inputs}, \code{fixed_word} and \code{mask_qualification}. A pending block has empty lists and a null quantile. A fixed word has \code{null_quantile} \code{null}; a block calibrated by an earlier release has a quantile in \((0,1)\). \code{fixed_word} holds \code{schema} (\code{pilotproxy-fixed-word-binding-v2}), \code{words_sha256} and \code{word_q16}, which must equal \code{cfar_multiplier_q16}. \code{mask_qualification} holds \code{test_report_sha256} and \code{reviewer}, and only a \code{calibrated} block may carry it. \code{bind-fixed-words} writes the SHA-256 of the word table there.\\ \hline
+\code{provenance} & \code{epochs}, \code{source_product_sha256}, \code{null_quantile}, optional \code{note}, \code{summed_inputs}, \code{fixed_word} and \code{mask_qualification}. A pending block has empty lists and a null quantile. A fixed word has \code{null_quantile} \code{null}; a block calibrated by an earlier release has a quantile in \((0,1)\). \code{fixed_word} holds \code{schema} (\code{pilotproxy-fixed-word-binding-v3}), \code{words_sha256}, \code{table_sha256}, \code{word_q16}, which must equal \code{cfar_multiplier_q16}, \code{worst_case} and \code{over_budget_allowed}; a \code{-v2} record of the first three is still read. \code{mask_qualification} holds \code{test_report_sha256} and \code{reviewer}, and only a \code{calibrated} block may carry it. \code{bind-fixed-words --qualify} writes the SHA-256 of the detect-only run's report there.\\ \hline
 \multicolumn{2}{|l|}{\textit{v1 and v2 only. The validator refuses these fields on a v3 block.}}\\ \hline
 \code{anchor_bin} & Fine bin of the pilot, 0 to 255.\\ \hline
 \code{designated_half_width} & \(h\). Designated bins are \(a\pm h\) modulo 256.\\ \hline
@@ -1107,7 +1108,7 @@ qualification check above.
 Archive products of record & Schema v5, detector contract v1: \code{chime_pilots_rebuild_20260829} (core 2.3.0) and the channel 37 control \code{ch37_control_491_20260924}. Never edited. Their readers were removed with threshold calibration (commit 9e4fe2e holds them).\\ \hline
 Detect-only run, CHIME & Raw files \code{dtv_mask}, and with kotekan\#1924 \code{dtv_stat}, 1024 frames per file.\\ \hline
 Detect-only run, Pathfinder & Files on the recv node under \code{/mnt/cs00/data/dtv/acq_<start time>/}, one per NUMA half and window of about 43\,s. A v3 run also records \code{dtv_stat}. Runs recorded before the templates dropped calibration mode, such as the 24-hour run of 24--25 November 2026, also hold \code{dtv_powers}, \code{dtv_fine_support} and \code{dtv_fine_powers}.\\ \hline
-Word table & JSON from \code{fixed-words}, schema \code{pilotproxy-fixed-word-v6}: per channel the word, \(\eta\), both tolerated shelves, the reference shelf, the mean and mean-square bounds and the bound that set the word, the detection probability at the tolerated shelf, the binding test and the policy values, with \code{inputs}, \code{worst_case} and the SHA-256 of each input file.\\ \hline
+Word table & JSON from \code{fixed-words}, schema \code{pilotproxy-fixed-word-v7}: per channel the word, \(\eta\), both tolerated shelves, the reference shelf, the mean and mean-square bounds and the bound that set the word, the detection probability at the tolerated shelf, the binding test and the policy values, with \code{inputs}, \code{worst_case} and the SHA-256 of each input file.\\ \hline
 \end{longtable}
 
 Masked frames are dropped from averages and never replaced with zeros.

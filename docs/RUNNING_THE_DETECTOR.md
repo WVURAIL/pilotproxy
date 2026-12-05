@@ -65,9 +65,9 @@ Every input describes the instrument, the forecast or the coupling. None is meas
 pilot-proxy fixed-words --inputs-dir projects/chime_atsc/fixed_word --summed-inputs 2048 --output words.json
 ```
 
-`--summed-inputs` is the number of inputs the detector sums (2048 on CHIME). `--worst-case` writes the words at `f_c = 1` with the steady test alone instead. The table gives each channel its Q16 word, its eta, the tolerated shelf and the test that set it (`binding_test`).
+`--summed-inputs` is the number of inputs the detector sums (2048 on CHIME); the command refuses more than the receiver profile has. `--worst-case` writes the words at `f_c = 1` with the steady test alone, a reference that is looser than the table of record on some mixed channels. The table gives each channel its Q16 word, its eta, both tolerated shelves, the test with the smaller shelf (`binding_test`), the bound that set the word (`set_by`) and the archive result of the word (`within_budget`, `cost_years`).
 
-The table does not say whether a channel is useful at its word, that is how many frames it keeps and at what observing cost. The dissertation proposal reads it on the CHIME archive (see the archive section of [FIXED_WORD.md](FIXED_WORD.md)). The reviewer chooses the channels to bind from that record and the word table.
+Whether a channel is useful at its word, how many frames it keeps and at what observing cost, is read on the CHIME archive by the dissertation proposal (see the archive section of [FIXED_WORD.md](FIXED_WORD.md)); the table carries that result for each word. The reviewer chooses the channels to bind from it.
 
 
 ## Step 3: Export and bind
@@ -90,7 +90,9 @@ pilot-proxy bind-fixed-words --bundle-dir exported --words words.json \
   --reviewer "<name>" --epoch "<label>" --control-word-q16 <u> --output-dir bound
 ```
 
-Each bound channel gets its fixed word as `cfar_multiplier_q16`, the status `calibrated`, a `fixed_word` provenance record and `null_quantile: null`. It also gets the `mask_qualification` record that Kotekan's `DtvRfiMask` requires, holding the SHA-256 of the word table and the reviewer. The control gets the given word with the status `control`. It is recorded and masks only with Kotekan's `mask_control`. The command refuses a bundle that is not freshly exported, a channel with no word in the table, and an output directory that exists.
+Each bound channel gets its fixed word as `cfar_multiplier_q16`, the status `calibrated`, a `fixed_word` provenance record and `null_quantile: null`. The bundle is detect-only: Kotekan's `DtvRfiMask` refuses to mask with it. After the detect-only run, bind again with `--qualify <report of that run>`; that writes the `mask_qualification` record, with the SHA-256 of the report and the reviewer, that `DtvRfiMask` requires. The control gets the given word with the status `control`. It is recorded and masks only with Kotekan's `mask_control`.
+
+The command checks the table before it binds: its schema and digest, the full record of each row, each word recomputed from its shelves, the receiver profile, `mu_0` and the summed-input count against the bundle. It refuses a bundle that is not freshly exported or has no control, a channel with no word, an output directory that exists, a worst-case table unless `--allow-worst-case`, and a channel over budget or whose word keeps under 1/B of noise-only frames unless `--allow-over-budget`. [FIXED_WORD.md](FIXED_WORD.md) lists every check.
 
 A channel that is not bound goes on Kotekan's `dtv_permanent_mask_freq_ids`. Kotekan refuses a bound channel that is still pending.
 

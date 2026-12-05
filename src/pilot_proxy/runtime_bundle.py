@@ -775,8 +775,13 @@ def _validate_fine_calibration_provenance(
 
 
 MASK_QUALIFICATION_FIELDS = frozenset({"test_report_sha256", "reviewer"})
-FIXED_WORD_RECORD_FIELDS = frozenset({"schema", "words_sha256", "word_q16"})
-FIXED_WORD_RECORD_SCHEMA = "pilotproxy-fixed-word-binding-v2"
+FIXED_WORD_RECORD_SCHEMA = "pilotproxy-fixed-word-binding-v3"
+# fields of each binding schema; v2 records (before the table digest and the flags) are still read
+FIXED_WORD_RECORD_FIELDS = {
+    "pilotproxy-fixed-word-binding-v2": frozenset({"schema", "words_sha256", "word_q16"}),
+    FIXED_WORD_RECORD_SCHEMA: frozenset({"schema", "words_sha256", "table_sha256", "word_q16", "worst_case",
+                                         "over_budget_allowed"}),
+}
 
 
 def _validate_fixed_word_record(*, record: object, status: str, field: str, errors: list[dict[str, str]]) -> None:
@@ -788,15 +793,21 @@ def _validate_fixed_word_record(*, record: object, status: str, field: str, erro
     if status == FINE_CALIBRATION_STATUS_PENDING:
         _add_error(errors, field, "a pending channel has no word, so it has no fixed_word record")
         return
-    if not isinstance(record, dict) or set(record) != FIXED_WORD_RECORD_FIELDS:
-        _add_error(errors, field, f"fields must be {sorted(FIXED_WORD_RECORD_FIELDS)}")
+    fields = FIXED_WORD_RECORD_FIELDS.get(record.get("schema")) if isinstance(record, dict) else None
+    if fields is None:
+        _add_error(errors, f"{field}.schema", f"must be one of {sorted(FIXED_WORD_RECORD_FIELDS)}")
         return
-    if record["schema"] != FIXED_WORD_RECORD_SCHEMA:
-        _add_error(errors, f"{field}.schema", f"must be {FIXED_WORD_RECORD_SCHEMA!r}")
-    digest = record["words_sha256"]
-    if (not isinstance(digest, str) or len(digest) != 64
-            or any(c not in "0123456789abcdef" for c in digest)):
-        _add_error(errors, f"{field}.words_sha256", "must be a lowercase SHA256 hex digest")
+    if set(record) != fields:
+        _add_error(errors, field, f"fields must be {sorted(fields)}")
+        return
+    for key in ("words_sha256", "table_sha256"):
+        digest = record.get(key, "0" * 64)
+        if (not isinstance(digest, str) or len(digest) != 64
+                or any(c not in "0123456789abcdef" for c in digest)):
+            _add_error(errors, f"{field}.{key}", "must be a lowercase SHA256 hex digest")
+    for key in ("worst_case", "over_budget_allowed"):
+        if key in record and type(record[key]) is not bool:
+            _add_error(errors, f"{field}.{key}", "must be true or false")
     word = record["word_q16"]
     if type(word) is not int or not 0 < word < (1 << 64):
         _add_error(errors, f"{field}.word_q16", "must be an integer in uint64 range [1, 2**64 - 1]")

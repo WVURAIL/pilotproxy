@@ -5,6 +5,21 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- Fixed-word hardening (review of 2026-12-05). `bind-fixed-words` binds detect-only by default and writes
+  `mask_qualification` only with `--qualify <report>`, the digest of the detect-only run's report. It refuses a
+  table of another schema, edited after `fixed-words` (`table_sha256`), with rows short of the full record or
+  a non-integer word, or whose word its recorded shelves do not set; another receiver profile, `mu_0` or
+  summed-input count than the bundle's; a bundle without the control; a worst-case table unless
+  `--allow-worst-case`; and a channel over budget or whose word keeps under 1/B of noise-only frames unless
+  `--allow-over-budget`. The binding record is `pilotproxy-fixed-word-binding-v3` (v2 is still read).
+  `fixed-words` (schema v7) checks every input schema, refuses duplicate channel keys, recomputes the phase
+  call and the coupling rule (now in `fixed_word.py`, with the coupling value set by `coupling_fraction`),
+  bounds `r_c`, the null level and `b`, requires an integer input count no larger than the receiver's, names
+  the channel of any refusal, hashes the packaged channel table and carries the receiver, each `mu_0` and the
+  archive result (`receiver.json`, `budget.json`). The builder reads `b` and the test from the proposal's
+  record, refuses channels it cannot fill, and lists the mixed channels with a noise test (15, 19, 20, 22).
+  New exports and binds never write `power_limit_multiplier_q16`, which is documented as legacy. The words
+  do not change.
 - The remainder test's growth per unit power `G` comes from the forecast at the rule power
   `a_lim / (N - 1)` (dissertation-proposal `analytic/inputs/remainder_reference.json`), not at the
   measured-coupling power; `build_fixed_word_inputs.py` checks its `N` against the phase call. Channel 30's

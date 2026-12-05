@@ -16,10 +16,14 @@ by
     delta = M * scallop * e,
 
 with `scallop` the worst response of a bin to a pilot between two bins. A frame is kept when
-n * 2^16 <= u * d, so with a word u a frame whose pilot is at the shelf s is kept with probability at most
+n * 2^16 <= u * d, so with a word u a frame whose pilot is at the shelf s is kept with probability
 
     P_keep(s; u) = Phi((u / (null 2^16) - 1 - delta(s)) / (w * sigma(delta(s)))),
-    sigma^2 = (1 + 2 delta) / N_in + pi / (4 R N_in).
+    sigma^2 = (1 + 2 delta) / N_in + pi / (4 R N_in),
+
+at most, for shelves at or above the threshold shelf (argument of Phi <= 0), where widening sigma can only
+raise it. Below the threshold shelf the widened P_keep can understate the keep rate; the bound does not
+depend on it there, because each reference shelf it uses lies above the threshold shelf.
 
 For any reference shelf x_ref, the mean shelf of the kept frames is at most x_ref + (F_a / kappa) L, with
 F_a <= 1 the share of frames at or above x_ref, kappa the kept fraction and the leakage
@@ -36,10 +40,12 @@ guarantee allows, the largest integer u with both
 
 with x_s the steady and x_2 the second-test shelf, so every channel within budget keeps a mean shelf within
 x_s and a mean square within x_2^2 (dissertation proposal, Section 5.2, and its scripts/analytic_words.py).
-Each minimum runs over a grid of shelves around its shelf (GRID_SIGMA and the constants beside it). L rises with u, so u is found by bisection on the integers.
+Each minimum runs over a grid of shelves around its shelf (GRID_SIGMA and the constants beside it). L rises
+with u, so u is found by bisection on the integers.
 Raising a word keeps more frames, so the loosest safe word is also the safe word of lowest observing cost.
-No detection or false-alarm probability is chosen. The term s = x_tol of the bound forces
-P_keep(x_tol; u) <= 1 / B, so the detection probability at x_tol comes out near 1 - 1/B, as an outcome.
+No detection or false-alarm probability is chosen. Where the bound at x_tol sets the word, its term
+s = x_tol forces P_keep(x_tol; u) <= 1 / B, so the detection probability at x_tol comes out near 1 - 1/B,
+as an outcome.
 
 Policy values, not tuned on any outcome: the observing budget BUDGET_YEARS (2026-12-03) and the noise
 widening w = WIDTH_FACTOR (2026-12-04): sigma is the white-input model, and real frames are wider by up to
@@ -53,8 +59,18 @@ with G the growth per unit power of the channel's reference forecast and f_n the
     noise test (noise-like channel):   x_n = sqrt(A / (G f_n power_scale))
     remainder (mixed or coherent):     (1 + g)^2 + (b f_s power_scale x^2 / limit)^2 <= 1 + b^2,
 
-the second solved in closed form for x. The word is set at the smallest of the tolerated shelves. These
-inputs come from the forecast and the coupling measurement, never from the outcome.
+the second solved in closed form for x. The steady shelf x_s bounds the mean, and the second-test shelf x_2
+the mean square, of the kept shelf; `binding_test` names the smaller shelf and `set_by` the bound that
+stops the next word. These inputs come from the forecast and the coupling rule, never from the outcome.
+
+The coupling rule: the phase call of a channel is coherent if its temporal factor s > 0.7, noise-like if
+s <= floor / 0.886 (1/sqrt(N) for unit phasors, T_CALL), and mixed otherwise. A noise-like channel has
+f_c = f_n = 1/N, a mixed or coherent one f_c = 1 and f_n = 1/N, and a remainder test f_s = 1 - 1/N (1/N if
+noise-like). `words_from_inputs` recomputes every fraction from N, s and the floor and refuses inputs that
+disagree.
+
+The word assumes INPUTS summed inputs. Fewer live inputs widen sigma by sqrt(N / N_live) and loosen the
+bound (docs/FIXED_WORD.md gives the rate); the table and the bound bundle record the count.
 
 The bound assumes the worst scallop for every pilot, the Gaussian law of the fine ratio and a pilot that
 traces the shelf. Whether a channel is useful at its word (how many frames it keeps, and at what
@@ -85,13 +101,61 @@ GRID_SIGMA = 0.01
 REACH_SIGMA = 40.0
 BELOW_SIGMA = 80.0
 REF_STRIDE = 5
-SCHEMA = "pilotproxy-fixed-word-v6"
+# the phase call: noise-like when s <= T_CALL * floor, coherent when s > COHERENT
+T_CALL = 1 / 0.886
+COHERENT = 0.7
+# plausible ranges of the instrument inputs; a value outside is a units or file slip
+PASSBAND_MAX = 1.05
+NULL_RANGE = (0.9, 1.1)
+SCHEMA = "pilotproxy-fixed-word-v7"
+INPUT_SCHEMAS = {"coupling.json": "pilotproxy-coupling-v2", "second_test.json": "pilotproxy-second-test-v2",
+                 "power_limits.json": "pilotproxy-power-limits-v1", "pilot_passband.json": "pilotproxy-pilot-passband-v1",
+                 "null_level.json": "pilotproxy-null-level-v1", "receiver.json": "pilotproxy-receiver-v1",
+                 "budget.json": "pilotproxy-budget-v1"}
+INPUT_FILES = tuple(INPUT_SCHEMAS)
 
 
 def _positive(**values: float) -> None:
     for name, value in values.items():
         if not isinstance(value, (int, float)) or isinstance(value, bool) or not math.isfinite(value) or value <= 0:
             raise ValueError(f"{name} must be finite and positive")
+
+
+def phase_call(s: float, floor: float) -> str:
+    """Return the phase call of a channel from its temporal factor s and random-phase floor."""
+    _positive(temporal_factor=s, temporal_floor=floor)
+    return "coherent" if s > COHERENT else "noise-like" if s <= T_CALL * floor else "mixed"
+
+
+def coupling_fraction(passes: bool, phases: int, level: float | None = None) -> float:
+    """Return f_c: 1 for a channel that fails the phase call, and for one that passes the share of the power
+    that a phase random over `phases` independent phases leaves, 1/phases on average or -ln(1 - level)/phases
+    at the percentile `level` of the stacked power.
+
+    The one place the coupling value is set; the capture-count rule of record calls it with N captures and no
+    level.
+    """
+    if type(phases) is not int or phases < 1:
+        raise ValueError(f"the number of independent phases must be a positive integer, not {phases!r}")
+    if not passes:
+        return 1.0
+    if level is None:
+        return 1.0 / phases
+    if not 0 < level < 1:
+        raise ValueError(f"the percentile level must be in (0, 1), not {level!r}")
+    return -math.log1p(-level) / phases
+
+
+def coupling_rule(captures: int, call: str, test: str) -> dict[str, float]:
+    """Return f_c, f_n and, for the remainder test, f_s of a channel with N captures and its phase call."""
+    if type(captures) is not int or captures < 1 or call not in ("noise-like", "mixed", "coherent"):
+        raise ValueError(f"no coupling rule for N = {captures!r} and call {call!r}")
+    if test not in SECOND_TEST_FIELDS:
+        raise ValueError(f"test must be noise or remainder, not {test!r}")
+    rule = dict(coupling=coupling_fraction(call == "noise-like", captures), noise_fraction=1.0 / captures)
+    if test == "remainder":
+        rule["steady_fraction"] = 1.0 - 1.0 / captures if call != "noise-like" else 1.0 / captures
+    return rule
 
 
 def tolerated_shelf(*, power_limit: float, power_scale: float, coupling: float) -> float:
@@ -268,16 +332,23 @@ def fixed_word(*, power_limit: float, power_scale: float, coupling: float, pilot
                width_factor: float = WIDTH_FACTOR) -> dict[str, Any]:
     """Return the fixed word of one channel with every quantity that set it.
 
-    `second_test` holds the inputs of the noise or remainder test (see the module docstring). The smaller of
-    its tolerated shelf and the steady one is x_tol, and the word is the loosest one whose kept-shelf bound
-    stays at or below x_tol. With `second_test=None` the steady test alone sets x_tol, as in the worst case
-    f_c = 1, where the second test scales with the coupling.
+    `second_test` holds the inputs of the noise or remainder test (see the module docstring). The word is the
+    loosest one whose mean bound stays within the steady shelf x_s and whose mean-square bound stays within
+    x_2^2, x_2 the second-test shelf. With `second_test=None` the steady test alone sets the word.
     """
     _positive(null_level=null_level, budget_years=budget_years, pilot_passband=pilot_passband, shelf_scale=shelf_scale,
-              inputs=inputs, windows=windows, scallop=scallop)
+              windows=windows, scallop=scallop)
+    if type(inputs) is not int or inputs < 1:
+        raise ValueError("inputs must be a positive integer")
+    if pilot_passband > PASSBAND_MAX:
+        raise ValueError(f"pilot_passband {pilot_passband} is above {PASSBAND_MAX}: not a passband factor")
+    if not NULL_RANGE[0] <= null_level <= NULL_RANGE[1]:
+        raise ValueError(f"null_level {null_level} is outside {NULL_RANGE}")
     if not isinstance(width_factor, (int, float)) or not math.isfinite(width_factor) or width_factor < 1:
         raise ValueError("width_factor must be finite and at least 1")
     test = None if second_test is None else _second_test(second_test, -1)
+    if test is not None and not 0 < test["bias_at_limit"] <= 1:
+        raise ValueError(f"bias_at_limit {test['bias_at_limit']} is outside (0, 1]: b is at most one error")
     limit_shelf = tolerated_shelf(power_limit=power_limit, power_scale=power_scale, coupling=1.0)
     steady = tolerated_shelf(power_limit=power_limit, power_scale=power_scale, coupling=coupling)
     second = math.inf if test is None else second_test_shelf(power_scale=power_scale, power_limit=power_limit, **test)
@@ -333,42 +404,150 @@ def fixed_words(*, limits: Mapping[int, float], power_scales: Mapping[int, float
             if channel not in given or given[channel] is None:
                 raise ValueError(f"channel {channel} has no {name} entry")
         test = None if second_test is None else _second_test(second_test.get(channel), channel)
-        channels[channel] = fixed_word(
-            power_limit=limits[channel], power_scale=power_scales[channel], coupling=coupling[channel],
-            pilot_passband=pilot_passband[channel], null_level=null_level[channel], shelf_scale=shelf_scale,
-            inputs=inputs, second_test=test, **policy)
-    return dict(schema=SCHEMA, inputs=int(inputs), shelf_scale=float(shelf_scale), channels=channels)
+        try:
+            channels[channel] = fixed_word(
+                power_limit=limits[channel], power_scale=power_scales[channel], coupling=coupling[channel],
+                pilot_passband=pilot_passband[channel], null_level=null_level[channel], shelf_scale=shelf_scale,
+                inputs=inputs, second_test=test, **policy)
+        except ValueError as error:
+            raise ValueError(f"channel {channel}: {error}") from error
+    return dict(schema=SCHEMA, inputs=inputs, shelf_scale=float(shelf_scale), channels=channels)
 
 
-INPUT_FILES = ("coupling.json", "second_test.json", "power_limits.json", "pilot_passband.json", "null_level.json")
+def _unique_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    keys = [k for k, _ in pairs]
+    if len(set(keys)) != len(keys):
+        raise ValueError(f"duplicate keys: {sorted(k for k in set(keys) if keys.count(k) > 1)}")
+    return dict(pairs)
 
 
-def _by_channel(path: Path, field: str | None = None) -> dict[int, Any]:
-    given = json.loads(Path(path).read_text())
-    given = given.get("channels", given)
-    return {int(c): (v if field is None else v[field]) for c, v in given.items()}
+def read_input(path: Path) -> dict[str, Any]:
+    """Return one input file, refusing a wrong schema or a duplicate key."""
+    path = Path(path)
+    given = json.loads(path.read_text(), object_pairs_hook=_unique_pairs)
+    want = INPUT_SCHEMAS[path.name]
+    if not isinstance(given, dict) or given.get("schema") != want or not isinstance(given.get("channels"), dict):
+        raise ValueError(f"{path} is not a {want} file with a channels object; write it with "
+                         "tools/build_fixed_word_inputs.py")
+    return given
+
+
+def _by_channel(given: Mapping[str, Any], name: str) -> dict[int, Any]:
+    rows: dict[int, Any] = {}
+    for key, value in given["channels"].items():
+        if not key.isdigit() or key != str(int(key)):
+            raise ValueError(f"{name}: channel key {key!r} is not a plain channel number")
+        rows[int(key)] = value
+    return rows
+
+
+def check_coupling_rule(coupling: Mapping[int, Mapping[str, Any]], second: Mapping[int, Mapping[str, Any]],
+                        noise_test_mixed: list[int]) -> None:
+    """Refuse a channel whose call, coupling or fractions are not those of the coupling rule.
+
+    The call is recomputed from the temporal factor and floor, and f_c, f_n and f_s from N. A noise-like
+    channel takes the noise test; a mixed or coherent one the remainder test unless it is listed in
+    `noise_test_mixed`, the channels the forecast gives a noise test.
+    """
+    for channel, given in coupling.items():
+        where = f"channel {channel}"
+        call = phase_call(given["temporal_factor"], given["temporal_floor"])
+        if given["class"] != call:
+            raise ValueError(f"{where}: coupling.json calls {given['class']}, the rule calls {call}")
+        if channel not in second:
+            raise ValueError(f"{where} has no second test")
+        test = second[channel].get("test")
+        if call == "noise-like" and test != "noise":
+            raise ValueError(f"{where} is noise-like and takes the noise test, not {test!r}")
+        if call != "noise-like" and test == "noise" and channel not in noise_test_mixed:
+            raise ValueError(f"{where} is {call} and takes the remainder test unless listed in noise_test_mixed")
+        rule = coupling_rule(given["captures"], call, test)
+        if given["coupling"] != rule["coupling"] or given.get("noise_fraction") != rule["noise_fraction"]:
+            raise ValueError(f"{where}: coupling.json has f_c {given['coupling']!r}, f_n "
+                             f"{given.get('noise_fraction')!r}; the rule gives {rule['coupling']!r}, "
+                             f"{rule['noise_fraction']!r}")
+        for field in ("noise_fraction", "steady_fraction"):
+            if field in rule and second[channel].get(field) != rule[field]:
+                raise ValueError(f"{where}: second_test.json {field} {second[channel].get(field)!r}, the rule "
+                                 f"gives {rule[field]!r}")
 
 
 def words_from_inputs(directory: str | Path, *, inputs: int, worst_case: bool = False,
                       table: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Return the fixed words of the channels of an inputs directory, with the SHA-256 of every input.
 
-    The directory holds INPUT_FILES as tools/build_fixed_word_inputs.py writes them. With ``worst_case`` every
-    channel takes f_c = 1 and the steady test alone, as no coherence loss is assumed.
+    The directory holds INPUT_FILES as tools/build_fixed_word_inputs.py writes them. Every file's schema is
+    checked, and the coupling rule is recomputed from N, the temporal factor and the floor. With
+    ``worst_case`` every channel takes f_c = 1 and the steady test alone; that table drops the second test,
+    and bind-fixed-words refuses it unless asked for. The table carries the receiver of the weights, each
+    channel's mu_0 and the archive result of its word, which bind-fixed-words checks, and ``table_sha256``,
+    the digest of everything else in it.
     """
-    from pilot_proxy.channel_table import SHELF, load_table, power_scale
+    from pilot_proxy.channel_table import (
+        SHELF,
+        load_table,
+        packaged_table_sha256,
+        power_scale,
+    )
 
+    if type(inputs) is not int or inputs < 1:
+        raise ValueError("inputs must be a positive integer")
     directory = Path(directory)
-    table = load_table() if table is None else table
-    limits = {c: float(v) for c, v in _by_channel(directory / "power_limits.json").items()}
-    coupling = _by_channel(directory / "coupling.json", "coupling")
-    second: dict[int, Any] | None = _by_channel(directory / "second_test.json")
+    files = {name: read_input(directory / name) for name in INPUT_FILES}
+    rows = {name: _by_channel(given, name) for name, given in files.items()}
+    receiver, budget = files["receiver.json"], files["budget.json"]
+    if inputs > receiver["num_input_streams"]:
+        raise ValueError(f"{inputs} summed inputs is more than the {receiver['num_input_streams']} input streams of "
+                         f"{receiver['receiver_profile_id']}")
+    if budget["budget_years"] != BUDGET_YEARS:
+        raise ValueError(f"budget.json is for a budget of {budget['budget_years']} years, not {BUDGET_YEARS}")
+    limits = {c: float(v) for c, v in rows["power_limits.json"].items()}
+    coupling_rows, second = rows["coupling.json"], rows["second_test.json"]
+    check_coupling_rule(coupling_rows, second, list(files["second_test.json"].get("noise_test_mixed", [])))
+    coupling = {c: v["coupling"] for c, v in coupling_rows.items()}
+    second_tests: dict[int, Any] | None = second
     if worst_case:
-        coupling, second = {c: 1.0 for c in limits}, None
-    words = fixed_words(limits=limits, power_scales={c: power_scale(table, c) for c in limits}, coupling=coupling,
-                        pilot_passband=_by_channel(directory / "pilot_passband.json"),
-                        null_level=_by_channel(directory / "null_level.json"), shelf_scale=SHELF, inputs=inputs,
-                        second_test=second)
+        coupling, second_tests = {c: 1.0 for c in limits}, None
+    source = load_table() if table is None else table
+    try:
+        scales = {c: power_scale(source, c) for c in limits}
+    except ValueError as error:
+        raise ValueError(f"power scale: {error}") from error
+    words = fixed_words(limits=limits, power_scales=scales, coupling=coupling,
+                        pilot_passband=rows["pilot_passband.json"], null_level=rows["null_level.json"],
+                        shelf_scale=SHELF, inputs=inputs, second_test=second_tests)
+    mu0, archive = rows["receiver.json"], rows["budget.json"]
+    for channel, row in words["channels"].items():
+        if channel not in mu0:
+            raise ValueError(f"channel {channel} has no mu_0 in receiver.json")
+        row["mu_0"] = float(mu0[channel]["null_power_ratio"])
+        result = archive.get(channel)
+        # the archive result applies only to the word it was read at
+        applies = not worst_case and result is not None and result["word_q16"] == row["word_q16"]
+        row["within_budget"] = bool(result["within_budget"]) if applies else None
+        row["cost_years"] = result["cost_years"] if applies else None
     words["worst_case"] = bool(worst_case)
+    words["receiver"] = {k: receiver[k] for k in ("receiver_profile_id", "receiver_profile_sha256", "num_input_streams")}
     words["input_sha256"] = {name: hashlib.sha256((directory / name).read_bytes()).hexdigest() for name in INPUT_FILES}
+    words["input_sha256"]["tolerance_table.json"] = (packaged_table_sha256() if table is None
+                                                     else table_digest(dict(table)))
+    words["table_sha256"] = table_digest(words)
     return words
+
+
+ROW_FIELDS = frozenset({
+    "word_q16", "eta", "eta_over_null", "shelf_limit", "tolerated_shelf", "tolerated_over_limit",
+    "steady_tolerated_shelf", "second_tolerated_shelf", "second_test", "binding_test", "reference_shelf",
+    "reference_over_steady", "leakage", "leakage_peak_shelf", "kept_shelf_bound", "kept_mean_square_bound",
+    "rms_bound_over_second", "mean_square_reference_shelf", "set_by", "bin_excess_at_tolerated",
+    "detection_probability_at_tolerated", "coupling", "pilot_passband", "null_level", "noise_flag_rate",
+    "budget_years", "width_factor", "mu_0", "within_budget", "cost_years"})
+TABLE_FIELDS = frozenset({"schema", "inputs", "shelf_scale", "channels", "worst_case", "receiver", "input_sha256",
+                          "table_sha256"})
+
+
+def table_digest(table: Mapping[str, Any]) -> str:
+    """Return the SHA-256 of a word table without its own ``table_sha256``, in canonical JSON."""
+    content = json.loads(json.dumps({k: v for k, v in table.items() if k != "table_sha256"}, allow_nan=False))
+    text = json.dumps(content, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(text.encode()).hexdigest()

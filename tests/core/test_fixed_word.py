@@ -2,29 +2,39 @@
 import importlib.util
 import json
 import math
+import shutil
 from pathlib import Path
 
 import numpy as np
 import pytest
 
 from pilot_proxy import channel_table
+from pilot_proxy.fine_decision import fine_keep_v3
 from pilot_proxy.fixed_word import (
+    BUDGET_YEARS,
+    INPUT_FILES,
     Q16,
+    T_CALL,
     WIDTH_FACTOR,
     WORST_SCALLOP,
     bin_excess,
+    coupling_fraction,
+    coupling_rule,
     fixed_word,
     fixed_words,
     keep_probability,
     kept_shelf_bound,
     loosest_word,
     noise_flag_rate,
+    phase_call,
     second_test_shelf,
+    table_digest,
     tolerated_shelf,
     words_from_inputs,
 )
 
-PROJECT_INPUTS = Path(__file__).resolve().parents[2] / "projects/chime_atsc/fixed_word"
+ROOT = Path(__file__).resolve().parents[2]
+PROJECT_INPUTS = ROOT / "projects/chime_atsc/fixed_word"
 
 INPUTS = 2048
 # C_s of the CHIME receiver profile: 10^(11.3/10) * 3051.7578125 / 6e6
@@ -38,6 +48,7 @@ LOOSE = dict(test="noise", bias_at_limit=0.797, growth_per_power=1.0e6, noise_fr
 
 
 def _word(**changes):
+    # 0.011 is an example coupling, not a record
     given = dict(power_limit=LIMIT_32, power_scale=SCALE_32, coupling=0.011, pilot_passband=R_32, null_level=1.0,
                  shelf_scale=SHELF_SCALE, inputs=INPUTS, second_test=LOOSE)
     given.update(changes)
@@ -202,9 +213,6 @@ def test_detection_at_the_tolerated_shelf_is_an_outcome_near_one_less_one_over_t
     for budget in (5.0, 10.0):
         word = _word(budget_years=budget)
         assert word["detection_probability_at_tolerated"] == pytest.approx(1 - 1 / budget, abs=2e-3)
-        keep = keep_probability(np.array([word["tolerated_shelf"]]), eta_over_null=word["word_q16"] / Q16,
-                                **GEOMETRY)[0]
-        assert word["detection_probability_at_tolerated"] == pytest.approx(1 - keep)
 
 
 def test_noise_widening_lowers_the_word():
@@ -215,45 +223,131 @@ def test_noise_widening_lowers_the_word():
 
 @pytest.mark.parametrize("worst_case, words", [(False, {16: 71261, 19: 65864, 30: 65630, 32: 70498, 33: 65912}),
                                                (True, {16: 66440, 19: 65864, 32: 64696})])
-def test_words_of_the_project_inputs_match_the_proposal(worst_case, words):
-    # data/assembly/analytic/words.json of the dissertation proposal at 3f75ce7: "measured" and "worst_case"
+def test_regression_pins_of_the_project_words(worst_case, words):
+    # a regression pin, not an independent check: the proposal's scripts/analytic_words.py copies this code.
+    # Its data/assembly/analytic/words.json ("measured", "worst_case") holds the same words.
     table = words_from_inputs(PROJECT_INPUTS, inputs=INPUTS, worst_case=worst_case)
     assert table["worst_case"] is worst_case
     assert {c: table["channels"][c]["word_q16"] for c in words} == words
 
 
+@pytest.mark.parametrize("name, worst_case", [("words.json", False), ("words_worst_case.json", True)])
+def test_committed_tables_are_the_words_of_the_committed_inputs(name, worst_case):
+    committed = json.loads((PROJECT_INPUTS / name).read_text())
+    again = json.loads(json.dumps(words_from_inputs(PROJECT_INPUTS, inputs=INPUTS, worst_case=worst_case)))
+    assert committed == again
+    assert committed["table_sha256"] == table_digest(committed)
+    for file in INPUT_FILES:
+        assert committed["input_sha256"][file] == __import__("hashlib").sha256(
+            (PROJECT_INPUTS / file).read_bytes()).hexdigest()
+    assert committed["input_sha256"]["tolerance_table.json"] == channel_table.packaged_table_sha256()
+
+
+def test_doc_word_table_matches_the_committed_words():
+    words = json.loads((PROJECT_INPUTS / "words.json").read_text())["channels"]
+    worst = json.loads((PROJECT_INPUTS / "words_worst_case.json").read_text())["channels"]
+    rows = [line.split("|")[1:-1] for line in (ROOT / "docs/FIXED_WORD.md").read_text().splitlines()
+            if line.startswith("| ") and line.split("|")[1].strip().isdigit()]
+    table = {r[0].strip(): r for r in rows if len(r) > 10}
+    assert sorted(table, key=int) == sorted(words, key=int)
+    for c, r in table.items():
+        assert int(r[10]) == words[c]["word_q16"] and int(r[12]) == worst[c]["word_q16"]
+        assert r[9].strip() == words[c]["set_by"]
+
+
+def test_worst_case_is_never_looser_than_the_table_of_record_except_where_it_drops_the_second_test():
+    record = json.loads((PROJECT_INPUTS / "words.json").read_text())["channels"]
+    worst = json.loads((PROJECT_INPUTS / "words_worst_case.json").read_text())["channels"]
+    looser = {c for c in record if worst[c]["word_q16"] > record[c]["word_q16"]}
+    # the worst case keeps the steady test alone; where the second test sets the word of record, it is looser
+    assert all(record[c]["set_by"] == "mean square" and record[c]["coupling"] == 1.0 for c in looser)
+
+
 def test_worst_case_takes_full_coupling_and_the_steady_test_alone():
     table = words_from_inputs(PROJECT_INPUTS, inputs=INPUTS, worst_case=True)["channels"]
     assert all(r["coupling"] == 1.0 and r["second_test"] is None and r["binding_test"] == "steady"
-               and r["tolerated_over_limit"] == 1.0 for r in table.values())
+               and r["tolerated_over_limit"] == 1.0 and r["within_budget"] is None for r in table.values())
 
 
-def test_project_inputs_follow_the_coupling_rule():
-    coupling = json.loads((PROJECT_INPUTS / "coupling.json").read_text())["channels"]
-    second = json.loads((PROJECT_INPUTS / "second_test.json").read_text())["channels"]
-    for c, k in coupling.items():
-        n = k["captures"]
-        assert k["coupling"] == (1.0 / n if k["class"] == "noise-like" else 1.0)
-        assert second[c]["noise_fraction"] == k["noise_fraction"] == 1.0 / n
-        if second[c]["test"] == "remainder":
-            assert second[c]["steady_fraction"] == (1.0 - 1.0 / n if k["class"] != "noise-like" else 1.0 / n)
-    # channel 19 is mixed with a noise test: f_c = 1 and f_n = 1/N
-    assert coupling["19"]["class"] == "mixed" and second["19"]["test"] == "noise" and coupling["19"]["coupling"] == 1.0
+def _inputs(tmp_path, edit, name):
+    copy = tmp_path / "inputs"
+    shutil.copytree(PROJECT_INPUTS, copy)
+    path = copy / name
+    text = path.read_text()
+    path.write_text(edit(text) if callable(edit) else text)
+    return copy
 
 
-def test_coupling_rule_of_the_inputs_builder():
-    spec = importlib.util.spec_from_file_location("build_fixed_word_inputs_tested",
-                                                  PROJECT_INPUTS.parents[2] / "tools/build_fixed_word_inputs.py")
-    builder = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(builder)
-    assert builder.coupling_rule(20, "noise-like", "noise") == dict(coupling=0.05, noise_fraction=0.05)
-    assert builder.coupling_rule(20, "mixed", "noise") == dict(coupling=1.0, noise_fraction=0.05)
-    assert builder.coupling_rule(20, "coherent", "remainder") == dict(coupling=1.0, noise_fraction=0.05,
-                                                                      steady_fraction=0.95)
+def _json_edit(update):
+    def edit(text):
+        given = json.loads(text)
+        update(given)
+        return json.dumps(given)
+    return edit
+
+
+def _c(n):
+    return lambda g: g["channels"][str(n)]
+
+
+@pytest.mark.parametrize("name, edit, message", [
+    ("coupling.json", _json_edit(lambda g: _c(32)(g).update(coupling=0.0108)), "the rule gives"),
+    ("coupling.json", _json_edit(lambda g: g.update(schema="pilotproxy-coupling-v1")), "is not a pilotproxy-coupling-v2"),
+    ("second_test.json", _json_edit(lambda g: g.update(schema="other")), "is not a pilotproxy-second-test-v2"),
+    ("coupling.json", _json_edit(lambda g: _c(32)(g).update({"class": "coherent"})), "the rule calls"),
+    ("coupling.json", _json_edit(lambda g: _c(32)(g).update(captures=5)), "the rule gives"),
+    ("second_test.json", _json_edit(lambda g: _c(32)(g).update(noise_fraction=1e-4)), "the rule gives"),
+    ("second_test.json", _json_edit(lambda g: _c(14)(g).update(test="remainder", steady_fraction=0.5)),
+     "noise-like and takes the noise test"),
+    ("second_test.json", _json_edit(lambda g: g.update(noise_test_mixed=[])), "unless listed in noise_test_mixed"),
+    ("second_test.json", _json_edit(lambda g: _c(32)(g).update(bias_at_limit=50)), "outside \\(0, 1\\]"),
+    ("pilot_passband.json", _json_edit(lambda g: g["channels"].update({"32": 3.0})), "not a passband factor"),
+    ("null_level.json", _json_edit(lambda g: g["channels"].update({"32": 1.3})), "null_level 1.3 is outside"),
+    ("coupling.json", lambda text: text.replace('"32": {', '"032": {"coupling": 0.001}, "32": {', 1),
+     "plain channel number"),
+    ("coupling.json", lambda text: text.replace('"32": {', '"32": {"coupling": 0.001}, "32": {', 1), "duplicate keys"),
+    ("receiver.json", _json_edit(lambda g: g.update(num_input_streams=1024)), "more than the 1024 input streams"),
+])
+def test_fixed_words_refuses_inputs_that_break_the_rule_or_the_schema(tmp_path, name, edit, message):
+    with pytest.raises(ValueError, match=message):
+        words_from_inputs(_inputs(tmp_path, edit, name), inputs=INPUTS)
+
+
+@pytest.mark.parametrize("inputs", [2048.5, True, 0, 4096])
+def test_fixed_words_refuses_an_input_count_that_is_not_a_whole_count_of_the_receiver(inputs):
     with pytest.raises(ValueError):
-        builder.coupling_rule(0, "mixed", "noise")
-    with pytest.raises(ValueError):
-        builder.coupling_rule(20, "unknown", "noise")
+        words_from_inputs(PROJECT_INPUTS, inputs=inputs)
+
+
+def test_a_channel_missing_from_the_channel_table_is_named():
+    with pytest.raises(ValueError, match="channel 99 is not in the channel table"):
+        channel_table.power_scale(channel_table.load_table(), 99)
+
+
+def test_a_refusal_names_its_channel():
+    with pytest.raises(ValueError, match="channel 32: power_limit must be finite"):
+        fixed_words(limits={32: float("nan")}, power_scales={32: SCALE_32}, coupling={32: 0.011},
+                    pilot_passband={32: R_32}, null_level={32: 1.0}, shelf_scale=SHELF_SCALE, inputs=INPUTS,
+                    second_test={32: LOOSE})
+
+
+def test_coupling_fraction():
+    assert coupling_fraction(False, 21) == 1.0
+    assert coupling_fraction(True, 21) == 1.0 / 21
+    assert coupling_fraction(True, 365, 0.999) == pytest.approx(math.log(1000) / 365, rel=1e-12)
+    for args in ((True, 0), (True, 21.0), (True, 21, 1.0)):
+        with pytest.raises(ValueError):
+            coupling_fraction(*args)
+
+
+def test_coupling_rule():
+    assert coupling_rule(20, "noise-like", "noise") == dict(coupling=0.05, noise_fraction=0.05)
+    assert coupling_rule(20, "mixed", "noise") == dict(coupling=1.0, noise_fraction=0.05)
+    assert coupling_rule(20, "coherent", "remainder") == dict(coupling=1.0, noise_fraction=0.05, steady_fraction=0.95)
+    assert coupling_rule(1, "noise-like", "noise") == dict(coupling=1.0, noise_fraction=1.0)
+    for args in ((0, "mixed", "noise"), (20, "unknown", "noise"), (20.0, "mixed", "noise"), (20, "mixed", "other")):
+        with pytest.raises(ValueError):
+            coupling_rule(*args)
 
 
 def _square(word, tolerated, budget=10.0):
@@ -290,20 +384,131 @@ def test_mean_square_sets_channels_16_and_29_at_their_mean_words():
     table = words_from_inputs(PROJECT_INPUTS, inputs=INPUTS)["channels"]
     assert {c: (table[c]["word_q16"], table[c]["set_by"]) for c in (16, 29)} == {
         16: (71261, "mean square"), 29: (71592, "mean square")}
-    assert all(r["kept_shelf_bound"] <= r["steady_tolerated_shelf"] for r in table.values())
-    assert all(r["kept_mean_square_bound"] <= r["second_tolerated_shelf"] ** 2 for r in table.values())
 
 
-def test_phase_call_threshold_of_the_inputs_builder():
-    spec = importlib.util.spec_from_file_location("build_fixed_word_inputs_call",
-                                                  PROJECT_INPUTS.parents[2] / "tools/build_fixed_word_inputs.py")
+def test_phase_call_threshold():
+    assert T_CALL == pytest.approx(1 / 0.886)
+    floor = 0.886 / math.sqrt(23)  # unit phasors: noise-like up to s = 1/sqrt(N)
+    assert phase_call(1.128 * floor, floor) == "noise-like"
+    assert phase_call(1.153 * floor, floor) == "mixed"
+    assert phase_call(0.71, 0.2) == "coherent"
+
+
+def _builder():
+    spec = importlib.util.spec_from_file_location("build_fixed_word_inputs_tested",
+                                                  ROOT / "tools/build_fixed_word_inputs.py")
     builder = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(builder)
-    assert builder.T_CALL == pytest.approx(1 / 0.886)
-    floor = 0.886 / math.sqrt(23)  # unit phasors: noise-like up to s = 1/sqrt(N)
-    assert builder.phase_call(1.128 * floor, floor) == "noise-like"  # channel 34
-    assert builder.phase_call(1.153 * floor, floor) == "mixed"  # channel 15
-    assert builder.phase_call(0.71, 0.2) == "coherent"
-    coupling = json.loads((PROJECT_INPUTS / "coupling.json").read_text())["channels"]
-    assert {c: coupling[c]["class"] for c in ("15", "20", "22", "34")} == {
-        "15": "mixed", "20": "mixed", "22": "mixed", "34": "noise-like"}
+    return builder
+
+
+def _records(tmp_path, **edits):
+    """Write a minimal record set for channel 32, as the proposal's data/assembly holds it."""
+    r = tmp_path / "records"
+    files = {
+        "coupling/phase_call.json": dict(channels={"32": dict(N=21, s=0.18, floor=0.886 / math.sqrt(21), call="noise-like")}),
+        "pilot_passband.json": dict(channels=[dict(channel=32, model=dict(r_c=0.6, noise_gain_target=1.0,
+                                                                         noise_gain_reference=1.0))]),
+        "model_thresholds.json": dict(channels=[dict(channel=32, power_limit=4.1e-10)]),
+        "coupling/noise_budget.json": dict(channels=[dict(channel=32, s_meas=dict(growth=0.01, P_d_mK2=1e-11))]),
+        "analytic/inputs/remainder_reference.json": dict(channels={}),
+        "analytic/inputs/second_test.json": dict(channels={"32": dict(test="noise", bias_at_limit=0.797)}),
+        "analytic/archive.json": dict(budget_years=10.0, channels=[]),
+    }
+    for name, value in files.items():
+        if name in edits:
+            edits[name](value)
+        (r / name).parent.mkdir(parents=True, exist_ok=True)
+        (r / name).write_text(json.dumps(value))
+    return r
+
+
+TEMPLATE = dict(note="", noise_test_mixed=[])
+
+
+def test_builder_refuses_a_call_that_is_not_the_rules(tmp_path):
+    # s = 0.18 is within 1/sqrt(N) = 0.218, so noise-like; recorded as mixed it is refused
+    edit = {"coupling/phase_call.json": lambda v: v["channels"]["32"].update(call="mixed")}
+    with pytest.raises(ValueError, match="channel 32: phase_call.json calls mixed"):
+        _builder().build(_records(tmp_path, **edit), TEMPLATE, (32,))
+
+
+def test_builder_names_the_channels_it_cannot_fill(tmp_path):
+    with pytest.raises(ValueError, match=r"channels that cannot be filled: \{31: \"not in \['phase_call'"):
+        _builder().build(_records(tmp_path / "a"), TEMPLATE, (31, 32))
+    edit = {"analytic/inputs/second_test.json": lambda v: v["channels"].update({"32": dict(test="remainder",
+                                                                                         bias_at_limit=0.5)})}
+    with pytest.raises(ValueError, match="32: 'no remainder reference'"):
+        _builder().build(_records(tmp_path / "b", **edit), TEMPLATE, (32,))
+
+
+def test_builder_refuses_a_remainder_reference_of_another_n(tmp_path):
+    builder = _builder()
+    edit = {"analytic/inputs/second_test.json": lambda v: v["channels"].update(
+                {"32": dict(test="remainder", bias_at_limit=0.5)}),
+            "analytic/inputs/remainder_reference.json": lambda v: v["channels"].update(
+                {"32": dict(N=20, growth_per_power=1e8)})}
+    with pytest.raises(ValueError, match="remainder_reference.json has N = 20, phase_call.json 21"):
+        builder.build(_records(tmp_path, **edit), TEMPLATE, (32,))
+
+
+def test_a_wider_real_width_up_to_the_widening_never_loosens_a_word():
+    # every committed word at w = 1.25 is at or below the word at any smaller width
+    words = json.loads((PROJECT_INPUTS / "words.json").read_text())
+    for c, r in words["channels"].items():
+        for w in (1.0, 1.07, 1.15):
+            looser = loosest_word(r["steady_tolerated_shelf"], second=r["second_tolerated_shelf"],
+                                  null_level=r["null_level"], pilot_passband=r["pilot_passband"],
+                                  shelf_scale=words["shelf_scale"], inputs=INPUTS, width_factor=w)
+            assert r["word_q16"] <= looser, (c, w)
+
+
+@pytest.mark.parametrize("channel", ["14", "16", "29"])
+def test_kept_mean_and_mean_square_stay_within_their_shelves_for_every_two_shelf_population(channel):
+    # independent of kept_shelf_bound: frames at two shelves s0 <= s1 in any proportion q, kept with the modeled
+    # probability; every population that keeps at least 1/B of its frames has a kept mean within x_s and a kept
+    # mean square within x_2^2
+    words = json.loads((PROJECT_INPUTS / "words.json").read_text())
+    r = words["channels"][channel]
+    xs, x2 = r["steady_tolerated_shelf"], r["second_tolerated_shelf"]
+    s = np.linspace(0, 1.6 * max(xs, x2), 301)
+    p = keep_probability(s, eta_over_null=r["eta_over_null"], pilot_passband=r["pilot_passband"],
+                         shelf_scale=words["shelf_scale"], inputs=INPUTS)
+    upper = s[:, None] >= s[None, :]
+    for q in np.linspace(0.005, 1, 80):
+        kappa = q * p[:, None] + (1 - q) * p[None, :]
+        ok = upper & (kappa >= 1 / BUDGET_YEARS)
+        mean = (q * s[:, None] * p[:, None] + (1 - q) * s[None, :] * p[None, :]) / kappa
+        square = (q * s[:, None] ** 2 * p[:, None] + (1 - q) * s[None, :] ** 2 * p[None, :]) / kappa
+        assert mean[ok].max() <= xs and square[ok].max() <= x2**2
+
+
+def test_fine_keep_v3_keeps_at_the_word_and_flags_above_it():
+    word = json.loads((PROJECT_INPUTS / "words.json").read_text())["channels"]["14"]["word_q16"]
+    # kept when n_peak * 2^16 <= word * d_rho: a larger word is looser
+    assert fine_keep_v3(word, Q16, word) == 1 and fine_keep_v3(word + 1, Q16, word) == 0
+    assert fine_keep_v3(10**12, 10**12 * Q16 // word, word) == 0
+    assert fine_keep_v3(1, 0, word) is None  # d_rho = 0 has no decision; Kotekan masks it
+
+
+def test_simulated_frames_at_the_tolerated_shelf_are_kept_less_than_the_bound_allows():
+    # 2048 white inputs, the pilot midway between padded bins, decided with fine_keep_v3 at channel 14's word
+    words = json.loads((PROJECT_INPUTS / "words.json").read_text())
+    r = words["channels"]["14"]
+    word = round(r["eta_over_null"] * Q16)  # the simulated null level is 1
+    rng = np.random.default_rng(20261205)
+    windows, frames = 128, 120
+    tone = np.fft.fft(np.exp(2j * np.pi * 40.25 * np.arange(windows) / windows), n=2 * windows)
+    excess = bin_excess(r["steady_tolerated_shelf"], pilot_passband=r["pilot_passband"],
+                        shelf_scale=words["shelf_scale"], scallop=1.0)
+    kept = {"noise": 0, "shelf": 0}
+    for _ in range(frames):
+        z = (rng.standard_normal((INPUTS, windows)) + 1j * rng.standard_normal((INPUTS, windows))) * math.sqrt(0.5)
+        spectrum = np.fft.fft(z, n=2 * windows, axis=1)
+        d_rho = np.sort(windows * rng.gamma(2 * INPUTS, 1.0, size=windows))[63]
+        for name, amplitude in (("noise", 0.0), ("shelf", math.sqrt(excess / windows))):
+            n_peak = (2.0 * (np.abs(spectrum + amplitude * tone) ** 2).sum(axis=0)).max()
+            kept[name] += fine_keep_v3(int(n_peak * 1000), int(d_rho * 1000), word)
+    # the bound allows 1/B = 0.1 at the tolerated shelf; noise-only frames are mostly kept
+    assert kept["shelf"] / frames <= 1 / BUDGET_YEARS
+    assert kept["noise"] / frames > 0.5

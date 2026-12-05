@@ -10,8 +10,9 @@ rule of the DTV and the detector geometry, and it is never calibrated on capture
    the deployed weights.
 2. Write the word table with `pilot-proxy fixed-words`.
 3. Export a bundle of the channels to mask and the channel-37 control with `export-runtime-weight-bundle`, and
-   bind the words with `bind-fixed-words`. List the other DTV channels as permanently masked.
-4. Run detect-only to check the detector on the telescope, then masked.
+   bind the words with `bind-fixed-words`, detect-only. List the other DTV channels as permanently masked.
+4. Run detect-only to check the detector on the telescope, bind again with `--qualify` and the run's report,
+   then run masked.
 
 The channel table supplies `power_scale`. The simple model assigns temperature Tsys*x and spreads its
 squared amplitude uniformly over the supported forecast modes, so a = power_scale * x^2 in mK^2. This

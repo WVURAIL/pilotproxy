@@ -587,7 +587,9 @@ MISSING_ROW = (1 << 64) - 1          # a block missing from a recorded window is
 def v3_word(calibration: dict) -> int:
     """Return the word that N2 (Kotekan's DtvRfiMask) applies to a fine_decision_v3 channel.
 
-    ``power_limit_multiplier_q16`` where an older bundle carries one, and ``cfar_multiplier_q16`` otherwise.
+    ``cfar_multiplier_q16``, or the legacy ``power_limit_multiplier_q16`` where a bundle calibrated before
+    2026-12-03 carries one (Kotekan reads it the same way). No export or bind writes that field now, and the
+    validator refuses it beside a ``fixed_word`` record; it is read only so older bundles replay as they ran.
     """
     return int(calibration.get("power_limit_multiplier_q16", calibration["cfar_multiplier_q16"]))
 

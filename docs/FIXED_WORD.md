@@ -16,9 +16,15 @@ all its captures (dissertation-proposal `coupling/phase_call.json`): coherent if
 `s <= 1/sqrt(N)`, and a steady part that passes leaves at most `1/N` of the power. The builder checks each
 call against this threshold (`T_CALL = 1/0.886`).
 
-- noise-like: `f_c = f_n = 1/N`;
-- mixed or coherent: `f_c = 1`. The remainder test takes `f_n = 1/N` and `f_s = 1 - 1/N`, and channel 19
-  (mixed, noise test) keeps `f_n = 1/N` in its noise test.
+- noise-like: `f_c = f_n = 1/N`, with the noise test;
+- mixed or coherent: `f_c = 1` and `f_n = 1/N`, with the remainder test and `f_s = 1 - 1/N`. The forecast
+  gives four mixed channels the noise test instead, 15, 19, 20 and 22 (15, 20 and 22 became mixed when the
+  call moved to `floor / 0.886`); the proposal does the same, and `second_test.json` lists them in
+  `noise_test_mixed`.
+
+`fixed-words` recomputes the call from `s` and the floor and every fraction from `N`, and refuses inputs
+that disagree, a wrong input schema or a duplicate channel key. `N`, `s` and the floor come from the
+captures; they are the one measured input.
 
 `1/N` over the captures is conservative: the survey averages far more independent phases than one capture
 set holds. No capture coherence, temporal-factor amplitude, stacked bound or bootstrap factor enters.
@@ -32,14 +38,19 @@ by `g = G f_n beta u^2`, and the test passes when `g <= sqrt(1 + b^2) - 1`, so `
 A remainder-test channel passes when `(1 + g)^2 + b_s^2 <= 1 + b^2`, with `b_s = b f_s beta u^2 / a_lim`,
 which also has a closed-form shelf. Its `G` comes from a reference forecast at the rule power
 `P_ref = a_lim / (N - 1)`, the wandering part of a kept power whose steady part `1 - 1/N` reaches `a_lim`
-(dissertation-proposal `analytic/inputs/remainder_reference.json`). The steady test acts on the mean kept shelf and the second test, which
-adds powers, on its mean square. `binding_test` names the test with the smaller shelf, `x = min(x_s, x_2)`.
+(dissertation-proposal `analytic/inputs/remainder_reference.json`). The steady test acts on the mean kept
+shelf and the second test, which adds powers, on its mean square. `binding_test` names the test with the
+smaller shelf, `x = min(x_s, x_2)`; `set_by` names the bound that stops the next word, which is not always
+the same test.
 
 A pilot at the shelf `s` raises the fine ratio of its bin by `delta(s) = 128 * scallop * r_c * s / C_s`,
 with `scallop` the worst response of a bin to a pilot midway between two bins and `r_c` the pilot passband
-factor of the channelizer model. A word `u` keeps such a frame with probability at most
+factor of the channelizer model. A word `u` keeps such a frame with probability
 `P_keep(s; u) = Phi((u / (null_level 2^16) - 1 - delta(s)) / (w sigma(delta(s))))`, with `w = 1.25` the noise
-widening. The null level is `mu_0` of the deployed weights times the model ratio of the target to the
+widening. It is an upper bound for shelves at or above the threshold shelf, where the argument of `Phi` is
+negative and a wider real width can only lower the keep rate. Below the threshold shelf it is not, but the
+bound uses `P_keep` only above each reference shelf, and every reference shelf of the passing channels lies
+above the threshold shelf. A test checks that no word is looser at any width from 1 to 1.25. The null level is `mu_0` of the deployed weights times the model ratio of the target to the
 reference noise gain.
 
 For any reference shelf `x_ref`, the mean shelf of the kept frames is at most `x_ref + (F_a / kappa) L`,
@@ -64,10 +75,9 @@ bisection on the integers, between 20 widened sigmas below and 5 above the mean 
 No detection or false-alarm probability is chosen; a false alarm only costs exposure. The detection
 probability at `x`, `1 - P_keep(x; u)`, is recorded as an outcome. Where the bound at `x` sets the word it
 comes out at 0.9000 to 0.9001, because the term `s = x` of the bound forces `P_keep(x; u) <= 1 / B`: it is
-`1 - 1/B`, not a choice. On 24 and 35 the mean bound at `x_s` sets the word while `x = x_2` lies lower, and
-it is 0.911. The
-bound assumes the worst scallop for every pilot, a Gaussian fine ratio no wider than `w sigma` and a pilot
-that traces its shelf.
+`1 - 1/B`, not a choice. On 24 and 35 the mean-square bound at `x_2` sets the word while `x = x_s` lies
+lower (`x_2 / x_s` is 1.02 and 1.01), and it is 0.911. The bound assumes the worst scallop for every pilot, a
+Gaussian fine ratio no wider than `w sigma` and a pilot that traces its shelf.
 
 ## Policy values
 
@@ -78,16 +88,32 @@ control), one value for every channel. There is no detection probability and no 
 
 ## Inputs
 
-`tools/build_fixed_word_inputs.py` writes them into `projects/chime_atsc/fixed_word/` from the records of
-the archive study. None is measured from the data.
+`tools/build_fixed_word_inputs.py` writes them into `projects/chime_atsc/fixed_word/` from hashed records of
+the dissertation proposal, and refuses, naming the reason, any DTV channel it cannot fill. Each file has a
+schema. Only `N`, `s` and the floor are measured, on the captures; the archive result in `budget.json` is
+read on the archive frames but does not set any word. The power scale is a sixth input, the packaged
+channel table, and the word table records its SHA-256 with those of the files.
 
 | File | Content | Changes when |
 | --- | --- | --- |
 | `power_limits.json` | checked power limit `a_lim` | the forecast changes |
 | `coupling.json` | `N`, the phase call, `f_c`, `f_n` and the remainder `f_s` | a transmitter setup changes the call or new captures change `N` |
-| `second_test.json` | bias `b` at the limit, growth `G`, `f_n` and the remainder `f_s` | the forecast or the coupling changes |
+| `second_test.json` | test and bias `b` at the limit (proposal `analytic/inputs/second_test.json`), growth `G`, `f_n`, the remainder `f_s`, `noise_test_mixed` | the forecast or the coupling changes |
 | `pilot_passband.json` | `r_c` of the channelizer model | the weights or the F-engine change |
 | `null_level.json` | `mu_0` of the weights times the model noise-gain ratio | the weights or the F-engine change |
+| `receiver.json` | receiver profile id, SHA-256 and input count, each channel's `mu_0` | the receiver profile or the weights change |
+| `budget.json` | the archive result of each word: within budget, cost, `kappa` | the archive check is rerun |
+
+## Live input count
+
+The words assume the 2048 summed inputs of the CHIME receiver profile, recorded as `inputs` in the table
+and `summed_inputs` in the bundle; `fixed-words` refuses more inputs than the profile has, and
+`bind-fixed-words` a count other than the profile's. Fewer live inputs widen the fine ratio by
+`sqrt(2048 / N_live)` and loosen the bound. Re-evaluated at the live count, the binding bound of the six
+channels within budget rises by 0.07 to 0.19% per 1% of missing inputs (at 10% missing, 0.8 to 1.9% over
+its shelf; in power, about twice that). The widening of 1.25 was measured on real frames, which had bad
+inputs of their own, so it may already absorb part of this. A Kotekan warning at 5% missing inputs holds
+the bound within 1% of its shelf; stop masking past 10%.
 
 ## Commands
 
@@ -99,21 +125,54 @@ the archive study. None is measured from the data.
         --output projects/chime_atsc/fixed_word/words.json
     pilot-proxy fixed-words ... --worst-case --output .../words_worst_case.json
 
-Bind the words into a bundle that Kotekan masks with. Export a bundle with the channels to mask and the
-control, then bind it:
+Export a bundle with the channels to mask and the control, bind it detect-only, run it, then bind it again
+with `--qualify` and the report of that run:
 
     pilot-proxy export-runtime-weight-bundle --receiver-profile configs/receiver_profiles/chime_dtv_fengine.json \
         --detector-core-profile configs/detector_core/pilotproxy_cuda_local_reference_power_ratio.json \
+        --weight-coordinate-system post_nyquist_zone_normalization \
         --physical-channel 14 --physical-channel 16 --physical-channel 23 --physical-channel 25 \
         --physical-channel 29 --physical-channel 32 --physical-channel 37 --output-dir exported
     pilot-proxy bind-fixed-words --bundle-dir exported --words projects/chime_atsc/fixed_word/words.json \
-        --reviewer "<name>" --epoch "<label of the inputs>" --control-word-q16 <word> --output-dir bound
+        --reviewer "<name>" --epoch "<label of the inputs>" --control-word-q16 <word> --output-dir detect_only
+    pilot-proxy bind-fixed-words ... --qualify <report of the detect-only run> --output-dir masked
 
-Each bound channel gets its word as `cfar_multiplier_q16`, a `fixed_word` record with the SHA-256 of the
-word table, and the `mask_qualification` record that Kotekan's DtvRfiMask requires, with the same digest
-and the reviewer. The control's word is given; it is recorded and masks only with Kotekan's `mask_control`.
-List every DTV channel that is not bound in `dtv_permanent_mask_freq_ids`. Run the bundle detect-only, then
-masked.
+Each bound channel gets its word as `cfar_multiplier_q16` and a `fixed_word` record with the SHA-256 of the
+word file and the table's own digest, and whether a worst-case table or an over-budget channel was allowed.
+Only `--qualify` writes the `mask_qualification` record that Kotekan's DtvRfiMask requires before it masks,
+with the SHA-256 of the report and the reviewer; without it the bundle is detect-only.
+
+Bind refuses:
+
+- a table of another schema, with missing fields, or whose `table_sha256` does not match its content (an
+  edit after `fixed-words`);
+- a row without the full record, a word that is not an integer, a budget or widening other than the policy
+  values, recorded bounds over their shelves, or a word other than the one its recorded shelves and geometry
+  set (recomputed);
+- a table for another receiver profile, a `mu_0` other than the bundle's `null_power_ratio`, or a summed-input
+  count other than the profile's;
+- a bundle without the control (channel 37);
+- a worst-case table, unless `--allow-worst-case`;
+- a channel over budget, without an archive result for its word, or whose word keeps under `1/B` of
+  noise-only frames under the noise model, unless `--allow-over-budget`. The table carries the archive result
+  (`within_budget`, `cost_years`), from `budget.json`, and applies it only to the word it was read at.
+
+The control's word is given. No rule sets it now that nothing is calibrated: it is recorded, and has effect
+only with Kotekan's `mask_control`. List every DTV channel that is not bound in `dtv_permanent_mask_freq_ids`;
+neither pilotproxy nor Kotekan checks that list, and an unlisted, unbound channel is not masked.
+
+`--worst-case` writes the words at `f_c = 1` with the steady test alone. It drops the second test, so on
+the mixed channels whose word the mean-square bound sets (24, 30 and 35) it is looser than the table of
+record. It is a reference, not a safer table.
+
+## Legacy fields
+
+The block names `pending_campaign` and `calibrated`, and the provenance fields `epochs`, `null_quantile` and
+`source_product_sha256`, come from the calibrated path that fixed words replaced; Kotekan reads them, so
+they keep their names. A bound word has `status: calibrated`, `null_quantile: null`, the label of its inputs
+as its epoch and the word file's SHA-256 as its source. `power_limit_multiplier_q16` is legacy: bundles
+calibrated before 2026-12-03 carry it and `v3_word` and Kotekan still prefer it there, so they replay and
+run as before. No export or bind writes it, and the validator refuses it beside a `fixed_word` record.
 
 ## Words
 

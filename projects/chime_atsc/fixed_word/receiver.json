@@ -1,0 +1,78 @@
+{
+ "schema": "pilotproxy-receiver-v1",
+ "receiver_profile_id": "chime_dtv_fengine",
+ "receiver_profile_sha256": "c06744b1b4362d21f4ecfdf1dfd495d85c301b99307e9642f79622991bf8efa2",
+ "num_input_streams": 2048,
+ "note": "mu_0 (null_power_ratio) of the deployed weights; bind-fixed-words compares it, the profile id and SHA-256 with the bundle",
+ "channels": {
+  "14": {
+   "null_power_ratio": 1.0020553359683795
+  },
+  "15": {
+   "null_power_ratio": 0.9944561567892559
+  },
+  "16": {
+   "null_power_ratio": 0.9998429154885329
+  },
+  "17": {
+   "null_power_ratio": 1.0014924200769775
+  },
+  "18": {
+   "null_power_ratio": 1.011111111111111
+  },
+  "19": {
+   "null_power_ratio": 1.0064495831366997
+  },
+  "20": {
+   "null_power_ratio": 0.9853298815407547
+  },
+  "21": {
+   "null_power_ratio": 1.0075925340082252
+  },
+  "22": {
+   "null_power_ratio": 1.0033892961298967
+  },
+  "23": {
+   "null_power_ratio": 0.9945818610129564
+  },
+  "24": {
+   "null_power_ratio": 1.0047184649260774
+  },
+  "25": {
+   "null_power_ratio": 0.9982709839673058
+  },
+  "26": {
+   "null_power_ratio": 1.0085644692386266
+  },
+  "27": {
+   "null_power_ratio": 0.992953335421234
+  },
+  "28": {
+   "null_power_ratio": 1.0033102143757882
+  },
+  "29": {
+   "null_power_ratio": 1.0024384488319042
+  },
+  "30": {
+   "null_power_ratio": 0.9966261278932915
+  },
+  "31": {
+   "null_power_ratio": 1.0019652543039068
+  },
+  "32": {
+   "null_power_ratio": 1.0022890520167338
+  },
+  "33": {
+   "null_power_ratio": 1.0049672790349287
+  },
+  "34": {
+   "null_power_ratio": 1.0043399352955102
+  },
+  "35": {
+   "null_power_ratio": 0.9974882260596546
+  },
+  "36": {
+   "null_power_ratio": 0.989132984129466
+  }
+ }
+}

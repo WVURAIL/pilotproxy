@@ -1,1287 +1,1610 @@
 {
- "schema": "rfisher-channel-table-v3",
- "inputs": {
-  "cosmology": "cmbspa2026",
-  "cosmology_description": "SPT-3G + ACT + Planck CMB with DESI DR2 BAO (Omori et al. 2026)",
-  "experiment": "CHIME (CHIME Overview), inter-cylinder baselines only",
-  "baselines": "inter-cylinder",
-  "retained_hours": 8760.0,
-  "residual": "flat-additive-power-v1",
-  "strength_normalization": "flat-temperature-variance-v1",
-  "fitted": [
-   "A",
-   "s_NL",
-   "aperp",
-   "apar",
-   "fs8",
-   "bs8"
-  ],
-  "tolerance_on": "D_V: ln alpha_V = 2/3 ln alpha_perp + 1/3 ln alpha_par",
-  "quadrature": {
-   "radial_order": 8,
-   "angular_order": 16,
-   "bao_derivative_step": 1e-07
+  "schema": "rfisher-channel-table-v3",
+  "inputs": {
+    "cosmology": "cmbspa2026",
+    "cosmology_description": "SPT-3G + ACT + Planck CMB with DESI DR2 BAO (Omori et al. 2026)",
+    "experiment": "CHIME (CHIME Overview), inter-cylinder baselines only",
+    "baselines": "inter-cylinder",
+    "retained_hours": 8760.0,
+    "residual": "flat-additive-power-v1",
+    "power_units": "mK^2",
+    "strength_normalization": "flat-temperature-variance-v1",
+    "fitted": [
+      "A",
+      "s_NL",
+      "aperp",
+      "apar",
+      "fs8",
+      "bs8"
+    ],
+    "damping": {
+      "mode": "survey",
+      "survey": "CHIME Overview redshift bins (CHIME Collaboration 2022, Table 2)",
+      "z_edges": [
+        0.8,
+        0.9,
+        1.0,
+        1.1,
+        1.2,
+        1.3,
+        1.4,
+        1.5,
+        1.6,
+        1.7,
+        1.8,
+        1.9,
+        2.04,
+        2.2,
+        2.355,
+        2.51
+      ],
+      "information": 20.308034769500374,
+      "sigma": 0.2219044700979182,
+      "bins": [
+        {
+          "z_min": 0.8,
+          "z_max": 0.8999999999999999,
+          "low_mhz": 747.5821052631579,
+          "high_mhz": 789.1144444444444,
+          "information": 0.5277069070940792
+        },
+        {
+          "z_min": 0.8999999999999999,
+          "z_max": 1.0,
+          "low_mhz": 710.203,
+          "high_mhz": 747.5821052631579,
+          "information": 0.9992667683596039
+        },
+        {
+          "z_min": 1.0,
+          "z_max": 1.1,
+          "low_mhz": 676.3838095238094,
+          "high_mhz": 710.203,
+          "information": 1.432366531920021
+        },
+        {
+          "z_min": 1.1,
+          "z_max": 1.2000000000000002,
+          "low_mhz": 645.6390909090908,
+          "high_mhz": 676.3838095238094,
+          "information": 1.7127027837217046
+        },
+        {
+          "z_min": 1.2000000000000002,
+          "z_max": 1.2999999999999998,
+          "low_mhz": 617.5678260869565,
+          "high_mhz": 645.6390909090908,
+          "information": 1.8464619346251006
+        },
+        {
+          "z_min": 1.2999999999999998,
+          "z_max": 1.4,
+          "low_mhz": 591.8358333333333,
+          "high_mhz": 617.5678260869565,
+          "information": 1.8397491467060716
+        },
+        {
+          "z_min": 1.4,
+          "z_max": 1.5,
+          "low_mhz": 568.1623999999999,
+          "high_mhz": 591.8358333333333,
+          "information": 1.7519863467625427
+        },
+        {
+          "z_min": 1.5,
+          "z_max": 1.6,
+          "low_mhz": 546.31,
+          "high_mhz": 568.1623999999999,
+          "information": 1.6116255620651865
+        },
+        {
+          "z_min": 1.6,
+          "z_max": 1.7000000000000002,
+          "low_mhz": 526.0762962962963,
+          "high_mhz": 546.31,
+          "information": 1.4519963812342014
+        },
+        {
+          "z_min": 1.7000000000000002,
+          "z_max": 1.7999999999999998,
+          "low_mhz": 507.28785714285715,
+          "high_mhz": 526.0762962962963,
+          "information": 1.2923605496917863
+        },
+        {
+          "z_min": 1.7999999999999998,
+          "z_max": 1.9,
+          "low_mhz": 489.7951724137931,
+          "high_mhz": 507.28785714285715,
+          "information": 1.1470125342938133
+        },
+        {
+          "z_min": 1.9,
+          "z_max": 2.04,
+          "low_mhz": 467.2388157894737,
+          "high_mhz": 489.7951724137931,
+          "information": 1.3912158894754834
+        },
+        {
+          "z_min": 2.04,
+          "z_max": 2.2,
+          "low_mhz": 443.876875,
+          "high_mhz": 467.2388157894737,
+          "information": 1.3268868876716895
+        },
+        {
+          "z_min": 2.2,
+          "z_max": 2.355,
+          "low_mhz": 423.3698956780924,
+          "high_mhz": 443.876875,
+          "information": 1.073882081847477
+        },
+        {
+          "z_min": 2.355,
+          "z_max": 2.51,
+          "low_mhz": 404.6740740740741,
+          "high_mhz": 423.3698956780924,
+          "information": 0.9028144640316123
+        }
+      ]
+    },
+    "tolerance_on": "D_V: ln alpha_V = 2/3 ln alpha_perp + 1/3 ln alpha_par",
+    "quadrature": {
+      "radial_order": 8,
+      "angular_order": 16,
+      "bao_derivative_step": 1e-07
+    }
   },
-  "power_units": "mK^2"
- },
- "provenance": {
-  "rfisher": {
-   "version": "1.0.0",
-   "commit": "7418adcd8df403b6b674f7686a572db6fc7ee68f+dirty"
+  "provenance": {
+    "rfisher": {
+      "version": "1.0.0",
+      "commit": "0025fa4a675705e6937c14c8d1dc249f8d606da8"
+    },
+    "radiofisher": {
+      "version": "1.1.0",
+      "commit": "2788a213f52b2205ffdf5e293b993989ab1a93e2"
+    },
+    "pk_table": {
+      "name": "pk_cmbspa2026.dat",
+      "sha256": "4703b937f8bb1c6a80391a9e0e91f6ee9b3d44d3291a312495e7dbba41501c81"
+    },
+    "baseline_density": {
+      "name": "nx_CHIME_inter.dat",
+      "sha256": "00708acf2497bfa38cc1d3f682ef868a0fd5b961772c98ca21627e7a6fd400d0"
+    },
+    "python": "3.12.16",
+    "numpy": "2.5.4",
+    "scipy": "1.18.1",
+    "normalization": {
+      "model": "flat-temperature-variance-v1",
+      "source_sha256": {
+        "RFIsher/src/rfisher/residual.py": "88e17f1a93ab8c4b9ce58db20835ae8f4547cbbec9206db37c47508491b9e565",
+        "RFIsher/src/rfisher/forecast.py": "fe7319142f06b199529ce1ac7bcd3b4a3d79b42924d556cdce1f03255e523d2f",
+        "RadioFisher/src/radiofisher/baofisher.py": "bed67af66f364ac0fcf00d382bba48003023336fd284c741dac9915eaef92571",
+        "RadioFisher/src/radiofisher/quadrature.py": "31bfc10939e7d56308170fa02523c6cbc915493528a96c17796d8cc5bb8362da",
+        "pilotproxy/src/pilot_proxy/characterization/threshold_rule.py": "de2899fb312d9d5b983de2f56ba32ff7b6cf4420218748e7000fca308799e767",
+        "pilotproxy/src/pilot_proxy/product_contract.py": "33c267e4616b5708f5c295f518010002c8216f10479f042319fec55b9760510c",
+        "dissertation/scripts/assemble_model.py": "1d02ee35e9fea378532f4a6994d7211d48248d328822d2062e232c05836b8dc1"
+      },
+      "integration": "analytic supported mode volume; independently tested against adaptive quadrature"
+    }
   },
-  "radiofisher": {
-   "version": "1.1.0",
-   "commit": "9f82569509345107b88bbc9c7674f152b76bcf61+dirty"
-  },
-  "pk_table": {
-   "name": "pk_cmbspa2026.dat",
-   "sha256": "4703b937f8bb1c6a80391a9e0e91f6ee9b3d44d3291a312495e7dbba41501c81"
-  },
-  "baseline_density": {
-   "name": "nx_CHIME_inter.dat",
-   "sha256": "00708acf2497bfa38cc1d3f682ef868a0fd5b961772c98ca21627e7a6fd400d0"
-  },
-  "python": "3.12.3",
-  "numpy": "2.5.2",
-  "scipy": "1.18.1",
-  "normalization": {
-   "model": "flat-temperature-variance-v1",
-   "source_sha256": {
-    "RFIsher/src/rfisher/residual.py": "f20978d3107e404c0a3d58bcabe102a17f3f97cd3521f2e30ed970b56fbb47d4",
-    "RFIsher/src/rfisher/forecast.py": "655c467be849bd7af5f04526147303203fe90dc7bb62b09b28cf43b65cd942a1",
-    "RadioFisher/src/radiofisher/baofisher.py": "1d1239d1f8e7916bd2c4750de320a2b12297ef9d4c2b45161349a40e98f149d5",
-    "RadioFisher/src/radiofisher/quadrature.py": "31bfc10939e7d56308170fa02523c6cbc915493528a96c17796d8cc5bb8362da",
-    "pilotproxy/src/pilot_proxy/characterization/threshold_rule.py": "4c8069d535d40bc11edb84617c100344baf4304e465daaa236878336e0c96068",
-    "pilotproxy/src/pilot_proxy/product_contract.py": "7805bfdd8dbf56807f6a908d0b245c96f6bd124cec69e5db4c1e2b505eafc5e3",
-    "dissertation/scripts/assemble_model.py": "c75b40de9954e4084e4c352029b00c35f9c6cc917b173fe9961ddf314834dcc2"
-   },
-   "integration": "analytic supported mode volume; independently tested against adaptive quadrature"
-  }
- },
- "channels": [
-  {
-   "channel": 14,
-   "role": "dtv",
-   "low_mhz": 470.0,
-   "high_mhz": 476.0,
-   "z_min": 1.984046218487395,
-   "z_max": 2.022140425531915,
-   "z_center": 2.003093322009655,
-   "sigma_dv": 0.01626171521749499,
-   "bias_dv_per_unit_a": -34137170.37882861,
-   "response_dv": -2099235530.9544778,
-   "a_tol": 4.763638883081029e-10,
-   "dilations": {
-    "sigma": [
-     0.02767888407218469,
-     0.036176445283943585
-    ],
-    "bias_per_unit_a": [
-     -77846630.34038481,
-     53281749.5442838
-    ],
-    "response": [
-     -2812491650.2184834,
-     1472829879.3892877
-    ],
-    "covariance": [
-     [
-      0.0007661206234814392,
-      -0.0004983068127434371
-     ],
-     [
-      -0.0004983068127434371,
-      0.0013087351933821641
-     ]
-    ],
-    "correlation": -0.49764810821109323
-   },
-   "condition": 23.142146981317712,
-   "residual": {
-    "model": "flat-additive-power-v1",
-    "power_units": "mK^2"
-   },
-   "seconds": 8.023387587999878,
-   "normalization": {
-    "model": "flat-temperature-variance-v1",
-    "mode_volume": 84012785.39062855,
-    "temperature_mK": 55000.0,
-    "power_scale": 36.0064243309499,
-    "relation": "a = power_scale * x**2"
-   }
-  },
-  {
-   "channel": 15,
-   "role": "dtv",
-   "low_mhz": 476.0,
-   "high_mhz": 482.0,
-   "z_min": 1.9469004149377591,
-   "z_max": 1.984046218487395,
-   "z_center": 1.965473316712577,
-   "sigma_dv": 0.016452944889232733,
-   "bias_dv_per_unit_a": -26413402.63965035,
-   "response_dv": -1605390573.9960277,
-   "a_tol": 6.229013775201563e-10,
-   "dilations": {
-    "sigma": [
-     0.028377653003198597,
-     0.036629296589576234
-    ],
-    "bias_per_unit_a": [
-     -69894265.03050569,
-     60548322.14206033
-    ],
-    "response": [
-     -2463003724.1849256,
-     1653002590.2624307
-    ],
-    "covariance": [
-     [
-      0.0008052911899699464,
-      -0.0005316438921934404
-     ],
-     [
-      -0.0005316438921934403,
-      0.001341705368647141
-     ]
-    ],
-    "correlation": -0.5114648306739553
-   },
-   "condition": 23.17821078804416,
-   "residual": {
-    "model": "flat-additive-power-v1",
-    "power_units": "mK^2"
-   },
-   "seconds": 7.738975671999924,
-   "normalization": {
-    "model": "flat-temperature-variance-v1",
-    "mode_volume": 83925423.0049811,
-    "temperature_mK": 55000.0,
-    "power_scale": 36.04390531127215,
-    "relation": "a = power_scale * x**2"
-   }
-  },
-  {
-   "channel": 16,
-   "role": "dtv",
-   "low_mhz": 482.0,
-   "high_mhz": 488.0,
-   "z_min": 1.910668032786885,
-   "z_max": 1.9469004149377591,
-   "z_center": 1.928784223862322,
-   "sigma_dv": 0.01657677411699409,
-   "bias_dv_per_unit_a": -16341475.814899884,
-   "response_dv": -985805543.3202178,
-   "a_tol": 1.0143988403960226e-09,
-   "dilations": {
-    "sigma": [
-     0.028900822783996315,
-     0.037067478153705806
-    ],
-    "bias_per_unit_a": [
-     -57522846.44337264,
-     66021265.44204563
-    ],
-    "response": [
-     -1990353246.109852,
-     1781110254.3388207
-    ],
-    "covariance": [
-     [
-      0.0008352575575919606,
-      -0.0005604808014776733
-     ],
-     [
-      -0.0005604808014776733,
-      0.0013739979366754573
-     ]
-    ],
-    "correlation": -0.5231876620323285
-   },
-   "condition": 23.400062589673723,
-   "residual": {
-    "model": "flat-additive-power-v1",
-    "power_units": "mK^2"
-   },
-   "seconds": 7.813785828000164,
-   "normalization": {
-    "model": "flat-temperature-variance-v1",
-    "mode_volume": 83754401.73759118,
-    "temperature_mK": 55000.0,
-    "power_scale": 36.11750471906601,
-    "relation": "a = power_scale * x**2"
-   }
-  },
-  {
-   "channel": 17,
-   "role": "dtv",
-   "low_mhz": 488.0,
-   "high_mhz": 494.0,
-   "z_min": 1.8753157894736843,
-   "z_max": 1.910668032786885,
-   "z_center": 1.8929919111302846,
-   "sigma_dv": 0.016506645794025627,
-   "bias_dv_per_unit_a": -2257468.249604851,
-   "response_dv": -136761173.5160582,
-   "a_tol": 7.312016812158914e-09,
-   "dilations": {
-    "sigma": [
-     0.028884726943785216,
-     0.03736354125781114
-    ],
-    "bias_per_unit_a": [
-     -36425383.870127864,
-     66078362.991441175
-    ],
-    "response": [
-     -1261060350.0257454,
-     1768525165.628592
-    ],
-    "covariance": [
-     [
-      0.0008343274506170317,
-      -0.0005702799548668668
-     ],
-     [
-      -0.0005702799548668668,
-      0.0013960342153241554
-     ]
-    ],
-    "correlation": -0.5284109502651925
-   },
-   "condition": 23.726324502636032,
-   "residual": {
-    "model": "flat-additive-power-v1",
-    "power_units": "mK^2"
-   },
-   "seconds": 7.747175739999875,
-   "normalization": {
-    "model": "flat-temperature-variance-v1",
-    "mode_volume": 83492905.96214275,
-    "temperature_mK": 55000.0,
-    "power_scale": 36.23062301091295,
-    "relation": "a = power_scale * x**2"
-   }
-  },
-  {
-   "channel": 18,
-   "role": "dtv",
-   "low_mhz": 494.0,
-   "high_mhz": 500.0,
-   "z_min": 1.8408120000000001,
-   "z_max": 1.8753157894736843,
-   "z_center": 1.8580638947368422,
-   "sigma_dv": 0.016230234752284432,
-   "bias_dv_per_unit_a": 16448316.48431328,
-   "response_dv": 1013436757.7152975,
-   "a_tol": 9.867413949484234e-10,
-   "dilations": {
-    "sigma": [
-     0.02826897114382745,
-     0.03748193823084362
-    ],
-    "bias_per_unit_a": [
-     -4362464.8773300145,
-     58069879.20759987
-    ],
-    "response": [
-     -154319902.73485994,
-     1549276316.7678072
-    ],
-    "covariance": [
-     [
-      0.000799134729530549,
-      -0.0005576624826586551
-     ],
-     [
-      -0.0005576624826586551,
-      0.0014048956935407764
-     ]
-    ],
-    "correlation": -0.5263072889464933
-   },
-   "condition": 24.00380624063168,
-   "residual": {
-    "model": "flat-additive-power-v1",
-    "power_units": "mK^2"
-   },
-   "seconds": 7.806407222999951,
-   "normalization": {
-    "model": "flat-temperature-variance-v1",
-    "mode_volume": 83132955.22253093,
-    "temperature_mK": 55000.0,
-    "power_scale": 36.38749509027625,
-    "relation": "a = power_scale * x**2"
-   }
-  },
-  {
-   "channel": 19,
-   "role": "dtv",
-   "low_mhz": 500.0,
-   "high_mhz": 506.0,
-   "z_min": 1.8071264822134387,
-   "z_max": 1.8408120000000001,
-   "z_center": 1.8239692411067194,
-   "sigma_dv": 0.015847463340059174,
-   "bias_dv_per_unit_a": 38861205.54955231,
-   "response_dv": 2452203530.3479176,
-   "a_tol": 4.077964930823342e-10,
-   "dilations": {
-    "sigma": [
-     0.027311581456267137,
-     0.03750356948046619
-    ],
-    "bias_per_unit_a": [
-     37645352.05864446,
-     41292912.531367995
-    ],
-    "response": [
-     1378365881.8484879,
-     1101039530.4605737
-    ],
-    "covariance": [
-     [
-      0.000745922481642315,
-      -0.0005324822003786849
-     ],
-     [
-      -0.0005324822003786849,
-      0.001406517723776155
-     ]
-    ],
-    "correlation": -0.5198590896949179
-   },
-   "condition": 24.113809674875785,
-   "residual": {
-    "model": "flat-additive-power-v1",
-    "power_units": "mK^2"
-   },
-   "seconds": 7.812643164999827,
-   "normalization": {
-    "model": "flat-temperature-variance-v1",
-    "mode_volume": 82665280.0781259,
-    "temperature_mK": 55000.0,
-    "power_scale": 36.59335572493205,
-    "relation": "a = power_scale * x**2"
-   }
-  },
-  {
-   "channel": 20,
-   "role": "dtv",
-   "low_mhz": 506.0,
-   "high_mhz": 512.0,
-   "z_min": 1.77423046875,
-   "z_max": 1.8071264822134387,
-   "z_center": 1.7906784754817193,
-   "sigma_dv": 0.01547592788284979,
-   "bias_dv_per_unit_a": 62966142.64479306,
-   "response_dv": 4068650559.852458,
-   "a_tol": 2.457817365461494e-10,
-   "dilations": {
-    "sigma": [
-     0.026345896795378278,
-     0.03754020442372022
-    ],
-    "bias_per_unit_a": [
-     86039520.56226711,
-     16819386.809844974
-    ],
-    "response": [
-     3265765490.182918,
-     448036633.47175187
-    ],
-    "covariance": [
-     [
-      0.0006941062779527234,
-      -0.0005075382413672721
-     ],
-     [
-      -0.000507538241367272,
-      0.001409266948174703
-     ]
-    ],
-    "correlation": -0.513167508596823
-   },
-   "condition": 24.045797459638866,
-   "residual": {
-    "model": "flat-additive-power-v1",
-    "power_units": "mK^2"
-   },
-   "seconds": 7.614498541999637,
-   "normalization": {
-    "model": "flat-temperature-variance-v1",
-    "mode_volume": 82077189.87686923,
-    "temperature_mK": 55000.0,
-    "power_scale": 36.85555030012665,
-    "relation": "a = power_scale * x**2"
-   }
-  },
-  {
-   "channel": 21,
-   "role": "dtv",
-   "low_mhz": 512.0,
-   "high_mhz": 518.0,
-   "z_min": 1.742096525096525,
-   "z_max": 1.77423046875,
-   "z_center": 1.7581634969232625,
-   "sigma_dv": 0.015177964981158096,
-   "bias_dv_per_unit_a": 86539958.02886915,
-   "response_dv": 5701683864.49038,
-   "a_tol": 1.7538678463531065e-10,
-   "dilations": {
-    "sigma": [
-     0.025565198721084453,
-     0.037656443014123124
-    ],
-    "bias_per_unit_a": [
-     136593224.2970769,
-     -13566574.507546337
-    ],
-    "response": [
-     5342936144.846941,
-     -360272331.150825
-    ],
-    "covariance": [
-     [
-      0.0006535793856485382,
-      -0.0004897474135866754
-     ],
-     [
-      -0.0004897474135866754,
-      0.0014180077004759023
-     ]
-    ],
-    "correlation": -0.5087257064841809
-   },
-   "condition": 23.855367902760015,
-   "residual": {
-    "model": "flat-additive-power-v1",
-    "power_units": "mK^2"
-   },
-   "seconds": 7.5952464429997235,
-   "normalization": {
-    "model": "flat-temperature-variance-v1",
-    "mode_volume": 81357544.75677192,
-    "temperature_mK": 55000.0,
-    "power_scale": 37.181554692236574,
-    "relation": "a = power_scale * x**2"
-   }
-  },
-  {
-   "channel": 22,
-   "role": "dtv",
-   "low_mhz": 518.0,
-   "high_mhz": 524.0,
-   "z_min": 1.7106984732824428,
-   "z_max": 1.742096525096525,
-   "z_center": 1.726397499189484,
-   "sigma_dv": 0.01496355744084086,
-   "bias_dv_per_unit_a": 107171400.59321545,
-   "response_dv": 7162160536.81905,
-   "a_tol": 1.3962267319466325e-10,
-   "dilations": {
-    "sigma": [
-     0.025010426407722573,
-     0.03786265679643837
-    ],
-    "bias_per_unit_a": [
-     184222770.091275,
-     -46931338.40290364
-    ],
-    "response": [
-     7365838834.094879,
-     -1239515194.4888964
-    ],
-    "covariance": [
-     [
-      0.0006255214290961066,
-      -0.00048012350862530295
-     ],
-     [
-      -0.000480123508625303,
-      0.0014335807796848805
-     ]
-    ],
-    "correlation": -0.5070149790524522
-   },
-   "condition": 23.62462844425404,
-   "residual": {
-    "model": "flat-additive-power-v1",
-    "power_units": "mK^2"
-   },
-   "seconds": 7.269069370000125,
-   "normalization": {
-    "model": "flat-temperature-variance-v1",
-    "mode_volume": 80489848.208666,
-    "temperature_mK": 55000.0,
-    "power_scale": 37.58237923567498,
-    "relation": "a = power_scale * x**2"
-   }
-  },
-  {
-   "channel": 23,
-   "role": "dtv",
-   "low_mhz": 524.0,
-   "high_mhz": 530.0,
-   "z_min": 1.680011320754717,
-   "z_max": 1.7106984732824428,
-   "z_center": 1.6953548970185799,
-   "sigma_dv": 0.014821634792091585,
-   "bias_dv_per_unit_a": 122903762.19677682,
-   "response_dv": 8292186652.875489,
-   "a_tol": 1.2059545230487896e-10,
-   "dilations": {
-    "sigma": [
-     0.024655337124348586,
-     0.03814806183108123
-    ],
-    "bias_per_unit_a": [
-     224468921.57343468,
-     -80226556.55653888
-    ],
-    "response": [
-     9104273060.284319,
-     -2103030998.3186116
-    ],
-    "covariance": [
-     [
-      0.0006078856487152815,
-      -0.00047742237378446624
-     ],
-     [
-      -0.00047742237378446624,
-      0.0014552746214679967
-     ]
-    ],
-    "correlation": -0.5075973483384508
-   },
-   "condition": 23.42916625904618,
-   "residual": {
-    "model": "flat-additive-power-v1",
-    "power_units": "mK^2"
-   },
-   "seconds": 7.248845179999989,
-   "normalization": {
-    "model": "flat-temperature-variance-v1",
-    "mode_volume": 79453449.70659147,
-    "temperature_mK": 55000.0,
-    "power_scale": 38.072607434552275,
-    "relation": "a = power_scale * x**2"
-   }
-  },
-  {
-   "channel": 24,
-   "role": "dtv",
-   "low_mhz": 530.0,
-   "high_mhz": 536.0,
-   "z_min": 1.6500111940298505,
-   "z_max": 1.680011320754717,
-   "z_center": 1.6650112573922837,
-   "sigma_dv": 0.014724324721342837,
-   "bias_dv_per_unit_a": 130756371.95022023,
-   "response_dv": 8880296680.817526,
-   "a_tol": 1.1260885035070015e-10,
-   "dilations": {
-    "sigma": [
-     0.024408458894892033,
-     0.03847949295054708
-    ],
-    "bias_per_unit_a": [
-     249759552.94682917,
-     -107249990.04299769
-    ],
-    "response": [
-     10232499889.581167,
-     -2787198630.2114944
-    ],
-    "covariance": [
-     [
-      0.000595772865623634,
-      -0.00047812779843245206
-     ],
-     [
-      -0.00047812779843245206,
-      0.0014806713777312025
-     ]
-    ],
-    "correlation": -0.5090662368832782
-   },
-   "condition": 23.33798848008822,
-   "residual": {
-    "model": "flat-additive-power-v1",
-    "power_units": "mK^2"
-   },
-   "seconds": 7.162671774000046,
-   "normalization": {
-    "model": "flat-temperature-variance-v1",
-    "mode_volume": 78224696.38705514,
-    "temperature_mK": 55000.0,
-    "power_scale": 38.670651849287154,
-    "relation": "a = power_scale * x**2"
-   }
-  },
-  {
-   "channel": 25,
-   "role": "dtv",
-   "low_mhz": 536.0,
-   "high_mhz": 542.0,
-   "z_min": 1.6206752767527672,
-   "z_max": 1.6500111940298505,
-   "z_center": 1.6353432353913089,
-   "sigma_dv": 0.014648089353038733,
-   "bias_dv_per_unit_a": 129146197.76952505,
-   "response_dv": 8816589976.817268,
-   "a_tol": 1.1342253667568121e-10,
-   "dilations": {
-    "sigma": [
-     0.02419036776333513,
-     0.03882842095573384
-    ],
-    "bias_per_unit_a": [
-     255360607.8183086,
-     -123282622.32804199
-    ],
-    "response": [
-     10556292914.461338,
-     -3175061444.5174003
-    ],
-    "covariance": [
-     [
-      0.0005851738925254034,
-      -0.000479310787191456
-     ],
-     [
-      -0.000479310787191456,
-      0.0015076462739156708
-     ]
-    ],
-    "correlation": -0.5102993355892445
-   },
-   "condition": 23.369084742745322,
-   "residual": {
-    "model": "flat-additive-power-v1",
-    "power_units": "mK^2"
-   },
-   "seconds": 7.248005653999826,
-   "normalization": {
-    "model": "flat-temperature-variance-v1",
-    "mode_volume": 76766560.07757246,
-    "temperature_mK": 55000.0,
-    "power_scale": 39.405178464988445,
-    "relation": "a = power_scale * x**2"
-   }
-  },
-  {
-   "channel": 26,
-   "role": "dtv",
-   "low_mhz": 542.0,
-   "high_mhz": 548.0,
-   "z_min": 1.5919817518248176,
-   "z_max": 1.6206752767527672,
-   "z_center": 1.6063285142887924,
-   "sigma_dv": 0.014576903360597285,
-   "bias_dv_per_unit_a": 117397974.64083782,
-   "response_dv": 8053697807.874296,
-   "a_tol": 1.2416656594965305e-10,
-   "dilations": {
-    "sigma": [
-     0.023943978464032827,
-     0.03917652293104825
-    ],
-    "bias_per_unit_a": [
-     238293176.49624845,
-     -124392429.06998341
-    ],
-    "response": [
-     9952112881.08189,
-     -3175177881.123281
-    ],
-    "covariance": [
-     [
-      0.0005733141046860678,
-      -0.00047892034086337206
-     ],
-     [
-      -0.00047892034086337206,
-      0.0015347999489669496
-     ]
-    ],
-    "correlation": -0.5105532929978543
-   },
-   "condition": 23.497807411525887,
-   "residual": {
-    "model": "flat-additive-power-v1",
-    "power_units": "mK^2"
-   },
-   "seconds": 7.127955932000077,
-   "normalization": {
-    "model": "flat-temperature-variance-v1",
-    "mode_volume": 75031530.0949121,
-    "temperature_mK": 55000.0,
-    "power_scale": 40.316384274364225,
-    "relation": "a = power_scale * x**2"
-   }
-  },
-  {
-   "channel": 27,
-   "role": "dtv",
-   "low_mhz": 548.0,
-   "high_mhz": 554.0,
-   "z_min": 1.5639097472924188,
-   "z_max": 1.5919817518248176,
-   "z_center": 1.5779457495586182,
-   "sigma_dv": 0.0144944618982199,
-   "bias_dv_per_unit_a": 96669169.20814179,
-   "response_dv": 6669386548.252196,
-   "a_tol": 1.4993882762156942e-10,
-   "dilations": {
-    "sigma": [
-     0.023604259816637572,
-     0.03949952839356794
-    ],
-    "bias_per_unit_a": [
-     199931343.05591175,
-     -109855178.48739812
-    ],
-    "response": [
-     8470138212.721638,
-     -2781176964.768187
-    ],
-    "covariance": [
-     [
-      0.0005571610814913312,
-      -0.00047451305945226714
-     ],
-     [
-      -0.0004745130594522671,
-      0.00156021274331428
-     ]
-    ],
-    "correlation": -0.5089391647882554
-   },
-   "condition": 23.67527520312933,
-   "residual": {
-    "model": "flat-additive-power-v1",
-    "power_units": "mK^2"
-   },
-   "seconds": 7.156688821999978,
-   "normalization": {
-    "model": "flat-temperature-variance-v1",
-    "mode_volume": 72934496.99147566,
-    "temperature_mK": 55000.0,
-    "power_scale": 41.47557225702882,
-    "relation": "a = power_scale * x**2"
-   }
-  },
-  {
-   "channel": 28,
-   "role": "dtv",
-   "low_mhz": 554.0,
-   "high_mhz": 560.0,
-   "z_min": 1.5364392857142857,
-   "z_max": 1.5639097472924188,
-   "z_center": 1.5501745165033523,
-   "sigma_dv": 0.01439802421413885,
-   "bias_dv_per_unit_a": 70097829.21857795,
-   "response_dv": 4868572810.826497,
-   "a_tol": 2.0539900271723333e-10,
-   "dilations": {
-    "sigma": [
-     0.023148830175763278,
-     0.03978658855472772
-    ],
-    "bias_per_unit_a": [
-     146832297.4300357,
-     -83371107.2043376
-    ],
-    "response": [
-     6342968362.33947,
-     -2095457545.6917596
-    ],
-    "covariance": [
-     [
-      0.0005358683385063285,
-      -0.0004651795178525367
-     ],
-     [
-      -0.00046517951785253665,
-      0.0015829726288231905
-     ]
-    ],
-    "correlation": -0.5050737905784977
-   },
-   "condition": 23.86258348514202,
-   "residual": {
-    "model": "flat-additive-power-v1",
-    "power_units": "mK^2"
-   },
-   "seconds": 7.119773694999822,
-   "normalization": {
-    "model": "flat-temperature-variance-v1",
-    "mode_volume": 70292241.51203707,
-    "temperature_mK": 55000.0,
-    "power_scale": 43.034621388222334,
-    "relation": "a = power_scale * x**2"
-   }
-  },
-  {
-   "channel": 29,
-   "role": "dtv",
-   "low_mhz": 560.0,
-   "high_mhz": 566.0,
-   "z_min": 1.5095512367491164,
-   "z_max": 1.5364392857142857,
-   "z_center": 1.522995261231701,
-   "sigma_dv": 0.014317564415003047,
-   "bias_dv_per_unit_a": 41843239.497936204,
-   "response_dv": 2922511000.1313934,
-   "a_tol": 3.4217150934762635e-10,
-   "dilations": {
-    "sigma": [
-     0.022693308101144064,
-     0.040086779079487385
-    ],
-    "bias_per_unit_a": [
-     88549781.67553243,
-     -51569844.85725624
-    ],
-    "response": [
-     3902021744.950806,
-     -1286455186.50923
-    ],
-    "covariance": [
-     [
-      0.0005149862325734508,
-      -0.0004554902325653941
-     ],
-     [
-      -0.0004554902325653941,
-      0.0016069498569676274
-     ]
-    ],
-    "correlation": -0.5007028879895967
-   },
-   "condition": 24.048337966641967,
-   "residual": {
-    "model": "flat-additive-power-v1",
-    "power_units": "mK^2"
-   },
-   "seconds": 7.216781464000178,
-   "normalization": {
-    "model": "flat-temperature-variance-v1",
-    "mode_volume": 66661224.04451925,
-    "temperature_mK": 55000.0,
-    "power_scale": 45.37870468714727,
-    "relation": "a = power_scale * x**2"
-   }
-  },
-  {
-   "channel": 30,
-   "role": "dtv",
-   "low_mhz": 566.0,
-   "high_mhz": 572.0,
-   "z_min": 1.4832272727272726,
-   "z_max": 1.5095512367491164,
-   "z_center": 1.4963892547381945,
-   "sigma_dv": 0.01429816723013523,
-   "bias_dv_per_unit_a": 15534014.388487833,
-   "response_dv": 1086433956.0771043,
-   "a_tol": 9.204425123187422e-10,
-   "dilations": {
-    "sigma": [
-     0.02245674655505076,
-     0.04049821166488573
-    ],
-    "bias_per_unit_a": [
-     33967317.80838318,
-     -21332592.451302864
-    ],
-    "response": [
-     1512566289.3828034,
-     -526753937.379399
-    ],
-    "covariance": [
-     [
-      0.0005043054658377842,
-      -0.00045434718403420163
-     ],
-     [
-      -0.0004543471840342015,
-      0.0016401051480538866
-     ]
-    ],
-    "correlation": -0.4995801306055305
-   },
-   "condition": 24.24434947691047,
-   "residual": {
-    "model": "flat-additive-power-v1",
-    "power_units": "mK^2"
-   },
-   "seconds": 7.114321006999944,
-   "normalization": {
-    "model": "flat-temperature-variance-v1",
-    "mode_volume": 63053800.34817948,
-    "temperature_mK": 55000.0,
-    "power_scale": 47.97490370598002,
-    "relation": "a = power_scale * x**2"
-   }
-  },
-  {
-   "channel": 31,
-   "role": "dtv",
-   "low_mhz": 572.0,
-   "high_mhz": 578.0,
-   "z_min": 1.4574498269896194,
-   "z_max": 1.4832272727272726,
-   "z_center": 1.470338549858446,
-   "sigma_dv": 0.014369251101647579,
-   "bias_dv_per_unit_a": -6749486.876278959,
-   "response_dv": -469717372.7797869,
-   "a_tol": 2.128939779429492e-09,
-   "dilations": {
-    "sigma": [
-     0.022617526415659037,
-     0.04111684818848137
-    ],
-    "bias_per_unit_a": [
-     -11540005.033280727,
-     2831549.437724575
-    ],
-    "response": [
-     -510224010.4068635,
-     68865916.58836867
-    ],
-    "covariance": [
-     [
-      0.0005115525011630343,
-      -0.00046963170365173966
-     ],
-     [
-      -0.00046963170365173966,
-      0.0016905952049546232
-     ]
-    ],
-    "correlation": -0.5050012867585382
-   },
-   "condition": 24.469759542364,
-   "residual": {
-    "model": "flat-additive-power-v1",
-    "power_units": "mK^2"
-   },
-   "seconds": 7.088361103999887,
-   "normalization": {
-    "model": "flat-temperature-variance-v1",
-    "mode_volume": 59637316.87680462,
-    "temperature_mK": 55000.0,
-    "power_scale": 50.72327459414167,
-    "relation": "a = power_scale * x**2"
-   }
-  },
-  {
-   "channel": 32,
-   "role": "dtv",
-   "low_mhz": 578.0,
-   "high_mhz": 584.0,
-   "z_min": 1.4322020547945207,
-   "z_max": 1.4574498269896194,
-   "z_center": 1.44482594089207,
-   "sigma_dv": 0.014518340544752767,
-   "bias_dv_per_unit_a": -23762970.97461967,
-   "response_dv": -1636755309.697437,
-   "a_tol": 6.1096487304804e-10,
-   "dilations": {
-    "sigma": [
-     0.02316872187383429,
-     0.04196833149535416
-    ],
-    "bias_per_unit_a": [
-     -44287552.060563035,
-     17286191.197267063
-    ],
-    "response": [
-     -1911523315.8622963,
-     411886548.2936967
-    ],
-    "covariance": [
-     [
-      0.0005367896732670875,
-      -0.0005028649080028942
-     ],
-     [
-      -0.0005028649080028942,
-      0.0017613408485039359
-     ]
-    ],
-    "correlation": -0.5171631237905012
-   },
-   "condition": 24.74265199644426,
-   "residual": {
-    "model": "flat-additive-power-v1",
-    "power_units": "mK^2"
-   },
-   "seconds": 7.05507300599993,
-   "normalization": {
-    "model": "flat-temperature-variance-v1",
-    "mode_volume": 56400408.13792108,
-    "temperature_mK": 55000.0,
-    "power_scale": 53.63436364862273,
-    "relation": "a = power_scale * x**2"
-   }
-  },
-  {
-   "channel": 33,
-   "role": "dtv",
-   "low_mhz": 584.0,
-   "high_mhz": 590.0,
-   "z_min": 1.4074677966101694,
-   "z_max": 1.4322020547945207,
-   "z_center": 1.419834925702345,
-   "sigma_dv": 0.014683499309843386,
-   "bias_dv_per_unit_a": -35309820.91266953,
-   "response_dv": -2404727930.827692,
-   "a_tol": 4.158474591575964e-10,
-   "dilations": {
-    "sigma": [
-     0.023833380159254243,
-     0.04295145583543665
-    ],
-    "bias_per_unit_a": [
-     -63037940.30862352,
-     20146417.879238445
-    ],
-    "response": [
-     -2644943347.834217,
-     469050873.53562653
-    ],
-    "covariance": [
-     [
-      0.0005680300098155338,
-      -0.0005441253074515148
-     ],
-     [
-      -0.0005441253074515147,
-      0.001844827558383465
-     ]
-    ],
-    "correlation": -0.5315393199370373
-   },
-   "condition": 25.07603400043366,
-   "residual": {
-    "model": "flat-additive-power-v1",
-    "power_units": "mK^2"
-   },
-   "seconds": 7.050999122000121,
-   "normalization": {
-    "model": "flat-temperature-variance-v1",
-    "mode_volume": 53330281.692247935,
-    "temperature_mK": 55000.0,
-    "power_scale": 56.721995534475354,
-    "relation": "a = power_scale * x**2"
-   }
-  },
-  {
-   "channel": 34,
-   "role": "dtv",
-   "low_mhz": 590.0,
-   "high_mhz": 596.0,
-   "z_min": 1.3832315436241611,
-   "z_max": 1.4074677966101694,
-   "z_center": 1.3953496701171653,
-   "sigma_dv": 0.01477751039110557,
-   "bias_dv_per_unit_a": -42832310.99280426,
-   "response_dv": -2898479504.2732353,
-   "a_tol": 3.45008477212172e-10,
-   "dilations": {
-    "sigma": [
-     0.02415761575482424,
-     0.0438389733300958
-    ],
-    "bias_per_unit_a": [
-     -71300607.03241333,
-     14104281.086413903
-    ],
-    "response": [
-     -2951475334.157292,
-     321729274.5478417
-    ],
-    "covariance": [
-     [
-      0.0005835903989577323,
-      -0.0005727109645586705
-     ],
-     [
-      -0.0005727109645586705,
-      0.0019218555826368507
-     ]
-    ],
-    "correlation": -0.5407805383084315
-   },
-   "condition": 25.47355524746911,
-   "residual": {
-    "model": "flat-additive-power-v1",
-    "power_units": "mK^2"
-   },
-   "seconds": 7.030883358999745,
-   "normalization": {
-    "model": "flat-temperature-variance-v1",
-    "mode_volume": 50418397.69197243,
-    "temperature_mK": 55000.0,
-    "power_scale": 59.99794000755478,
-    "relation": "a = power_scale * x**2"
-   }
-  },
-  {
-   "channel": 35,
-   "role": "dtv",
-   "low_mhz": 596.0,
-   "high_mhz": 602.0,
-   "z_min": 1.3594784053156146,
-   "z_max": 1.3832315436241611,
-   "z_center": 1.3713549744698879,
-   "sigma_dv": 0.014763790387548017,
-   "bias_dv_per_unit_a": -49463557.11672966,
-   "response_dv": -3350329137.593819,
-   "a_tol": 2.9847813720122806e-10,
-   "dilations": {
-    "sigma": [
-     0.023859831750531416,
-     0.04444897190138921
-    ],
-    "bias_per_unit_a": [
-     -78126006.6672156,
-     7861341.984242216
-    ],
-    "response": [
-     -3274373745.970591,
-     176862178.08777973
-    ],
-    "covariance": [
-     [
-      0.0005692915711636671,
-      -0.0005727879570695148
-     ],
-     [
-      -0.0005727879570695146,
-      0.0019757111030904878
-     ]
-    ],
-    "correlation": -0.5400883148783246
-   },
-   "condition": 25.921073926354154,
-   "residual": {
-    "model": "flat-additive-power-v1",
-    "power_units": "mK^2"
-   },
-   "seconds": 6.8791336889999,
-   "normalization": {
-    "model": "flat-temperature-variance-v1",
-    "mode_volume": 47657004.82339069,
-    "temperature_mK": 55000.0,
-    "power_scale": 63.47440447023833,
-    "relation": "a = power_scale * x**2"
-   }
-  },
-  {
-   "channel": 36,
-   "role": "dtv",
-   "low_mhz": 602.0,
-   "high_mhz": 608.0,
-   "z_min": 1.3361940789473685,
-   "z_max": 1.3594784053156146,
-   "z_center": 1.3478362421314916,
-   "sigma_dv": 0.014695836303175192,
-   "bias_dv_per_unit_a": -58602447.57737032,
-   "response_dv": -3987690551.8271623,
-   "a_tol": 2.5077171535835433e-10,
-   "dilations": {
-    "sigma": [
-     0.023098665453736685,
-     0.044824874926041786
-    ],
-    "bias_per_unit_a": [
-     -94509369.46701117,
-     13211396.20191137
-    ],
-    "response": [
-     -4091551074.94413,
-     294733587.6276139
-    ],
-    "covariance": [
-     [
-      0.0005335483457436486,
-      -0.0005499385883155967
-     ],
-     [
-      -0.0005499385883155967,
-      0.0020092694121352896
-     ]
-    ],
-    "correlation": -0.5311390337949293
-   },
-   "condition": 26.392958503081683,
-   "residual": {
-    "model": "flat-additive-power-v1",
-    "power_units": "mK^2"
-   },
-   "seconds": 7.001845010000125,
-   "normalization": {
-    "model": "flat-temperature-variance-v1",
-    "mode_volume": 45037506.61459384,
-    "temperature_mK": 55000.0,
-    "power_scale": 67.1662404823225,
-    "relation": "a = power_scale * x**2"
-   }
-  },
-  {
-   "channel": 37,
-   "role": "control",
-   "low_mhz": 608.0,
-   "high_mhz": 614.0,
-   "z_min": 1.3133648208469055,
-   "z_max": 1.3361940789473685,
-   "z_center": 1.324779449897137,
-   "sigma_dv": 0.014668928419055998,
-   "bias_dv_per_unit_a": -70859476.99491496,
-   "response_dv": -4830583050.828947,
-   "a_tol": 2.0701434784945806e-10,
-   "dilations": {
-    "sigma": [
-     0.02235065993381466,
-     0.045206279475882176
-    ],
-    "bias_per_unit_a": [
-     -124157302.0395577,
-     35736173.094370484
-    ],
-    "response": [
-     -5554972533.572407,
-     790513475.311233
-    ],
-    "covariance": [
-     [
-      0.0004995519994770279,
-      -0.0005263046383222948
-     ],
-     [
-      -0.0005263046383222948,
-      0.002043607704051566
-     ]
-    ],
-    "correlation": -0.5208924720693678
-   },
-   "condition": 26.87716278520762,
-   "residual": {
-    "model": "flat-additive-power-v1",
-    "power_units": "mK^2"
-   },
-   "seconds": 6.96394638799984,
-   "normalization": {
-    "model": "flat-temperature-variance-v1",
-    "mode_volume": 42551881.59899689,
-    "temperature_mK": 55000.0,
-    "power_scale": 71.08968831289732,
-    "relation": "a = power_scale * x**2"
-   }
-  }
- ]
+  "channels": [
+    {
+      "channel": 14,
+      "role": "dtv",
+      "low_mhz": 470.0,
+      "high_mhz": 476.0,
+      "z_min": 1.984046218487395,
+      "z_max": 2.022140425531915,
+      "z_center": 2.003093322009655,
+      "sigma_dv": 0.016238064367083027,
+      "bias_dv_per_unit_a": 61064429.63445769,
+      "response_dv": 3760573197.2737083,
+      "a_tol": 2.659169088172428e-10,
+      "dilations": {
+        "sigma": [
+          0.027621958749885316,
+          0.03616478698393582
+        ],
+        "bias_per_unit_a": [
+          114816797.65484457,
+          -46440306.406316034
+        ],
+        "response": [
+          4156721784.088584,
+          -1284130511.4542646
+        ],
+        "covariance": [
+          [
+            0.0007629726051803659,
+            -0.0004966774072022833
+          ],
+          [
+            -0.0004966774072022832,
+            0.0013078918175934537
+          ]
+        ],
+        "correlation": -0.4972033218936221
+      },
+      "condition": 9.079877358138159,
+      "normalization": {
+        "model": "flat-temperature-variance-v1",
+        "mode_volume": 84012785.39062855,
+        "temperature_mK": 55000.0,
+        "power_scale": 36.0064243309499,
+        "relation": "a = power_scale * x**2"
+      },
+      "damping": {
+        "mode": "survey",
+        "prior_information": 19.944622319232213,
+        "survey_information": 20.308034769500374,
+        "channel_information": 0.3634124502681608,
+        "prior_sigma": 0.22391701275745043
+      },
+      "damping_prior_information": 19.944622319232213,
+      "residual": {
+        "model": "flat-additive-power-v1",
+        "power_units": "mK^2"
+      },
+      "seconds": 24.329319393999867
+    },
+    {
+      "channel": 15,
+      "role": "dtv",
+      "low_mhz": 476.0,
+      "high_mhz": 482.0,
+      "z_min": 1.9469004149377591,
+      "z_max": 1.984046218487395,
+      "z_center": 1.965473316712577,
+      "sigma_dv": 0.01644391492670232,
+      "bias_dv_per_unit_a": 33828256.77965612,
+      "response_dv": 2057189965.4336193,
+      "a_tol": 4.860999794879019e-10,
+      "dilations": {
+        "sigma": [
+          0.028352900020131425,
+          0.0366219229866517
+        ],
+        "bias_per_unit_a": [
+          61083933.00752983,
+          -20683095.676091313
+        ],
+        "response": [
+          2154415702.244158,
+          -564773610.7038968
+        ],
+        "covariance": [
+          [
+            0.0008038869395515685,
+            -0.0005307729895992279
+          ],
+          [
+            -0.000530772989599228,
+            0.0013411652432402479
+          ]
+        ],
+        "correlation": -0.5111756790415648
+      },
+      "condition": 9.130584373422682,
+      "normalization": {
+        "model": "flat-temperature-variance-v1",
+        "mode_volume": 83925423.0049811,
+        "temperature_mK": 55000.0,
+        "power_scale": 36.04390531127215,
+        "relation": "a = power_scale * x**2"
+      },
+      "damping": {
+        "mode": "survey",
+        "prior_information": 19.937073388186796,
+        "survey_information": 20.308034769500374,
+        "channel_information": 0.37096138131357614,
+        "prior_sigma": 0.22395940047606022
+      },
+      "damping_prior_information": 19.937073388186796,
+      "residual": {
+        "model": "flat-additive-power-v1",
+        "power_units": "mK^2"
+      },
+      "seconds": 23.963570565000055
+    },
+    {
+      "channel": 16,
+      "role": "dtv",
+      "low_mhz": 482.0,
+      "high_mhz": 488.0,
+      "z_min": 1.910668032786885,
+      "z_max": 1.9469004149377591,
+      "z_center": 1.928784223862322,
+      "sigma_dv": 0.016575737055399286,
+      "bias_dv_per_unit_a": 4496344.686816604,
+      "response_dv": 271260618.5648915,
+      "a_tol": 3.6864916304125362e-09,
+      "dilations": {
+        "sigma": [
+          0.028896114825406993,
+          0.037064278734666944
+        ],
+        "bias_per_unit_a": [
+          1099140.2950794725,
+          11290753.470290868
+        ],
+        "response": [
+          38037649.75743556,
+          304626283.19623566
+        ],
+        "covariance": [
+          [
+            0.0008349854520031057,
+            -0.0005602267589414684
+          ],
+          [
+            -0.0005602267589414685,
+            0.0013737607581210845
+          ]
+        ],
+        "correlation": -0.5230808745759145
+      },
+      "condition": 9.381486817434025,
+      "normalization": {
+        "model": "flat-temperature-variance-v1",
+        "mode_volume": 83754401.73759118,
+        "temperature_mK": 55000.0,
+        "power_scale": 36.11750471906601,
+        "relation": "a = power_scale * x**2"
+      },
+      "damping": {
+        "mode": "survey",
+        "prior_information": 19.929785973991507,
+        "survey_information": 20.308034769500374,
+        "channel_information": 0.3782487955088656,
+        "prior_sigma": 0.22400034260531426
+      },
+      "damping_prior_information": 19.929785973991507,
+      "residual": {
+        "model": "flat-additive-power-v1",
+        "power_units": "mK^2"
+      },
+      "seconds": 24.701444310999932
+    },
+    {
+      "channel": 17,
+      "role": "dtv",
+      "low_mhz": 488.0,
+      "high_mhz": 494.0,
+      "z_min": 1.8753157894736843,
+      "z_max": 1.910668032786885,
+      "z_center": 1.8929919111302846,
+      "sigma_dv": 0.016505889269226474,
+      "bias_dv_per_unit_a": -20295095.084815502,
+      "response_dv": -1229566899.0493963,
+      "a_tol": 8.132945029449969e-10,
+      "dilations": {
+        "sigma": [
+          0.028884456747669155,
+          0.03736286841249508
+        ],
+        "bias_per_unit_a": [
+          -50685269.493312195,
+          40485253.73217787
+        ],
+        "response": [
+          -1754759313.4983323,
+          1083569207.9422517
+        ],
+        "covariance": [
+          [
+            0.0008343118416079702,
+            -0.000570307969332403
+          ],
+          [
+            -0.000570307969332403,
+            0.0013959839360094225
+          ]
+        ],
+        "correlation": -0.5284513675436324
+      },
+      "condition": 9.698440511387119,
+      "normalization": {
+        "model": "flat-temperature-variance-v1",
+        "mode_volume": 83492905.96214275,
+        "temperature_mK": 55000.0,
+        "power_scale": 36.23062301091295,
+        "relation": "a = power_scale * x**2"
+      },
+      "damping": {
+        "mode": "survey",
+        "prior_information": 19.9228289665854,
+        "survey_information": 20.308034769500374,
+        "channel_information": 0.3852058029149754,
+        "prior_sigma": 0.22403944940143816
+      },
+      "damping_prior_information": 19.9228289665854,
+      "residual": {
+        "model": "flat-additive-power-v1",
+        "power_units": "mK^2"
+      },
+      "seconds": 25.395607561999896
+    },
+    {
+      "channel": 18,
+      "role": "dtv",
+      "low_mhz": 494.0,
+      "high_mhz": 500.0,
+      "z_min": 1.8408120000000001,
+      "z_max": 1.8753157894736843,
+      "z_center": 1.8580638947368422,
+      "sigma_dv": 0.01622439462925647,
+      "bias_dv_per_unit_a": -33974267.175040334,
+      "response_dv": -2094023718.689423,
+      "a_tol": 4.775495096234466e-10,
+      "dilations": {
+        "sigma": [
+          0.028261580354229265,
+          0.03748193586228516
+        ],
+        "bias_per_unit_a": [
+          -79224701.9524264,
+          56526602.37973179
+        ],
+        "response": [
+          -2803265102.63856,
+          1508102532.041565
+        ],
+        "covariance": [
+          [
+            0.0007987169241185576,
+            -0.0005576710956715183
+          ],
+          [
+            -0.0005576710956715184,
+            0.0014048955159844585
+          ]
+        ],
+        "correlation": -0.5264530896271951
+      },
+      "condition": 9.891573656790126,
+      "normalization": {
+        "model": "flat-temperature-variance-v1",
+        "mode_volume": 83132955.22253093,
+        "temperature_mK": 55000.0,
+        "power_scale": 36.38749509027625,
+        "relation": "a = power_scale * x**2"
+      },
+      "damping": {
+        "mode": "survey",
+        "prior_information": 19.916147435417194,
+        "survey_information": 20.308034769500374,
+        "channel_information": 0.391887334083179,
+        "prior_sigma": 0.22407702697615722
+      },
+      "damping_prior_information": 19.916147435417194,
+      "residual": {
+        "model": "flat-additive-power-v1",
+        "power_units": "mK^2"
+      },
+      "seconds": 24.043503409000095
+    },
+    {
+      "channel": 19,
+      "role": "dtv",
+      "low_mhz": 500.0,
+      "high_mhz": 506.0,
+      "z_min": 1.8071264822134387,
+      "z_max": 1.8408120000000001,
+      "z_center": 1.8239692411067194,
+      "sigma_dv": 0.015835283104094974,
+      "bias_dv_per_unit_a": -34096114.62301136,
+      "response_dv": -2153173669.1334662,
+      "a_tol": 4.644307211886187e-10,
+      "dilations": {
+        "sigma": [
+          0.02729380424996142,
+          0.03750341718263102
+        ],
+        "bias_per_unit_a": [
+          -78066836.37453812,
+          53845328.880042166
+        ],
+        "response": [
+          -2860240209.081461,
+          1435744604.760432
+        ],
+        "covariance": [
+          [
+            0.0007449517504352121,
+            -0.0005323768958084473
+          ],
+          [
+            -0.0005323768958084473,
+            0.0014065063003744634
+          ]
+        ],
+        "correlation": -0.5200969251268912
+      },
+      "condition": 9.851295011429803,
+      "normalization": {
+        "model": "flat-temperature-variance-v1",
+        "mode_volume": 82665280.0781259,
+        "temperature_mK": 55000.0,
+        "power_scale": 36.59335572493205,
+        "relation": "a = power_scale * x**2"
+      },
+      "damping": {
+        "mode": "survey",
+        "prior_information": 19.909633593829046,
+        "survey_information": 20.308034769500374,
+        "channel_information": 0.39840117567132904,
+        "prior_sigma": 0.22411367965701326
+      },
+      "damping_prior_information": 19.909633593829046,
+      "residual": {
+        "model": "flat-additive-power-v1",
+        "power_units": "mK^2"
+      },
+      "seconds": 23.781434322999985
+    },
+    {
+      "channel": 20,
+      "role": "dtv",
+      "low_mhz": 506.0,
+      "high_mhz": 512.0,
+      "z_min": 1.77423046875,
+      "z_max": 1.8071264822134387,
+      "z_center": 1.7906784754817193,
+      "sigma_dv": 0.015459060588662749,
+      "bias_dv_per_unit_a": -23003143.815457314,
+      "response_dv": -1488003988.568826,
+      "a_tol": 6.720412093530797e-10,
+      "dilations": {
+        "sigma": [
+          0.02632057880592305,
+          0.03753993427850828
+        ],
+        "bias_per_unit_a": [
+          -51389157.4134711,
+          33768883.38057026
+        ],
+        "response": [
+          -1952432649.4638767,
+          899545618.0087945
+        ],
+        "covariance": [
+          [
+            0.0006927728686788057,
+            -0.0005073737879486078
+          ],
+          [
+            -0.0005073737879486077,
+            0.001409246665634721
+          ]
+        ],
+        "correlation": -0.5134983866521788
+      },
+      "condition": 9.599250352230424,
+      "normalization": {
+        "model": "flat-temperature-variance-v1",
+        "mode_volume": 82077189.87686923,
+        "temperature_mK": 55000.0,
+        "power_scale": 36.85555030012665,
+        "relation": "a = power_scale * x**2"
+      },
+      "damping": {
+        "mode": "survey",
+        "prior_information": 19.90319558365171,
+        "survey_information": 20.308034769500374,
+        "channel_information": 0.4048391858486664,
+        "prior_sigma": 0.2241499233216384
+      },
+      "damping_prior_information": 19.90319558365171,
+      "residual": {
+        "model": "flat-additive-power-v1",
+        "power_units": "mK^2"
+      },
+      "seconds": 22.72945468099988
+    },
+    {
+      "channel": 21,
+      "role": "dtv",
+      "low_mhz": 512.0,
+      "high_mhz": 518.0,
+      "z_min": 1.742096525096525,
+      "z_max": 1.77423046875,
+      "z_center": 1.7581634969232625,
+      "sigma_dv": 0.015159167996371202,
+      "bias_dv_per_unit_a": -4460949.368716377,
+      "response_dv": -294274024.1274612,
+      "a_tol": 3.3981932417074714e-09,
+      "dilations": {
+        "sigma": [
+          0.02553750245371369,
+          0.03765627065695451
+        ],
+        "bias_per_unit_a": [
+          -6773020.566140081,
+          163193.02613103
+        ],
+        "response": [
+          -265218596.78392872,
+          4333754.333181447
+        ],
+        "covariance": [
+          [
+            0.0006521640315734326,
+            -0.000489611869250925
+          ],
+          [
+            -0.000489611869250925,
+            0.0014179947197898134
+          ]
+        ],
+        "correlation": -0.5091388172041382
+      },
+      "condition": 9.209590762000778,
+      "normalization": {
+        "model": "flat-temperature-variance-v1",
+        "mode_volume": 81357544.75677192,
+        "temperature_mK": 55000.0,
+        "power_scale": 37.181554692236574,
+        "relation": "a = power_scale * x**2"
+      },
+      "damping": {
+        "mode": "survey",
+        "prior_information": 19.89689910601229,
+        "survey_information": 20.308034769500374,
+        "channel_information": 0.4111356634880834,
+        "prior_sigma": 0.22418538722313763
+      },
+      "damping_prior_information": 19.89689910601229,
+      "residual": {
+        "model": "flat-additive-power-v1",
+        "power_units": "mK^2"
+      },
+      "seconds": 22.850825148000013
+    },
+    {
+      "channel": 22,
+      "role": "dtv",
+      "low_mhz": 518.0,
+      "high_mhz": 524.0,
+      "z_min": 1.7106984732824428,
+      "z_max": 1.742096525096525,
+      "z_center": 1.726397499189484,
+      "sigma_dv": 0.014945473994625265,
+      "bias_dv_per_unit_a": 17526988.144316334,
+      "response_dv": 1172728824.1657267,
+      "a_tol": 8.527120502145029e-10,
+      "dilations": {
+        "sigma": [
+          0.024985145557846495,
+          0.03786263327807789
+        ],
+        "bias_per_unit_a": [
+          47184124.85410386,
+          -41787285.27525872
+        ],
+        "response": [
+          1888487091.0542228,
+          -1103655019.6695688
+        ],
+        "covariance": [
+          [
+            0.0006242574985467765,
+            -0.0004800760641552841
+          ],
+          [
+            -0.0004800760641552841,
+            0.001433578998750211
+          ]
+        ],
+        "correlation": -0.5074781573722394
+      },
+      "condition": 8.764522973887773,
+      "normalization": {
+        "model": "flat-temperature-variance-v1",
+        "mode_volume": 80489848.208666,
+        "temperature_mK": 55000.0,
+        "power_scale": 37.58237923567498,
+        "relation": "a = power_scale * x**2"
+      },
+      "damping": {
+        "mode": "survey",
+        "prior_information": 19.890832128696285,
+        "survey_information": 20.308034769500374,
+        "channel_information": 0.41720264080408853,
+        "prior_sigma": 0.22421957442937082
+      },
+      "damping_prior_information": 19.890832128696285,
+      "residual": {
+        "model": "flat-additive-power-v1",
+        "power_units": "mK^2"
+      },
+      "seconds": 21.183092013000078
+    },
+    {
+      "channel": 23,
+      "role": "dtv",
+      "low_mhz": 524.0,
+      "high_mhz": 530.0,
+      "z_min": 1.680011320754717,
+      "z_max": 1.7106984732824428,
+      "z_center": 1.6953548970185799,
+      "sigma_dv": 0.014806279005992132,
+      "bias_dv_per_unit_a": 39842435.35810259,
+      "response_dv": 2690914803.238428,
+      "a_tol": 3.7162083273559333e-10,
+      "dilations": {
+        "sigma": [
+          0.024635754510606882,
+          0.03814801685292171
+        ],
+        "bias_per_unit_a": [
+          103483832.58294535,
+          -87440359.09158291
+        ],
+        "response": [
+          4200554626.3415866,
+          -2292133806.816381
+        ],
+        "covariance": [
+          [
+            0.0006069204003068874,
+            -0.0004774799272521995
+          ],
+          [
+            -0.0004774799272521995,
+            0.001455271189810799
+          ]
+        ],
+        "correlation": -0.5080626690509745
+      },
+      "condition": 8.339082863402801,
+      "normalization": {
+        "model": "flat-temperature-variance-v1",
+        "mode_volume": 79453449.70659147,
+        "temperature_mK": 55000.0,
+        "power_scale": 38.072607434552275,
+        "relation": "a = power_scale * x**2"
+      },
+      "damping": {
+        "mode": "survey",
+        "prior_information": 19.88510095417401,
+        "survey_information": 20.308034769500374,
+        "channel_information": 0.4229338153263642,
+        "prior_sigma": 0.2242518837683268
+      },
+      "damping_prior_information": 19.88510095417401,
+      "residual": {
+        "model": "flat-additive-power-v1",
+        "power_units": "mK^2"
+      },
+      "seconds": 22.148635180000156
+    },
+    {
+      "channel": 24,
+      "role": "dtv",
+      "low_mhz": 530.0,
+      "high_mhz": 536.0,
+      "z_min": 1.6500111940298505,
+      "z_max": 1.680011320754717,
+      "z_center": 1.6650112573922837,
+      "sigma_dv": 0.01471252730234278,
+      "bias_dv_per_unit_a": 57538506.75083855,
+      "response_dv": 3910851315.2377486,
+      "a_tol": 2.556988029955846e-10,
+      "dilations": {
+        "sigma": [
+          0.024395243188445895,
+          0.03847915318144698
+        ],
+        "bias_per_unit_a": [
+          149978185.1408223,
+          -127340850.02912892
+        ],
+        "response": [
+          6147845462.424213,
+          -3309346477.264144
+        ],
+        "covariance": [
+          [
+            0.0005951278902234158,
+            -0.00047825766346382213
+          ],
+          [
+            -0.0004782576634638222,
+            0.0014806452295612611
+          ]
+        ],
+        "correlation": -0.509484856685181
+      },
+      "condition": 8.011085013804934,
+      "normalization": {
+        "model": "flat-temperature-variance-v1",
+        "mode_volume": 78224696.38705514,
+        "temperature_mK": 55000.0,
+        "power_scale": 38.670651849287154,
+        "relation": "a = power_scale * x**2"
+      },
+      "damping": {
+        "mode": "survey",
+        "prior_information": 19.879888400851627,
+        "survey_information": 20.308034769500374,
+        "channel_information": 0.42814636864874744,
+        "prior_sigma": 0.22428128152611476
+      },
+      "damping_prior_information": 19.879888400851627,
+      "residual": {
+        "model": "flat-additive-power-v1",
+        "power_units": "mK^2"
+      },
+      "seconds": 21.00469090899992
+    },
+    {
+      "channel": 25,
+      "role": "dtv",
+      "low_mhz": 536.0,
+      "high_mhz": 542.0,
+      "z_min": 1.6206752767527672,
+      "z_max": 1.6500111940298505,
+      "z_center": 1.6353432353913089,
+      "sigma_dv": 0.014639735419493606,
+      "bias_dv_per_unit_a": 67216825.10173866,
+      "response_dv": 4591396167.736461,
+      "a_tol": 2.1779867462253772e-10,
+      "dilations": {
+        "sigma": [
+          0.02418239058036851,
+          0.03882766969123602
+        ],
+        "bias_per_unit_a": [
+          177586897.73237395,
+          -153523320.1595319
+        ],
+        "response": [
+          7343645250.5461,
+          -3953966884.450559
+        ],
+        "covariance": [
+          [
+            0.0005847880141814956,
+            -0.0004794608280006825
+          ],
+          [
+            -0.0004794608280006826,
+            0.0015075879336517283
+          ]
+        ],
+        "correlation": -0.5106373448990922
+      },
+      "condition": 7.812183564842544,
+      "normalization": {
+        "model": "flat-temperature-variance-v1",
+        "mode_volume": 76766560.07757246,
+        "temperature_mK": 55000.0,
+        "power_scale": 39.405178464988445,
+        "relation": "a = power_scale * x**2"
+      },
+      "damping": {
+        "mode": "survey",
+        "prior_information": 19.87525293316967,
+        "survey_information": 20.308034769500374,
+        "channel_information": 0.4327818363307061,
+        "prior_sigma": 0.2243074343510354
+      },
+      "damping_prior_information": 19.87525293316967,
+      "residual": {
+        "model": "flat-additive-power-v1",
+        "power_units": "mK^2"
+      },
+      "seconds": 20.884806317000084
+    },
+    {
+      "channel": 26,
+      "role": "dtv",
+      "low_mhz": 542.0,
+      "high_mhz": 548.0,
+      "z_min": 1.5919817518248176,
+      "z_max": 1.6206752767527672,
+      "z_center": 1.6063285142887924,
+      "sigma_dv": 0.014571244912590113,
+      "bias_dv_per_unit_a": 66213821.30447425,
+      "response_dv": 4544143050.348634,
+      "a_tol": 2.200634946831787e-10,
+      "dilations": {
+        "sigma": [
+          0.023939275310933365,
+          0.03917559767955262
+        ],
+        "bias_per_unit_a": [
+          178484008.76191768,
+          -158326553.6104126
+        ],
+        "response": [
+          7455698071.211112,
+          -4041458535.118912
+        ],
+        "covariance": [
+          [
+            0.0005730889024126637,
+            -0.0004790481146191684
+          ],
+          [
+            -0.0004790481146191685,
+            0.0015347274535501686
+          ]
+        ],
+        "correlation": -0.5108019011232448
+      },
+      "condition": 7.719871265417519,
+      "normalization": {
+        "model": "flat-temperature-variance-v1",
+        "mode_volume": 75031530.0949121,
+        "temperature_mK": 55000.0,
+        "power_scale": 40.316384274364225,
+        "relation": "a = power_scale * x**2"
+      },
+      "damping": {
+        "mode": "survey",
+        "prior_information": 19.87130342128925,
+        "survey_information": 20.308034769500374,
+        "channel_information": 0.4367313482111228,
+        "prior_sigma": 0.22432972430461878
+      },
+      "damping_prior_information": 19.87130342128925,
+      "residual": {
+        "model": "flat-additive-power-v1",
+        "power_units": "mK^2"
+      },
+      "seconds": 20.769635677999986
+    },
+    {
+      "channel": 27,
+      "role": "dtv",
+      "low_mhz": 548.0,
+      "high_mhz": 554.0,
+      "z_min": 1.5639097472924188,
+      "z_max": 1.5919817518248176,
+      "z_center": 1.5779457495586182,
+      "sigma_dv": 0.014490639228296473,
+      "bias_dv_per_unit_a": 54479680.5871768,
+      "response_dv": 3759646467.5479646,
+      "a_tol": 2.6598245569940475e-10,
+      "dilations": {
+        "sigma": [
+          0.023601112371869643,
+          0.03949887214758856
+        ],
+        "bias_per_unit_a": [
+          151076432.38417247,
+          -138713823.0068145
+        ],
+        "response": [
+          6401242026.381845,
+          -3511842629.0377793
+        ],
+        "covariance": [
+          [
+            0.0005570125051896183,
+            -0.0004746008236220546
+          ],
+          [
+            -0.0004746008236220546,
+            0.001560160900931547
+          ]
+        ],
+        "correlation": -0.5091096393299267
+      },
+      "condition": 7.671349381856967,
+      "normalization": {
+        "model": "flat-temperature-variance-v1",
+        "mode_volume": 72934496.99147566,
+        "temperature_mK": 55000.0,
+        "power_scale": 41.47557225702882,
+        "relation": "a = power_scale * x**2"
+      },
+      "damping": {
+        "mode": "survey",
+        "prior_information": 19.868056761321643,
+        "survey_information": 20.308034769500374,
+        "channel_information": 0.43997800817873034,
+        "prior_sigma": 0.22434805253351014
+      },
+      "damping_prior_information": 19.868056761321643,
+      "residual": {
+        "model": "flat-additive-power-v1",
+        "power_units": "mK^2"
+      },
+      "seconds": 21.393517658000064
+    },
+    {
+      "channel": 28,
+      "role": "dtv",
+      "low_mhz": 554.0,
+      "high_mhz": 560.0,
+      "z_min": 1.5364392857142857,
+      "z_max": 1.5639097472924188,
+      "z_center": 1.5501745165033523,
+      "sigma_dv": 0.014395375808387196,
+      "bias_dv_per_unit_a": 34935724.835608095,
+      "response_dv": 2426871330.1151505,
+      "a_tol": 4.120531597991855e-10,
+      "dilations": {
+        "sigma": [
+          0.023146103271542588,
+          0.039786414082341785
+        ],
+        "bias_per_unit_a": [
+          101590714.02576622,
+          -98374253.54470816
+        ],
+        "response": [
+          4389106573.747506,
+          -2472558932.8335357
+        ],
+        "covariance": [
+          [
+            0.0005357420966569145,
+            -0.0004652213825442323
+          ],
+          [
+            -0.0004652213825442323,
+            0.0015829587455315648
+          ]
+        ],
+        "correlation": -0.505180970398586
+      },
+      "condition": 7.60907554521158,
+      "normalization": {
+        "model": "flat-temperature-variance-v1",
+        "mode_volume": 70292241.51203707,
+        "temperature_mK": 55000.0,
+        "power_scale": 43.034621388222334,
+        "relation": "a = power_scale * x**2"
+      },
+      "damping": {
+        "mode": "survey",
+        "prior_information": 19.865545036681276,
+        "survey_information": 20.308034769500374,
+        "channel_information": 0.44248973281909687,
+        "prior_sigma": 0.22436223494632418
+      },
+      "damping_prior_information": 19.865545036681276,
+      "residual": {
+        "model": "flat-additive-power-v1",
+        "power_units": "mK^2"
+      },
+      "seconds": 20.63162804500007
+    },
+    {
+      "channel": 29,
+      "role": "dtv",
+      "low_mhz": 560.0,
+      "high_mhz": 566.0,
+      "z_min": 1.5095512367491164,
+      "z_max": 1.5364392857142857,
+      "z_center": 1.522995261231701,
+      "sigma_dv": 0.014315657858892567,
+      "bias_dv_per_unit_a": 11990591.626853995,
+      "response_dv": 837585792.0777079,
+      "a_tol": 1.1939075488845256e-09,
+      "dilations": {
+        "sigma": [
+          0.022690200470158205,
+          0.040086747706560094
+        ],
+        "bias_per_unit_a": [
+          40566858.095880374,
+          -45161941.31119876
+        ],
+        "response": [
+          1787858073.32259,
+          -1126605272.1909423
+        ],
+        "covariance": [
+          [
+            0.0005148451973759677,
+            -0.0004554713979493548
+          ],
+          [
+            -0.0004554713979493548,
+            0.0016069473416894012
+          ]
+        ],
+        "correlation": -0.5007511487368476
+      },
+      "condition": 7.509429973468154,
+      "normalization": {
+        "model": "flat-temperature-variance-v1",
+        "mode_volume": 66661224.04451925,
+        "temperature_mK": 55000.0,
+        "power_scale": 45.37870468714727,
+        "relation": "a = power_scale * x**2"
+      },
+      "damping": {
+        "mode": "survey",
+        "prior_information": 19.863877953037488,
+        "survey_information": 20.308034769500374,
+        "channel_information": 0.4441568164628862,
+        "prior_sigma": 0.22437164959249023
+      },
+      "damping_prior_information": 19.863877953037488,
+      "residual": {
+        "model": "flat-additive-power-v1",
+        "power_units": "mK^2"
+      },
+      "seconds": 22.51591959099983
+    },
+    {
+      "channel": 30,
+      "role": "dtv",
+      "low_mhz": 566.0,
+      "high_mhz": 572.0,
+      "z_min": 1.4832272727272726,
+      "z_max": 1.5095512367491164,
+      "z_center": 1.4963892547381945,
+      "sigma_dv": 0.014296731118389801,
+      "bias_dv_per_unit_a": -10409628.058017474,
+      "response_dv": -728112459.541722,
+      "a_tol": 1.3734142121800875e-09,
+      "dilations": {
+        "sigma": [
+          0.022452504959540192,
+          0.04049734491977572
+        ],
+        "bias_per_unit_a": [
+          -21908653.865536604,
+          12588423.557020787
+        ],
+        "response": [
+          -975777709.6594069,
+          310845651.2879587
+        ],
+        "covariance": [
+          [
+            0.0005041149789581768,
+            -0.0004542315438350434
+          ],
+          [
+            -0.0004542315438350434,
+            0.0016400349455512843
+          ]
+        ],
+        "correlation": -0.49955802303784863
+      },
+      "condition": 7.381111937689721,
+      "normalization": {
+        "model": "flat-temperature-variance-v1",
+        "mode_volume": 63053800.34817948,
+        "temperature_mK": 55000.0,
+        "power_scale": 47.97490370598002,
+        "relation": "a = power_scale * x**2"
+      },
+      "damping": {
+        "mode": "survey",
+        "prior_information": 19.863032428067328,
+        "survey_information": 20.308034769500374,
+        "channel_information": 0.44500234143304596,
+        "prior_sigma": 0.2243764250419125
+      },
+      "damping_prior_information": 19.863032428067328,
+      "residual": {
+        "model": "flat-additive-power-v1",
+        "power_units": "mK^2"
+      },
+      "seconds": 18.73284337600012
+    },
+    {
+      "channel": 31,
+      "role": "dtv",
+      "low_mhz": 572.0,
+      "high_mhz": 578.0,
+      "z_min": 1.4574498269896194,
+      "z_max": 1.4832272727272726,
+      "z_center": 1.470338549858446,
+      "sigma_dv": 0.01436807742570823,
+      "bias_dv_per_unit_a": -30272816.844167676,
+      "response_dv": -2106949729.4051135,
+      "a_tol": 4.746197719118552e-10,
+      "dilations": {
+        "sigma": [
+          0.02261116646175855,
+          0.04111353824627343
+        ],
+        "bias_per_unit_a": [
+          -80236646.55750367,
+          69654842.5825043
+        ],
+        "response": [
+          -3548540792.5860443,
+          1694206958.4297547
+        ],
+        "covariance": [
+          [
+            0.0005112648487613547,
+            -0.00046935189549322223
+          ],
+          [
+            -0.00046935189549322234,
+            0.0016903230271277884
+          ]
+        ],
+        "correlation": -0.5048830083691059
+      },
+      "condition": 7.2442659423271065,
+      "normalization": {
+        "model": "flat-temperature-variance-v1",
+        "mode_volume": 59637316.87680462,
+        "temperature_mK": 55000.0,
+        "power_scale": 50.72327459414167,
+        "relation": "a = power_scale * x**2"
+      },
+      "damping": {
+        "mode": "survey",
+        "prior_information": 19.86317401188528,
+        "survey_information": 20.308034769500374,
+        "channel_information": 0.44486075761509225,
+        "prior_sigma": 0.2243756253679151
+      },
+      "damping_prior_information": 19.86317401188528,
+      "residual": {
+        "model": "flat-additive-power-v1",
+        "power_units": "mK^2"
+      },
+      "seconds": 17.88734191200001
+    },
+    {
+      "channel": 32,
+      "role": "dtv",
+      "low_mhz": 578.0,
+      "high_mhz": 584.0,
+      "z_min": 1.4322020547945207,
+      "z_max": 1.4574498269896194,
+      "z_center": 1.44482594089207,
+      "sigma_dv": 0.014517257277702289,
+      "bias_dv_per_unit_a": -46453562.33124384,
+      "response_dv": -3199885587.38254,
+      "a_tol": 3.1251117350667073e-10,
+      "dilations": {
+        "sigma": [
+          0.023158870666101793,
+          0.041960338098245155
+        ],
+        "bias_per_unit_a": [
+          -130720090.16486391,
+          122079493.33599629
+        ],
+        "response": [
+          -5644493293.716698,
+          2909402041.7605224
+        ],
+        "covariance": [
+          [
+            0.0005363332905292302,
+            -0.0005023115764082411
+          ],
+          [
+            -0.0005023115764082409,
+            0.001760669973319044
+          ]
+        ],
+        "correlation": -0.5169122577497488
+      },
+      "condition": 7.116603829982849,
+      "normalization": {
+        "model": "flat-temperature-variance-v1",
+        "mode_volume": 56400408.13792108,
+        "temperature_mK": 55000.0,
+        "power_scale": 53.63436364862273,
+        "relation": "a = power_scale * x**2"
+      },
+      "damping": {
+        "mode": "survey",
+        "prior_information": 19.864337203813115,
+        "survey_information": 20.308034769500374,
+        "channel_information": 0.4436975656872604,
+        "prior_sigma": 0.22436905591295725
+      },
+      "damping_prior_information": 19.864337203813115,
+      "residual": {
+        "model": "flat-additive-power-v1",
+        "power_units": "mK^2"
+      },
+      "seconds": 17.553714203000027
+    },
+    {
+      "channel": 33,
+      "role": "dtv",
+      "low_mhz": 584.0,
+      "high_mhz": 590.0,
+      "z_min": 1.4074677966101694,
+      "z_max": 1.4322020547945207,
+      "z_center": 1.419834925702345,
+      "sigma_dv": 0.014682400435060241,
+      "bias_dv_per_unit_a": -58229418.17544402,
+      "response_dv": -3965933120.6086335,
+      "a_tol": 2.5214746935685457e-10,
+      "dilations": {
+        "sigma": [
+          0.023818487994022756,
+          0.04293616764417445
+        ],
+        "bias_per_unit_a": [
+          -170518547.51665017,
+          166348840.50696826
+        ],
+        "response": [
+          -7159083631.145762,
+          3874329024.5546255
+        ],
+        "covariance": [
+          [
+            0.0005673203703214061,
+            -0.0005431600076087907
+          ],
+          [
+            -0.0005431600076087907,
+            0.001843514491968653
+          ]
+        ],
+        "correlation": -0.5311171422842444
+      },
+      "condition": 7.009941079486579,
+      "normalization": {
+        "model": "flat-temperature-variance-v1",
+        "mode_volume": 53330281.692247935,
+        "temperature_mK": 55000.0,
+        "power_scale": 56.721995534475354,
+        "relation": "a = power_scale * x**2"
+      },
+      "damping": {
+        "mode": "survey",
+        "prior_information": 19.866591611851995,
+        "survey_information": 20.308034769500374,
+        "channel_information": 0.44144315764837994,
+        "prior_sigma": 0.22435632514957865
+      },
+      "damping_prior_information": 19.866591611851995,
+      "residual": {
+        "model": "flat-additive-power-v1",
+        "power_units": "mK^2"
+      },
+      "seconds": 17.349294725000163
+    },
+    {
+      "channel": 34,
+      "role": "dtv",
+      "low_mhz": 590.0,
+      "high_mhz": 596.0,
+      "z_min": 1.3832315436241611,
+      "z_max": 1.4074677966101694,
+      "z_center": 1.3953496701171653,
+      "sigma_dv": 0.014776476369574033,
+      "bias_dv_per_unit_a": -65037745.41656667,
+      "response_dv": -4401438055.319107,
+      "a_tol": 2.271984718247953e-10,
+      "dilations": {
+        "sigma": [
+          0.024137227122070722,
+          0.043814649263936876
+        ],
+        "bias_per_unit_a": [
+          -197347131.76757273,
+          199581027.28544542
+        ],
+        "response": [
+          -8176048175.273681,
+          4555120961.557424
+        ],
+        "covariance": [
+          [
+            0.0005826057331424265,
+            -0.0005712620343965729
+          ],
+          [
+            -0.0005712620343965729,
+            0.0019197234901218042
+          ]
+        ],
+        "correlation": -0.5401677425403459
+      },
+      "condition": 6.9314529897074095,
+      "normalization": {
+        "model": "flat-temperature-variance-v1",
+        "mode_volume": 50418397.69197243,
+        "temperature_mK": 55000.0,
+        "power_scale": 59.99794000755478,
+        "relation": "a = power_scale * x**2"
+      },
+      "damping": {
+        "mode": "survey",
+        "prior_information": 19.86992125379561,
+        "survey_information": 20.308034769500374,
+        "channel_information": 0.4381135157047651,
+        "prior_sigma": 0.22433752644577956
+      },
+      "damping_prior_information": 19.86992125379561,
+      "residual": {
+        "model": "flat-additive-power-v1",
+        "power_units": "mK^2"
+      },
+      "seconds": 17.72997947099998
+    },
+    {
+      "channel": 35,
+      "role": "dtv",
+      "low_mhz": 596.0,
+      "high_mhz": 602.0,
+      "z_min": 1.3594784053156146,
+      "z_max": 1.3832315436241611,
+      "z_center": 1.3713549744698879,
+      "sigma_dv": 0.0147631361610511,
+      "bias_dv_per_unit_a": -67010366.16545671,
+      "response_dv": -4539033267.351897,
+      "a_tol": 2.2031122952826622e-10,
+      "dilations": {
+        "sigma": [
+          0.023836617482632064,
+          0.0444169256708581
+        ],
+        "bias_per_unit_a": [
+          -210971089.4866449,
+          220911080.47691965
+        ],
+        "response": [
+          -8850714227.400911,
+          4973578813.489543
+        ],
+        "covariance": [
+          [
+            0.0005681843330133205,
+            -0.0005710122285790511
+          ],
+          [
+            -0.0005710122285790511,
+            0.0019728632860505336
+          ]
+        ],
+        "correlation": -0.5393271536449895
+      },
+      "condition": 6.877601251989536,
+      "normalization": {
+        "model": "flat-temperature-variance-v1",
+        "mode_volume": 47657004.82339069,
+        "temperature_mK": 55000.0,
+        "power_scale": 63.47440447023833,
+        "relation": "a = power_scale * x**2"
+      },
+      "damping": {
+        "mode": "survey",
+        "prior_information": 19.87431056749207,
+        "survey_information": 20.308034769500374,
+        "channel_information": 0.43372420200830364,
+        "prior_sigma": 0.2243127521989425
+      },
+      "damping_prior_information": 19.87431056749207,
+      "residual": {
+        "model": "flat-additive-power-v1",
+        "power_units": "mK^2"
+      },
+      "seconds": 18.361741974000097
+    },
+    {
+      "channel": 36,
+      "role": "dtv",
+      "low_mhz": 602.0,
+      "high_mhz": 608.0,
+      "z_min": 1.3361940789473685,
+      "z_max": 1.3594784053156146,
+      "z_center": 1.3478362421314916,
+      "sigma_dv": 0.014695715621075372,
+      "bias_dv_per_unit_a": -66061691.62176184,
+      "response_dv": -4495302802.880975,
+      "a_tol": 2.2245442495199978e-10,
+      "dilations": {
+        "sigma": [
+          0.023078125746302146,
+          0.0447899506547159
+        ],
+        "bias_per_unit_a": [
+          -216484454.64722148,
+          234783834.42915744
+        ],
+        "response": [
+          -9380504163.424501,
+          5241886427.585006
+        ],
+        "covariance": [
+          [
+            0.0005325998879621341,
+            -0.0005482156782401882
+          ],
+          [
+            -0.0005482156782401882,
+            0.0020061396796518852
+          ]
+        ],
+        "correlation": -0.5303594752937345
+      },
+      "condition": 6.832172413358096,
+      "normalization": {
+        "model": "flat-temperature-variance-v1",
+        "mode_volume": 45037506.61459384,
+        "temperature_mK": 55000.0,
+        "power_scale": 67.1662404823225,
+        "relation": "a = power_scale * x**2"
+      },
+      "damping": {
+        "mode": "survey",
+        "prior_information": 19.879589230321315,
+        "survey_information": 20.308034769500374,
+        "channel_information": 0.42844553917905803,
+        "prior_sigma": 0.22428296913888973
+      },
+      "damping_prior_information": 19.879589230321315,
+      "residual": {
+        "model": "flat-additive-power-v1",
+        "power_units": "mK^2"
+      },
+      "seconds": 17.15552948200002
+    },
+    {
+      "channel": 37,
+      "role": "control",
+      "low_mhz": 608.0,
+      "high_mhz": 614.0,
+      "z_min": 1.3133648208469055,
+      "z_max": 1.3361940789473685,
+      "z_center": 1.324779449897137,
+      "sigma_dv": 0.014668816293082573,
+      "bias_dv_per_unit_a": -63746767.317758024,
+      "response_dv": -4345733564.597118,
+      "a_tol": 2.301107477334974e-10,
+      "dilations": {
+        "sigma": [
+          0.022337722847543165,
+          0.04517457507686276
+        ],
+        "bias_per_unit_a": [
+          -218451324.54655063,
+          245662347.13982713
+        ],
+        "response": [
+          -9779480479.612864,
+          5438066583.29032
+        ],
+        "covariance": [
+          [
+            0.000498973862013652,
+            -0.0005250175346169688
+          ],
+          [
+            -0.0005250175346169688,
+            0.0020407422333751104
+          ]
+        ],
+        "correlation": -0.5202844354012267
+      },
+      "condition": 6.786717956836125,
+      "normalization": {
+        "model": "flat-temperature-variance-v1",
+        "mode_volume": 42551881.59899689,
+        "temperature_mK": 55000.0,
+        "power_scale": 71.08968831289732,
+        "relation": "a = power_scale * x**2"
+      },
+      "damping": {
+        "mode": "survey",
+        "prior_information": 19.885742783864885,
+        "survey_information": 20.308034769500374,
+        "channel_information": 0.42229198563549075,
+        "prior_sigma": 0.22424826477656476
+      },
+      "damping_prior_information": 19.885742783864885,
+      "residual": {
+        "model": "flat-additive-power-v1",
+        "power_units": "mK^2"
+      },
+      "seconds": 16.267409571999906
+    }
+  ]
 }

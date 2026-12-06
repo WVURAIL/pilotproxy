@@ -47,17 +47,19 @@ No detection or false-alarm probability is chosen. Where the bound at x_tol sets
 s = x_tol forces P_keep(x_tol; u) <= 1 / B, so the detection probability at x_tol comes out near 1 - 1/B,
 as an outcome.
 
-Policy values, not tuned on any outcome: the observing budget BUDGET_YEARS (2026-12-03) and the noise
-widening w = WIDTH_FACTOR (2026-12-04): sigma is the white-input model, and real frames are wider by up to
-w (the largest measured width over the model).
+Policy values, not tuned on any outcome: the observing budget BUDGET_YEARS = 5, the planned length of CHORD
+(Vanderlinde et al. 2019), which is also the B of the bound, so kappa >= 1/B; the noise widening
+w = WIDTH_FACTOR = 1.15: sigma is the white-input model, and w is the 99% bootstrap upper bound (over captures)
+on the measured width over the model, 1.145, rounded up (the proposal's noise_widening.json); and the coupling
+level COUPLING_LEVEL = Phi(3), one-sided 3 sigma.
 
 The steady tolerance above is the bias test alone. A second test bounds the part of the kept power that
 wanders in phase and so enters as noise. With b the bias at the limit in statistical errors, the error may
 grow by A = sqrt(1 + b^2) - 1, and the growth is linear in the added power, g = G * f_n * power_scale * x^2,
 with G the growth per unit power of the channel's reference forecast and f_n the noise fraction:
 
-    noise test (noise-like channel):   x_n = sqrt(A / (G f_n power_scale))
-    remainder (mixed or coherent):     (1 + g)^2 + (b f_s power_scale x^2 / limit)^2 <= 1 + b^2,
+    noise test (passes the phase call):   x_n = sqrt(A / (G f_n power_scale))
+    remainder (fails the phase call):     (1 + g)^2 + (b f_s power_scale x^2 / limit)^2 <= 1 + b^2,
 
 the second solved in closed form for x. The steady shelf x_s bounds the mean, and the second-test shelf x_2
 the mean square, of the kept shelf; `binding_test` names the smaller shelf and `set_by` the bound that
@@ -66,7 +68,7 @@ stops the next word. These inputs come from the forecast and the coupling rule, 
 The coupling rule: geometry bounds the coupled power at gamma = 1, and a DTV phase random from one day to
 the next leaves the survey, which averages N_s = SURVEY_PHASES daily phases, a stacked power close to
 exponential with mean 1/N_s. The phase call tests that assumption on the captures, pass or fail: a channel
-passes (noise-like) when its temporal factor s <= floor / 0.886 (1/sqrt(N) for unit phasors, T_CALL). A
+passes when its temporal factor s <= floor / 0.886 (1/sqrt(N) for unit phasors, T_CALL). A
 channel that passes has f_c = ln(1 / (1 - COUPLING_LEVEL)) / N_s, the COUPLING_LEVEL quantile, and
 f_n = 1/N_s, the mean; any other has f_c = 1, f_n = 1/N_s and a remainder f_s = 1 - 1/N_s.
 `words_from_inputs` recomputes the call from s and the floor and every fraction from the policy values, and
@@ -96,28 +98,27 @@ REFERENCE_BINS = 128
 # response of a fine bin to a pilot midway to its neighbor, twofold zero padding: sinc^2(1/4)
 WORST_SCALLOP = (math.sin(math.pi / 4) / (math.pi / 4)) ** 2
 # policy values, see the module docstring
-BUDGET_YEARS = 10.0
-WIDTH_FACTOR = 1.25
+BUDGET_YEARS = 5.0
+WIDTH_FACTOR = 1.15
 # shelf grid of the bound, in widened sigmas of the ratio at x_tol: step, reach above and below x_tol, and the
 # stride of the candidate reference shelves
 GRID_SIGMA = 0.01
 REACH_SIGMA = 40.0
 BELOW_SIGMA = 80.0
 REF_STRIDE = 5
-# the phase call, a pass/fail check that the DTV phase is random between days: a channel passes (noise-like)
-# when s <= T_CALL * floor; COHERENT and mixed fail alike
+# the phase call, a pass/fail check that the DTV phase is random between days: a channel passes when
+# s <= T_CALL * floor and fails otherwise
 T_CALL = 1 / 0.886
-COHERENT = 0.7
-PHASE_CALLS = ("noise-like", "mixed", "coherent", "failed")
+PHASE_CALLS = ("pass", "fail")
 # the coupling (2026-12-05): the survey averages SURVEY_PHASES independent phases, one per day of its one retained
 # year, and the steady test takes the COUPLING_LEVEL quantile of their stacked power (policy values)
 SURVEY_PHASES = 365
-COUPLING_LEVEL = 0.999
+COUPLING_LEVEL = NormalDist().cdf(3.0)
 # plausible ranges of the instrument inputs; a value outside is a units or file slip
 PASSBAND_MAX = 1.05
 NULL_RANGE = (0.9, 1.1)
-SCHEMA = "pilotproxy-fixed-word-v7"
-INPUT_SCHEMAS = {"coupling.json": "pilotproxy-coupling-v2", "second_test.json": "pilotproxy-second-test-v2",
+SCHEMA = "pilotproxy-fixed-word-v8"
+INPUT_SCHEMAS = {"coupling.json": "pilotproxy-coupling-v3", "second_test.json": "pilotproxy-second-test-v3",
                  "power_limits.json": "pilotproxy-power-limits-v1", "pilot_passband.json": "pilotproxy-pilot-passband-v1",
                  "null_level.json": "pilotproxy-null-level-v1", "receiver.json": "pilotproxy-receiver-v1",
                  "budget.json": "pilotproxy-budget-v1"}
@@ -133,7 +134,7 @@ def _positive(**values: float) -> None:
 def phase_call(s: float, floor: float) -> str:
     """Return the phase call of a channel from its temporal factor s and random-phase floor."""
     _positive(temporal_factor=s, temporal_floor=floor)
-    return "coherent" if s > COHERENT else "noise-like" if s <= T_CALL * floor else "mixed"
+    return "pass" if s <= T_CALL * floor else "fail"
 
 
 def steady_coupling(level: float | None = None, phases: int | None = None) -> float:
@@ -152,7 +153,7 @@ def coupling_rule(call: str, test: str, *, phases: int = SURVEY_PHASES,
                   level: float = COUPLING_LEVEL) -> dict[str, float]:
     """Return f_c, f_n and, for the remainder test, f_s of a channel from its phase call and test.
 
-    The one place the coupling is set. The call is pass/fail: a channel called noise-like passes, and has
+    The one place the coupling is set. A channel that passes the phase call has
     f_c = ln(1 / (1 - level)) / N_s and f_n = 1/N_s, with N_s the independent phases the survey averages; any
     other channel has f_c = 1, f_n = 1/N_s and, for the remainder test, f_s = 1 - 1/N_s.
     """
@@ -160,7 +161,7 @@ def coupling_rule(call: str, test: str, *, phases: int = SURVEY_PHASES,
         raise ValueError(f"no coupling rule for the call {call!r}")
     if test not in SECOND_TEST_FIELDS:
         raise ValueError(f"test must be noise or remainder, not {test!r}")
-    passes = call == "noise-like"
+    passes = call == "pass"
     rule = dict(coupling=steady_coupling(level, phases) if passes else 1.0, noise_fraction=1.0 / phases)
     if test == "remainder":
         rule["steady_fraction"] = steady_coupling(level, phases) if passes else 1.0 - 1.0 / phases
@@ -450,13 +451,11 @@ def _by_channel(given: Mapping[str, Any], name: str) -> dict[int, Any]:
     return rows
 
 
-def check_coupling_rule(coupling: Mapping[int, Mapping[str, Any]], second: Mapping[int, Mapping[str, Any]],
-                        noise_test_mixed: list[int]) -> None:
+def check_coupling_rule(coupling: Mapping[int, Mapping[str, Any]], second: Mapping[int, Mapping[str, Any]]) -> None:
     """Refuse a channel whose call, coupling or fractions are not those of the coupling rule.
 
-    The call is recomputed from the temporal factor and floor, and f_c, f_n and f_s from N. A noise-like
-    channel takes the noise test; a mixed or coherent one the remainder test unless it is listed in
-    `noise_test_mixed`, the channels the forecast gives a noise test.
+    The call is recomputed from the temporal factor and floor, and f_c, f_n and f_s from N. A channel that
+    passes takes the noise test, and one that fails the remainder test.
     """
     for channel, given in coupling.items():
         where = f"channel {channel}"
@@ -466,10 +465,9 @@ def check_coupling_rule(coupling: Mapping[int, Mapping[str, Any]], second: Mappi
         if channel not in second:
             raise ValueError(f"{where} has no second test")
         test = second[channel].get("test")
-        if call == "noise-like" and test != "noise":
-            raise ValueError(f"{where} is noise-like and takes the noise test, not {test!r}")
-        if call != "noise-like" and test == "noise" and channel not in noise_test_mixed:
-            raise ValueError(f"{where} is {call} and takes the remainder test unless listed in noise_test_mixed")
+        expected = "noise" if call == "pass" else "remainder"
+        if test != expected:
+            raise ValueError(f"{where} has the phase call {call} and takes the {expected} test, not {test!r}")
         if given.get("survey_phases") != SURVEY_PHASES or given.get("coupling_level") != COUPLING_LEVEL:
             raise ValueError(f"{where}: coupling.json has N_s {given.get('survey_phases')!r} and level "
                              f"{given.get('coupling_level')!r}, not the policy values {SURVEY_PHASES} and {COUPLING_LEVEL}")
@@ -516,13 +514,13 @@ def words_from_inputs(directory: str | Path, *, inputs: int, worst_case: bool = 
         raise ValueError(f"budget.json is for a budget of {budget['budget_years']} years, not {BUDGET_YEARS}")
     limits = {c: float(v) for c, v in rows["power_limits.json"].items()}
     coupling_rows, second = rows["coupling.json"], rows["second_test.json"]
-    check_coupling_rule(coupling_rows, second, list(files["second_test.json"].get("noise_test_mixed", [])))
+    check_coupling_rule(coupling_rows, second)
     coupling = {c: v["coupling"] for c, v in coupling_rows.items()}
     second_tests: dict[int, Any] | None = second
     if worst_case:
         # every channel as one that fails the phase call, with its second test kept: never looser than the rule
         coupling = {c: 1.0 for c in limits}
-        second_tests = {c: {**v, **{k: x for k, x in coupling_rule("failed", v["test"]).items() if k != "coupling"}}
+        second_tests = {c: {**v, **{k: x for k, x in coupling_rule("fail", v["test"]).items() if k != "coupling"}}
                         for c, v in second.items()}
     source = load_table() if table is None else table
     try:

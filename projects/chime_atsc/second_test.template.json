@@ -1,13 +1,4 @@
 {
-  "schema": "pilotproxy-second-test-template-v2",
-  "note": "Second test per channel (dissertation Section 5.4, Appendix C.5). test and bias_at_limit b come from the proposal's analytic/inputs/second_test.json. A channel that passes the phase call (noise-like) takes the noise test, and one that fails it the remainder test, except the channels of noise_test_mixed, which the forecast gives a noise test. G comes from the reference forecast, and the fractions from the coupling rule, noise_fraction = 1/N_s and the remainder steady_fraction = 1 - 1/N_s. Fractions are of the coupled power.",
-  "noise_test_mixed": [
-    15,
-    19,
-    20,
-    22,
-    26,
-    27,
-    32
-  ]
+  "schema": "pilotproxy-second-test-template-v3",
+  "note": "Second test per channel (dissertation proposal). test and bias_at_limit b come from the proposal's analytic/inputs/second_test.json. A channel that passes the phase call takes the noise test, and one that fails it the remainder test. G comes from the reference forecast, and the fractions from the coupling rule, noise_fraction = 1/N_s and the remainder steady_fraction = 1 - 1/N_s. Fractions are of the coupled power."
 }

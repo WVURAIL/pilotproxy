@@ -6,17 +6,18 @@
 Every input is read from a hashed record of the dissertation proposal, or computed from the packaged receiver
 profile and weights. All by channel:
 
-  coupling.json       the phase call of coupling/phase_call.json (recomputed here: noise-like, the pass, if
-                      s <= floor / 0.886 = 1/sqrt(N) for unit phasors) with its capture count N, and the coupling
-                      rule of pilot_proxy.fixed_word: a channel that passes has f_c = ln(1/(1 - 0.999))/N_s and
+  coupling.json       the phase call of coupling/phase_call.json (recomputed here: pass if s <= floor / 0.886
+                      = 1/sqrt(N) for unit phasors, fail otherwise) with its capture count N, and the coupling
+                      rule of pilot_proxy.fixed_word: a channel that passes has f_c = ln(1/(1 - Phi(3)))/N_s and
                       f_n = 1/N_s, N_s = 365 daily phases of the survey; any other f_c = 1, f_n = 1/N_s and a
                       remainder f_s = 1 - 1/N_s.
   second_test.json    test and bias_at_limit b from analytic/inputs/second_test.json; growth_per_power G from
                       coupling/noise_budget.json "s_meas" for the noise test and, for the remainder test,
                       analytic/inputs/remainder_reference.json, the forecast at P_ref = a_lim/(N_s - 1); f_n
-                      and f_s of the rule. noise_test_mixed (from the template) lists the mixed channels that the
-                      forecast gives a noise test.
-  power_limits.json   checked power limit a_lim (model_thresholds.json)
+                      and f_s of the rule.
+  power_limits.json   power limit a_lim (model_thresholds.json): the searched limit or, if lower, the shared
+                      tolerance of the channel's bins (shared_tolerance.json); checked against
+                      analytic/inputs/power_limits.json
   pilot_passband.json r_c of the channelizer model (pilot_passband.json "model")
   null_level.json     mu_0 = 2 |w_t|^2 / (|w_lo|^2 + |w_up|^2) of the deployed weights, times the model ratio of
                       the target to the reference noise gain (pilot_passband.json "model")
@@ -45,12 +46,13 @@ RECEIVER = CONFIGS_DIR / "receiver_profiles" / "chime_dtv_fengine.json"
 CORE = CONFIGS_DIR / "detector_core" / "pilotproxy_cuda_local_reference_power_ratio.json"
 TEMPLATE = Path(__file__).resolve().parents[1] / "projects" / "chime_atsc" / "second_test.template.json"
 SOURCES = ("coupling/phase_call.json", "pilot_passband.json", "model_thresholds.json", "coupling/noise_budget.json",
-           "analytic/inputs/remainder_reference.json", "analytic/inputs/second_test.json", "analytic/archive.json")
+           "analytic/inputs/remainder_reference.json", "analytic/inputs/second_test.json", "analytic/archive.json",
+           "analytic/inputs/power_limits.json")
 
 
 def _rows(path: Path) -> dict[int, dict]:
     rows = json.loads(path.read_text())
-    rows = rows["channels"] if isinstance(rows, dict) else rows
+    rows = rows["channels"] if isinstance(rows, dict) and "channels" in rows else rows
     if isinstance(rows, dict):
         return {int(c): r for c, r in rows.items()}
     return {int(r["channel"]): r for r in rows}
@@ -80,10 +82,9 @@ def weight_nulls(channels: list[int]) -> tuple[dict[int, float], dict[str, str]]
 
 def build(records: Path, template: dict, channels: tuple[int, ...] = DTV_CHANNELS) -> dict[str, dict]:
     """Return the input files, refusing any channel of `channels` that cannot be filled."""
-    phase, passband, thresholds, noise_budget, remainder_reference, record_second, _ = (
+    phase, passband, thresholds, noise_budget, remainder_reference, record_second, _, analytic_limits = (
         _rows(records / name) for name in SOURCES)
-    archive = json.loads((records / SOURCES[-1]).read_text())
-    noise_test_mixed = sorted(int(c) for c in template["noise_test_mixed"])
+    archive = json.loads((records / "analytic/archive.json").read_text())
     second, coupling, dropped = {}, {}, {}
     for c in channels:
         if c == CONTROL:
@@ -115,6 +116,8 @@ def build(records: Path, template: dict, channels: tuple[int, ...] = DTV_CHANNEL
         call = fixed_word.phase_call(ph["s"], ph["floor"])
         if call != ph["call"]:
             raise ValueError(f"channel {c}: phase_call.json calls {ph['call']}, the rule (T_CALL) calls {call}")
+        if thresholds[c]["power_limit"] != analytic_limits[c]:
+            raise ValueError(f"channel {c}: model_thresholds.json and analytic/inputs/power_limits.json differ")
         rule = fixed_word.coupling_rule(call, test)
         row.update({k: v for k, v in rule.items() if k != "coupling"})
         coupling[c] = dict(rule, captures=ph["N"], temporal_factor=ph["s"], temporal_floor=ph["floor"],
@@ -124,7 +127,7 @@ def build(records: Path, template: dict, channels: tuple[int, ...] = DTV_CHANNEL
     if dropped:
         raise ValueError(f"channels that cannot be filled: {dropped}")
     built = sorted(coupling)
-    fixed_word.check_coupling_rule(coupling, second, noise_test_mixed)
+    fixed_word.check_coupling_rule(coupling, second)
 
     mu0, receiver = weight_nulls(built)
     profile = json.loads(RECEIVER.read_text())
@@ -144,14 +147,14 @@ def build(records: Path, template: dict, channels: tuple[int, ...] = DTV_CHANNEL
     schemas = fixed_word.INPUT_SCHEMAS
     return {
         "coupling.json": dict(schema=schemas["coupling.json"], provenance=provenance,
-                              note="Coupling rule: a channel that passes the phase call (noise-like) has f_c = "
+                              note="Coupling rule: a channel that passes the phase call has f_c = "
                                    "ln(1/(1 - level))/N_s and f_n = 1/N_s; any other f_c = 1, f_n = 1/N_s and a remainder "
                                    "f_s = 1 - 1/N_s. The call and N (captures) from coupling/phase_call.json.",
                               channels={str(c): coupling[c] for c in built}),
         "second_test.json": dict(schema=schemas["second_test.json"], note=template["note"], provenance=provenance,
-                                 noise_test_mixed=noise_test_mixed, channels={str(c): second[c] for c in built}),
-        "power_limits.json": dict(schema=schemas["power_limits.json"], note="checked power limit a_lim in mK^2 "
-                                  "(model_thresholds.json)", provenance=provenance, channels=limits),
+                                 channels={str(c): second[c] for c in built}),
+        "power_limits.json": dict(schema=schemas["power_limits.json"], note="power limit a_lim in mK^2, the searched limit "
+                                  "or the shared tolerance if lower (model_thresholds.json)", provenance=provenance, channels=limits),
         "pilot_passband.json": dict(schema=schemas["pilot_passband.json"],
                                     note="r_c of the channelizer model (pilot_passband.json model.r_c)",
                                     provenance=provenance, channels=rc),

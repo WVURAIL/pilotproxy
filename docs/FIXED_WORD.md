@@ -13,28 +13,27 @@ averages `N_s = 365` independent phases, one per day of its one retained year (a
 plan, and conservative: on the captures the phases decorrelate within 15 s). The stacked power of `N_s`
 random unit phasors is close to exponential with mean `1/N_s`, so:
 
-- a channel that passes the phase call has `f_c = ln(1 / (1 - 0.999)) / N_s = ln(1000) / 365 = 0.018925`,
-  the 0.999 quantile, for the steady test, which must hold on the one survey we get, and `f_n = 1/N_s`, the
+- a channel that passes the phase call has `f_c = ln(1 / (1 - P_c)) / N_s = 0.018103`, with
+  `P_c = Phi(3) = 0.99865` the one-sided 3-sigma quantile, for the steady test, which must hold on the one survey we get, and `f_n = 1/N_s`, the
   mean, for the noise test, which bounds an expected variance;
 - any other channel has `f_c = 1`, `f_n = 1/N_s` and, for the remainder test, `f_s = 1 - 1/N_s`.
 
 The phase call (dissertation-proposal `coupling/phase_call.json`, over the complete capture set) only tests
-the random-phase assumption, pass or fail. A channel passes (is called noise-like) when its temporal factor
+the random-phase assumption, pass or fail. A channel passes when its temporal factor
 `s <= floor / 0.886`, where the floor is the median over capture groups of `0.886 sqrt(sum |g|^2) / sum |g|`,
 `0.886 / sqrt(N)` for `N` unit phasors; so `s <= 1/sqrt(N)`. Channels 14, 16, 18, 21, 23, 25, 29, 34 and 36
 pass; the other 14 fail. The capture count `N` enters only the call, never `f_c`.
 
 `coupling_rule` in `pilot_proxy/fixed_word.py` is the one place the coupling is set. `fixed-words`
 recomputes the call from `s` and the floor and every fraction from the policy values, and refuses inputs
-that disagree, a wrong input schema or a duplicate channel key. A channel that passes takes the noise test;
-one that fails takes the remainder test, except the seven the forecast gives a noise test (15, 19, 20, 22,
-26, 27 and 32, listed in `noise_test_mixed`), as the proposal does.
+that disagree, a wrong input schema or a duplicate channel key. A channel that passes takes the noise test,
+and one that fails the remainder test, as the proposal does. There are no other classes.
 
 ## The word
 
 The steady test tolerates the kept shelf `x_s = sqrt(a_lim / (f_c * power_scale))`, with `a_lim` the
-checked power limit and `power_scale` from the RFIsher channel table. The second test (dissertation
-Section 5.4, Appendix C.5) tolerates a shelf of its own. For a noise-test channel the forecast error grows
+power limit (the searched limit, or the shared tolerance of the channel's bins where that is lower) and `power_scale` from the RFIsher channel table. The second test (dissertation
+proposal) tolerates a shelf of its own. For a noise-test channel the forecast error grows
 by `g = G f_n beta u^2`, and the test passes when `g <= sqrt(1 + b^2) - 1`, so `x_n = sqrt(A / (G f_n beta))`.
 A remainder-test channel passes when `(1 + g)^2 + b_s^2 <= 1 + b^2`, with `b_s = b f_s beta u^2 / a_lim`,
 which also has a closed-form shelf. Its `G` comes from a reference forecast at the rule power
@@ -47,16 +46,16 @@ the same test.
 A pilot at the shelf `s` raises the fine ratio of its bin by `delta(s) = 128 * scallop * r_c * s / C_s`,
 with `scallop` the worst response of a bin to a pilot midway between two bins and `r_c` the pilot passband
 factor of the channelizer model. A word `u` keeps such a frame with probability
-`P_keep(s; u) = Phi((u / (null_level 2^16) - 1 - delta(s)) / (w sigma(delta(s))))`, with `w = 1.25` the noise
+`P_keep(s; u) = Phi((u / (null_level 2^16) - 1 - delta(s)) / (w sigma(delta(s))))`, with `w = 1.15` the noise
 widening. It is an upper bound for shelves at or above the threshold shelf, where the argument of `Phi` is
 negative and a wider real width can only lower the keep rate. Below the threshold shelf it is not, but the
 bound uses `P_keep` only above each reference shelf, and every reference shelf of the passing channels lies
-above the threshold shelf. A test checks that no word is looser at any width from 1 to 1.25. The null level is `mu_0` of the deployed weights times the model ratio of the target to the
+above the threshold shelf. A test checks that no word is looser at any width from 1 to 1.15. The null level is `mu_0` of the deployed weights times the model ratio of the target to the
 reference noise gain.
 
 For any reference shelf `x_ref`, the mean shelf of the kept frames is at most `x_ref + (F_a / kappa) L`,
 with `F_a <= 1` the share of frames at or above `x_ref`, `kappa` the kept fraction and the leakage bound
-`L(x_ref; u) = max_{s >= x_ref} (s - x_ref) P_keep(s; u)`. A channel within the observing budget of `B = 10`
+`L(x_ref; u) = max_{s >= x_ref} (s - x_ref) P_keep(s; u)`. A channel within the observing budget of `B = 5`
 years keeps `kappa >= 1 / B`. The mean square of the kept shelf is bounded the same way, with
 `L_2(x_ref; u) = max_{s >= x_ref} (s^2 - x_ref^2) P_keep(s; u)`. The word is the loosest one this guarantee
 allows: the largest integer `u` with both
@@ -74,19 +73,20 @@ above it, and every fifth point up to the shelf is a candidate `x_ref`. `L` rise
 bisection on the integers, between 20 widened sigmas below and 5 above the mean of a pilot at `x`.
 
 No detection or false-alarm probability is chosen; a false alarm only costs exposure. The detection
-probability at `x`, `1 - P_keep(x; u)`, is recorded as an outcome. Where the bound at `x` sets the word it
-comes out at 0.9000 to 0.9001, because the term `s = x` of the bound forces `P_keep(x; u) <= 1 / B`: it is
-`1 - 1/B`, not a choice. On 24 and 35 the mean-square bound at `x_2` sets the word while `x = x_s` lies
-lower, and it is 0.913 to 0.914. The bound assumes the worst scallop for every pilot, a
+probability at `x`, `1 - P_keep(x; u)`, is recorded as an outcome. It is 0.800 to 0.864 here, never below
+`1 - 1/B = 0.8`, because the term `s = x` of the bound forces `P_keep(x; u) <= 1 / B`; it is not a choice.
+It lies near 0.8 where the bound at `x` sets the word, and higher where the mean-square bound at `x_2` stops
+the next word first. The bound assumes the worst scallop for every pilot, a
 Gaussian fine ratio no wider than `w sigma` and a pilot that traces its shelf.
 
 ## Policy values
 
-Not tuned on any outcome: the observing budget of 10 years (`BUDGET_YEARS`, 2026-12-03, the budget of the
-archive check); the noise widening of 1.25 (`WIDTH_FACTOR`, 2026-12-04), the largest robust width of the
-fine ratio measured on real frames over the white-input `sigma` (channel 32; 1.07 on the channel-37
-control), one value for every channel; and the coupling of 2026-12-05, `N_s = 365` survey phases
-(`SURVEY_PHASES`) at the 0.999 quantile (`COUPLING_LEVEL`). There is no detection probability and no
+Not tuned on any outcome: the observing budget of 5 years (`BUDGET_YEARS`), the planned length of CHORD
+(Vanderlinde et al. 2019), which is also the `B` of the bound; the noise widening of 1.15 (`WIDTH_FACTOR`),
+the 99% upper bound, from a bootstrap over captures, on the robust width of the fine ratio over the
+white-input `sigma` (1.145 on the even bins of channel 29's night frames, rounded up; the proposal's
+`noise_widening.json`), one value for every channel; and the coupling, `N_s = 365` survey phases
+(`SURVEY_PHASES`) at `P_c = Phi(3)` (`COUPLING_LEVEL`). There is no detection probability and no
 margin.
 
 ## Inputs
@@ -100,9 +100,9 @@ channel table, and the word table records its SHA-256 with those of the files.
 
 | File | Content | Changes when |
 | --- | --- | --- |
-| `power_limits.json` | checked power limit `a_lim` | the forecast changes |
+| `power_limits.json` | power limit `a_lim`: the searched limit or, if lower, the shared tolerance | the forecast changes |
 | `coupling.json` | the phase call with `N`, `s` and the floor, `N_s`, the level, `f_c`, `f_n` and the remainder `f_s` | a transmitter setup changes the call, or a policy value changes |
-| `second_test.json` | test and bias `b` at the limit (proposal `analytic/inputs/second_test.json`), growth `G`, `f_n`, the remainder `f_s`, `noise_test_mixed` | the forecast or the coupling changes |
+| `second_test.json` | test and bias `b` at the limit (proposal `analytic/inputs/second_test.json`), growth `G`, `f_n`, the remainder `f_s` | the forecast or the coupling changes |
 | `pilot_passband.json` | `r_c` of the channelizer model | the weights or the F-engine change |
 | `null_level.json` | `mu_0` of the weights times the model noise-gain ratio | the weights or the F-engine change |
 | `receiver.json` | receiver profile id, SHA-256 and input count, each channel's `mu_0` | the receiver profile or the weights change |
@@ -115,7 +115,7 @@ and `summed_inputs` in the bundle; `fixed-words` refuses more inputs than the pr
 `bind-fixed-words` a count other than the profile's. Fewer live inputs widen the fine ratio by
 `sqrt(2048 / N_live)` and loosen the bound. Re-evaluated at the live count, the binding bound of the five
 channels within budget rises by 0.06 to 0.12% per 1% of missing inputs (at 10% missing, 0.7 to 1.4% over
-its shelf; in power, about twice that). The widening of 1.25 was measured on real frames, which had bad
+its shelf; in power, about twice that). The widening of 1.15 was measured on real frames, which had bad
 inputs of their own, so it may already absorb part of this.
 
 ## Commands
@@ -184,41 +184,41 @@ From the inputs in this repository. `x_s` and `x_2` are the steady and second-te
 
 | Channel | Call | N (captures) | f_c | Binding test | x_s / limit | x_2 / x_s | Mean bound / x_s | RMS bound / x_2 | Set by | Word (Q16) | eta | Word at f_c = 1 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 14 | noise-like | 38 | 0.018925 | steady | 7.3 | 2.83 | 1.00000 | 0.35317 | mean | 86791 | 1.3243 | 66566 |
-| 15 | mixed | 39 | 1 | steady | 1.0 | 7.84 | 0.99998 | 0.12747 | mean | 65784 | 1.0038 | 65784 |
-| 16 | noise-like | 35 | 0.018925 | steady | 7.3 | 1.12 | 0.99997 | 0.89245 | mean | 86349 | 1.3176 | 66440 |
-| 17 | mixed | 56 | 1 | steady | 1.0 | 1.00 | 0.99994 | 0.99881 | mean | 66574 | 1.0158 | 66574 |
-| 18 | noise-like | 38 | 0.018925 | steady | 7.3 | 6.37 | 1.00000 | 0.15709 | mean | 78429 | 1.1967 | 65729 |
-| 19 | mixed | 84 | 1 | steady | 1.0 | 54.86 | 0.99964 | 0.01822 | mean | 65864 | 1.0050 | 65864 |
-| 20 | mixed | 44 | 1 | steady | 1.0 | 64.07 | 0.99986 | 0.01568 | mean | 64220 | 0.9799 | 64220 |
-| 21 | noise-like | 34 | 0.018925 | steady | 7.3 | 9.60 | 0.99996 | 0.10420 | mean | 70262 | 1.0721 | 64385 |
-| 22 | mixed | 38 | 1 | steady | 1.0 | 81.96 | 0.99964 | 0.01253 | mean | 65083 | 0.9931 | 65083 |
-| 23 | noise-like | 34 | 0.018925 | steady | 7.3 | 10.30 | 0.99997 | 0.09706 | mean | 73024 | 1.1143 | 64318 |
-| 24 | mixed | 24 | 1 | steady | 1.0 | 1.00 | 0.88109 | 0.99953 | mean square | 64469 | 0.9837 | 64469 |
-| 25 | noise-like | 34 | 0.018925 | steady | 7.3 | 8.96 | 0.99992 | 0.11157 | mean | 74257 | 1.1331 | 64672 |
-| 26 | mixed | 58 | 1 | steady | 1.0 | 56.17 | 0.99959 | 0.01840 | mean | 65324 | 0.9968 | 65324 |
-| 27 | mixed | 38 | 1 | steady | 1.0 | 44.74 | 0.99954 | 0.02280 | mean | 64439 | 0.9833 | 64439 |
-| 28 | mixed | 80 | 1 | steady | 1.0 | 1.00 | 0.99923 | 0.99981 | mean square | 65427 | 0.9983 | 65427 |
-| 29 | noise-like | 33 | 0.018925 | steady | 7.3 | 1.76 | 0.99997 | 0.56737 | mean | 78999 | 1.2054 | 65426 |
-| 30 | mixed | 24 | 1 | remainder | 1.0 | 0.99 | 0.99451 | 0.99993 | mean square | 65852 | 1.0048 | 65852 |
-| 31 | mixed | 23 | 1 | steady | 1.0 | 1.00 | 0.99982 | 0.99894 | mean | 66154 | 1.0094 | 66154 |
-| 32 | mixed | 44 | 1 | steady | 1.0 | 30.23 | 0.99988 | 0.03388 | mean | 64696 | 0.9872 | 64696 |
-| 33 | mixed | 36 | 1 | steady | 1.0 | 1.00 | 0.99986 | 0.99844 | mean | 65912 | 1.0057 | 65912 |
-| 34 | noise-like | 23 | 0.018925 | steady | 7.3 | 5.98 | 0.99996 | 0.16711 | mean | 78486 | 1.1976 | 65595 |
-| 35 | mixed | 52 | 1 | steady | 1.0 | 1.00 | 0.88469 | 0.99990 | mean square | 63953 | 0.9758 | 63953 |
-| 36 | noise-like | 37 | 0.018925 | steady | 7.3 | 6.13 | 0.99994 | 0.16310 | mean | 75218 | 1.1477 | 64283 |
+| 14 | pass | 38 | 0.018103 | steady | 7.4 | 5.04 | 0.99999 | 0.19825 | mean | 82768 | 1.2629 | 66760 |
+| 15 | fail | 39 | 1 | steady | 1.0 | 1.00 | 0.99919 | 0.99971 | mean square | 66024 | 1.0074 | 66024 |
+| 16 | pass | 35 | 0.018103 | noise | 7.4 | 0.35 | 0.35288 | 0.99997 | mean square | 70589 | 1.0771 | 66636 |
+| 17 | fail | 56 | 1 | steady | 1.0 | 1.00 | 0.99976 | 0.99939 | mean | 67101 | 1.0239 | 67101 |
+| 18 | pass | 38 | 0.018103 | steady | 7.4 | 3.72 | 0.99994 | 0.26905 | mean | 77865 | 1.1881 | 66415 |
+| 19 | fail | 84 | 1 | steady | 1.0 | 1.00 | 0.99968 | 0.99954 | mean | 66936 | 1.0214 | 66936 |
+| 20 | fail | 44 | 1 | steady | 1.0 | 1.00 | 0.99973 | 0.99845 | mean | 66270 | 1.0112 | 66270 |
+| 21 | pass | 34 | 0.018103 | steady | 7.4 | 5.54 | 0.99995 | 0.18064 | mean | 77594 | 1.1840 | 66157 |
+| 22 | fail | 38 | 1 | steady | 1.0 | 1.00 | 0.99987 | 0.99856 | mean | 67140 | 1.0245 | 67140 |
+| 23 | pass | 34 | 0.018103 | steady | 7.4 | 5.20 | 0.99998 | 0.19232 | mean | 76221 | 1.1630 | 65513 |
+| 24 | fail | 24 | 1 | steady | 1.0 | 1.00 | 0.82688 | 0.99983 | mean square | 65319 | 0.9967 | 65319 |
+| 25 | pass | 34 | 0.018103 | steady | 7.4 | 5.25 | 1.00000 | 0.19029 | mean | 75541 | 1.1527 | 65609 |
+| 26 | fail | 58 | 1 | steady | 1.0 | 1.00 | 0.96104 | 0.99965 | mean square | 66396 | 1.0131 | 66396 |
+| 27 | fail | 38 | 1 | steady | 1.0 | 1.00 | 0.95486 | 0.99999 | mean square | 65336 | 0.9969 | 65336 |
+| 28 | fail | 80 | 1 | steady | 1.0 | 1.00 | 0.96775 | 0.99964 | mean square | 66116 | 1.0089 | 66116 |
+| 29 | pass | 33 | 0.018103 | noise | 7.4 | 0.74 | 0.73549 | 0.99990 | mean square | 72743 | 1.1100 | 65754 |
+| 30 | fail | 24 | 1 | remainder | 1.0 | 0.99 | 0.97099 | 0.99997 | mean square | 65867 | 1.0051 | 65867 |
+| 31 | fail | 23 | 1 | steady | 1.0 | 1.00 | 0.92374 | 0.99976 | mean square | 65742 | 1.0031 | 65742 |
+| 32 | fail | 44 | 1 | steady | 1.0 | 1.00 | 0.68959 | 0.99992 | mean square | 64514 | 0.9844 | 64514 |
+| 33 | fail | 36 | 1 | steady | 1.0 | 1.00 | 0.92483 | 0.99970 | mean square | 65955 | 1.0064 | 65955 |
+| 34 | pass | 23 | 0.018103 | steady | 7.4 | 5.64 | 1.00000 | 0.17737 | mean | 77782 | 1.1869 | 66260 |
+| 35 | fail | 52 | 1 | steady | 1.0 | 1.00 | 0.71013 | 0.99964 | mean square | 64340 | 0.9818 | 64340 |
+| 36 | pass | 37 | 0.018103 | steady | 7.4 | 6.11 | 0.99992 | 0.16368 | mean | 74352 | 1.1345 | 64920 |
 
 ## Archive check (removed)
 
 Before the calibration and validation code was removed, the words were read on the CHIME baseband archive
 (pilotproxy `fixed-word` 63e2e27, tag `fixed-word-archive-check`). The dissertation proposal repeats that check
 on the whole archive, with no eras, and reads only the kept fraction `kappa` from the scores (dissertation-proposal
-7ca69cc, `analytic/archive.json`, carried here as `budget.json`). At the words above, 5 channels pass within the
-10-year budget: 14, 16, 23, 25 and 29, at 3.12, 2.33, 2.76, 2.90 and 1.59 observing years. The next are 21
-(11.55 years) and 18 (11.67 years). Channel 32 fails the phase call, and its word, 64696, keeps no frame. The
-largest factor by which `f_c` can grow with a channel still within budget is 5.39 on 14, 10.27 on 16, 2.09 on
-23, 2.58 on 25 and 5.65 on 29. On the last 12 months, on night frames alone and with paired frames, the same
-five stay within budget. A rising DTV level lowers `kappa`, so drift costs exposure, not bias. The five are
+4df11bc, `analytic/archive.json`, carried here as `budget.json`). At the words above, 5 channels pass within the
+5-year budget: 14, 21, 23, 25 and 29, at 3.48, 2.25, 2.37, 2.75 and 1.98 observing years. The next are 16
+(8.54 years) and 18 (12.40 years). The 14 channels that fail the phase call keep no frame at their words. The
+largest factor by which `f_c` can grow with a channel still within budget is 2.18 on 14, 3.99 on 21, 3.35 on
+23, 2.94 on 25 and 1.94 on 29. On night frames alone and with paired frames the same five stay within budget;
+on the last 12 months 21, 23, 25 and 29 do, and 14 does not. A rising DTV level lowers `kappa`, so drift costs exposure, not bias. The five are
 the channels of the example above.
 
 ## Open items

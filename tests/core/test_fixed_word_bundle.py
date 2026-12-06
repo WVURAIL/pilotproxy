@@ -22,7 +22,7 @@ WORST = ROOT / "projects/chime_atsc/fixed_word/words_worst_case.json"
 FILES = ("detector_contract.json", "pilot_profiles.json", "weights.bin", "weights.manifest.json")
 CORE = CONFIGS / "detector_core" / "pilotproxy_cuda_local_reference_power_ratio.json"
 # within budget in the committed table, and one channel over budget whose word sits in the noise
-WITHIN, OVER = (14, 16), 15
+WITHIN, OVER = (14, 29), 15
 
 
 def _export(out, channels, receiver="chime_dtv_fengine.json"):
@@ -100,21 +100,21 @@ def _row(c):
 
 
 @pytest.mark.parametrize("edit, digest, message", [
-    (lambda t: t.update(schema="pilotproxy-fixed-word-v6"), True, "is not a pilotproxy-fixed-word-v7 table"),
+    (lambda t: t.update(schema="pilotproxy-fixed-word-v6"), True, "is not a pilotproxy-fixed-word-v8 table"),
     (lambda t: t.pop("receiver"), True, "table fields must be"),
-    (lambda t: _row(16)(t).update(word_q16=99999), False, "table_sha256 does not match"),
-    (lambda t: _row(16)(t).update(word_q16=99999), True, "set word 86349, not 99999"),
-    (lambda t: _row(16)(t).update(word_q16=86349.0), True, "must be an integer"),
-    (lambda t: _row(16)(t).update(word_q16="86349"), True, "must be an integer"),
-    (lambda t: _row(16)(t).update(word_q16=True), True, "must be an integer"),
-    (lambda t: t["channels"].update({"16": {"word_q16": 86349}}), True, "full record"),
-    (lambda t: _row(16)(t).update(width_factor=1.0), True, "not the policy values"),
-    (lambda t: _row(16)(t).update(kept_shelf_bound=1.0), True, "exceed their shelves"),
+    (lambda t: _row(29)(t).update(word_q16=99999), False, "table_sha256 does not match"),
+    (lambda t: _row(29)(t).update(word_q16=99999), True, "set word 72743, not 99999"),
+    (lambda t: _row(29)(t).update(word_q16=72743.0), True, "must be an integer"),
+    (lambda t: _row(29)(t).update(word_q16="72743"), True, "must be an integer"),
+    (lambda t: _row(29)(t).update(word_q16=True), True, "must be an integer"),
+    (lambda t: t["channels"].update({"29": {"word_q16": 72743}}), True, "full record"),
+    (lambda t: _row(29)(t).update(width_factor=1.0), True, "not the policy values"),
+    (lambda t: _row(29)(t).update(kept_shelf_bound=1.0), True, "exceed their shelves"),
     (lambda t: t.update(inputs=4096), True, "4096 summed inputs"),
     (lambda t: t["receiver"].update(receiver_profile_id="chord_dtv_fengine"), True, "is for receiver"),
-    (lambda t: _row(16)(t).update(mu_0=0.95), True, "the weights differ"),
-    (lambda t: _row(16)(t).update(within_budget=False), True, "over budget"),
-    (lambda t: _row(16)(t).update(within_budget=None), True, "no archive result"),
+    (lambda t: _row(29)(t).update(mu_0=0.95), True, "the weights differ"),
+    (lambda t: _row(29)(t).update(within_budget=False), True, "over budget"),
+    (lambda t: _row(29)(t).update(within_budget=None), True, "no archive result"),
 ])
 def test_bind_refuses_a_table_that_is_not_whole_unedited_or_for_this_bundle(exported, tmp_path, table, edit, digest,
                                                                             message):
@@ -137,7 +137,7 @@ def test_worst_case_table_binds_only_when_asked_and_is_recorded(exported, tmp_pa
 
 def test_a_channel_over_budget_binds_only_when_forced(tmp_path):
     bundle = _export(tmp_path / "export", [OVER, 37])
-    with pytest.raises(ValueError, match=f"channel {OVER}: over budget; the word keeps under 1/10"):
+    with pytest.raises(ValueError, match=f"channel {OVER}: over budget; the word keeps under 1/5"):
         _bind(bundle, tmp_path)
     summary = _bind(bundle, tmp_path, allow_over_budget=True)
     assert summary["over_budget_allowed"] == [OVER]
@@ -182,7 +182,7 @@ def _edited(bound, tmp_path, edit):
     copy = tmp_path / "edited"
     shutil.copytree(bound, copy)
     bundle = json.loads((copy / "pilot_profiles.json").read_text())
-    row = next(r for r in bundle["profiles"] if r["physical_channel"] == 16)["fine_calibration"]
+    row = next(r for r in bundle["profiles"] if r["physical_channel"] == 29)["fine_calibration"]
     edit(row)
     (copy / "pilot_profiles.json").write_text(json.dumps(bundle))
     _write_sha256sums(copy, FILES)

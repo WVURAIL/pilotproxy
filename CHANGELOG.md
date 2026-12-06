@@ -5,6 +5,14 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- Fixed-word policy values of the dissertation proposal (4df11bc): budget `BUDGET_YEARS = 5` (also the `B` of
+  the bound, so `kappa >= 1/5`), widening `WIDTH_FACTOR = 1.15` and coupling level `COUPLING_LEVEL = Phi(3)`.
+  The phase call is pass/fail only (`s <= floor / 0.886`): the mixed and coherent classes, the 0.7 boundary and
+  `noise_test_mixed` are gone, and a channel that fails takes the remainder test. Schemas: words v8, coupling
+  and second-test inputs v3. Power limits are the searched limit or the shared tolerance if lower; the builder
+  checks them against the proposal's `analytic/inputs/power_limits.json`. The packaged channel table is the
+  shared-damping table (RFIsher 19b696e, RadioFisher 2788a21). Words regenerated; they match the proposal's
+  `analytic/words.json` exactly, and 14, 21, 23, 25 and 29 are within budget.
 - Fixed words use the survey coupling rule (dissertation-proposal 7ca69cc): a channel that passes the phase call
   has `f_c = ln(1/(1 - 0.999)) / 365` and `f_n = 1/365`, any other `f_c = 1`, `f_n = 1/365` and a remainder
   `f_s = 1 - 1/365`; the capture count enters only the call. New policy values `SURVEY_PHASES` and

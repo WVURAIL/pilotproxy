@@ -137,13 +137,6 @@ def frequency_axis_nyquist_zone(
     return normalize_nyquist_zone(zone)
 
 
-# Half-width of the default designated window in padded fine bins. The
-# predicted line position is exact up to the station's own carrier offset.
-# The survey measured offsets up to about 340 Hz (ch35), so +/-30 bins of
-# 11.92 Hz (+/-358 Hz) cover the observed offsets with margin.
-DEFAULT_FINE_DESIGNATED_HALF_WIDTH_BINS = 30
-
-
 def predicted_pilot_fine_bin(
     *,
     pilot_rf_hz: float,
@@ -158,14 +151,12 @@ def predicted_pilot_fine_bin(
 
     The weights target the nearest coarse detector bin. Any remaining
     frequency offset appears in the window-axis spectrum, so the pilot
-    need not lie at fine bin zero. Watching only bin zero could miss the
-    line and leave it in the CFAR background bins.
+    need not lie at fine bin zero.
 
     The mirrored, even-zone mapping was confirmed on all six strong
     carriers of 2018 to 2026. Their positions are found to be about 30
     bins or less from the prediction. The remaining displacement is each
-    station's carrier offset, which the half-width of the designated window
-    covers.
+    station's carrier offset.
     """
     windows = int(nfft) // int(detector_window_samples)
     fine_bins = int(pad_factor) * windows
@@ -175,16 +166,6 @@ def predicted_pilot_fine_bin(
     eff_hz = zone_sign * (float(pilot_rf_hz) - float(coarse_center_hz))
     resid_hz = eff_hz - round(eff_hz / coarse_bin_hz) * coarse_bin_hz
     return int(round(resid_hz / fine_bin_hz)) % fine_bins
-
-
-def predicted_fine_designated_bins(
-    predicted_bin: int, half_width: int, fine_bins: int
-) -> list[int]:
-    """Return the designated window ``predicted_bin +/- half_width``, modulo the grid."""
-    if not 0 <= int(half_width) < int(fine_bins) // 2:
-        raise ValueError("half_width must be in [0, fine_bins/2).")
-    return [(int(predicted_bin) + i) % int(fine_bins)
-            for i in range(-int(half_width), int(half_width) + 1)]
 
 
 @dataclass(frozen=True)
@@ -417,7 +398,6 @@ def apply_nyquist_zone_to_detector_matrix(
 __all__ = [
     "COMBINE_MODE_COMBINED_STREAMS",
     "COMBINE_MODE_PER_STREAM_DIAGNOSTIC",
-    "DEFAULT_FINE_DESIGNATED_HALF_WIDTH_BINS",
     "DEFAULT_NYQUIST_ZONE",
     "DetectorFrameLayout",
     "MIRRORED_NYQUIST_ZONE",
@@ -436,7 +416,6 @@ __all__ = [
     "normalize_nyquist_zone",
     "nyquist_zone_from_old_word",
     "nyquist_zone_is_mirrored",
-    "predicted_fine_designated_bins",
     "predicted_pilot_fine_bin",
     "stack_stream_time_blocks",
     "stream_time_block_to_detector_matrix",

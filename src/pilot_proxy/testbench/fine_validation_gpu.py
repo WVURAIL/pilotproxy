@@ -37,7 +37,7 @@ from pilot_proxy.detector_reference import (
     quantize_complex_numpy,
     unpack_packed_complex,
 )
-from pilot_proxy.fine_decision import fine_mask_decision, pack_bulk_mask
+from pilot_proxy.fine_decision import fine_stat_v3
 from pilot_proxy.fxfft import TWIDDLE_Q15, fine_power_fx
 from pilot_proxy.testbench.sensitivity_study import (
     STAGE_ATSC_FLOAT,
@@ -54,7 +54,7 @@ FINE_BINS = 256
 BITS = 4
 WEIGHT_SCALE = 7.0
 DEFAULT_INPUT_SCALE = 7.0 / (3.0 / math.sqrt(2.0))
-SCHEMA = "pilotproxy-literal-fine-gpu-v2"
+SCHEMA = "pilotproxy-literal-fine-gpu-v3"
 FLOAT_STAGES = (
     STAGE_IDEAL_TONE_FLOAT,
     STAGE_ATSC_FLOAT,
@@ -223,36 +223,6 @@ def prepare_null_input(seed, *, num_streams, cp, input_scale=DEFAULT_INPUT_SCALE
     )
 
 
-def _decision(values):
-    if values is None:
-        return None
-    keys = {
-        "anchor_bin",
-        "designated_half_width",
-        "bulk_mask",
-        "cfar_rank",
-        "multiplier_q16",
-    }
-    if not isinstance(values, dict) or set(values) != keys:
-        raise ValueError(
-            "decision must specify exactly anchor, width, bulk, rank and multiplier"
-        )
-    mask = np.asarray(values["bulk_mask"])
-    if mask.shape != (FINE_BINS,) or mask.dtype != np.dtype(bool):
-        raise ValueError("decision bulk mask must be Boolean [256]")
-    return {
-        "anchor_bin": _integer(values["anchor_bin"], "anchor_bin", 0, 255),
-        "designated_half_width": _integer(
-            values["designated_half_width"], "designated_half_width", 0, 127
-        ),
-        "bulk_mask": mask.copy(),
-        "cfar_rank": _integer(values["cfar_rank"], "cfar_rank", 0, 255),
-        "multiplier_q16": _integer(
-            values["multiplier_q16"], "multiplier_q16", 1, (1 << 64) - 1
-        ),
-    }
-
-
 class FineValidationEngine:
     """Reusable literal engine. Each instance fixes the weights, the signals, and M."""
 
@@ -352,7 +322,7 @@ class FineValidationEngine:
         audit=False,
         noise_draw=None,
         reuse_noise=False,
-        decision=None,
+        check_stat=False,
         null_input=None,
     ):
         """Return the full powers and exact provenance, and keep the inputs when audit is set.
@@ -361,6 +331,10 @@ class FineValidationEngine:
         2**63. The caller must freeze the effective seeds and check that they
         are unique across calibration and evaluation. The engine does not
         infer independence from stage labels or collect old observations.
+
+        With ``check_stat`` set, the fixed powers come from the fused v3 entry
+        (``compute_fine_stat_v3_u64``), and its device ``[n_peak, d_rho]`` must
+        equal ``fine_decision.fine_stat_v3`` of the same exact fine powers.
         """
         seed = _integer(seed, "seed", 0, (1 << 64) - 1)
         amplitude = _positive(amplitude, "amplitude", allow_zero=True)
@@ -373,9 +347,10 @@ class FineValidationEngine:
             )
         if type(reuse_noise) is not bool:
             raise TypeError("reuse_noise must be Boolean")
-        selected_decision = _decision(decision)
-        if selected_decision is not None and not self.kernel.supports_fused_fine_mask():
-            raise ValueError("selected kernel lacks the device Q16 epilogue")
+        if type(check_stat) is not bool:
+            raise TypeError("check_stat must be Boolean")
+        if check_stat and not self.kernel.supports_fine_stat_v3():
+            raise ValueError("selected kernel lacks the fine decision v3 statistic")
         if null_input is not None:
             if not isinstance(null_input, PreparedNullInput):
                 raise TypeError("null_input must come from prepare_null_input")
@@ -489,25 +464,20 @@ class FineValidationEngine:
         fixed_rows = cp.zeros((3, rows, 2), dtype=cp.int32)
         fixed_fine = cp.zeros((3, FINE_BINS), dtype=cp.uint64)
         handle = self.kernel.create_raw(rows, packed.data.ptr)
-        device_mask = None
+        device_stat = None
         try:
-            if selected_decision is not None:
-                d_mask = cp.zeros(1, dtype=cp.int32)
-                self.kernel.compute_fused_fine_mask_u64(
+            if check_stat:
+                d_stat = cp.zeros(2, dtype=cp.uint64)
+                self.kernel.compute_fine_stat_v3_u64(
                     handle,
                     self.packed_weights.ctypes.data,
-                    selected_decision["anchor_bin"],
-                    selected_decision["designated_half_width"],
-                    pack_bulk_mask(selected_decision["bulk_mask"]),
-                    selected_decision["cfar_rank"],
-                    selected_decision["multiplier_q16"],
                     fixed_fine.data.ptr,
-                    d_mask.data.ptr,
+                    d_stat.data.ptr,
                     fixed_rows.data.ptr,
                 )
                 cp.cuda.get_current_stream().synchronize()
-                device_mask = int(cp.asnumpy(d_mask)[0])
-                execution = "fused_fine_device_q16_with_exact_row_tap"
+                device_stat = [int(v) for v in cp.asnumpy(d_stat)]
+                execution = "fused_fine_device_v3_stat_with_exact_row_tap"
             elif self.kernel.supports_fused_fine():
                 self.kernel.compute_fused_fine_u64(
                     handle,
@@ -560,13 +530,11 @@ class FineValidationEngine:
                 np.isfinite(fine[stage]).all() and np.isfinite(coarse[stage]).all()
             ):
                 raise ValueError("nonfinite floating power output")
-        if selected_decision is not None:
-            expected_mask = fine_mask_decision(
-                fine[STAGE_FIXED_FLOAT_DECISION], **selected_decision
-            )
-            if expected_mask.mask != device_mask:
+        if check_stat:
+            expected = fine_stat_v3(fine[STAGE_FIXED_FLOAT_DECISION])
+            if device_stat != [expected.n_peak, expected.d_rho]:
                 raise AssertionError(
-                    "device Q16 epilogue differs from exact host decision"
+                    "device v3 statistic differs from the exact host statistic"
                 )
         result = {
             "schema": SCHEMA,
@@ -583,8 +551,8 @@ class FineValidationEngine:
             "integer_bounds": dict(self.bounds),
             "input_identity_sha256": self.input_identity_sha256,
             "execution_form": execution,
-            "device_q16_mask": device_mask,
-            "device_q16_checked": selected_decision is not None,
+            "device_stat": device_stat,
+            "device_stat_checked": check_stat,
             "input_arithmetic": "complex64 independent Gaussian samples and additive signals; complex128 detector projection/FFT, float64 sums",
             "physical_certification": False,
         }

@@ -1,25 +1,24 @@
 # Capture-specific fine replay and score export
 
 The purpose of `replay-fine-capture` is to recompute the submitted fine
-decision from synchronized native voltage, mask, and coarse-power files, and,
-for `fine_decision_v3`, `dtv_stat` files. It exports the exact decimal Q16
+decision from synchronized native voltage, mask and `dtv_stat` files. It exports the exact decimal Q16
 keep boundary, the usable reference count, the validity, and the source frame
 provenance. The runtime bundle is left unchanged, and no operating threshold
 is chosen.
 
-The detector does not decide a `fine_decision_v3` channel. It writes the pair
+The detector does not decide a channel. It writes the pair
 `[n_peak, d_rho]` to `dtv_stat` and leaves the channel's `dtv_mask` row at 0.
-Kotekan's `DtvRfiMask` then applies the channel's word. For such a channel the
+Kotekan's `DtvRfiMask` then applies the channel's word. The
 replay recomputes the pair with `fine_stat_v3` and requires the recorded pair
 to match it bit for bit. It requires the recorded mask row to be 0. It also
 exports `expected_decision`, the decision that `DtvRfiMask` makes from the
 reference pair at the word the stage applies (`v3_word`: the power-limit word
-where an older bundle carries one, and `cfar_multiplier_q16` otherwise). `masks_from_stat`
+where the bundle carries one, and `cfar_multiplier_q16` otherwise). `masks_from_stat`
 computes it: 1 rejects and 0 keeps, and a frame with `d_rho = 0` is rejected.
 The permanent-mask list and the mask switch of `DtvRfiMask` are not part of it.
 `DtvRfiMask` writes its decision only into the combined RFI mask, which the
 capture does not hold, so `expected_decision` is exported and not compared. A
-plan with a v3 profile and no `stat` files is refused.
+plan without `stat` files is refused.
 
 Install this branch in its own environment and run:
 
@@ -54,7 +53,7 @@ unbound control frequency. Of the two blocks, the first is a seeded
 synthetic draw, and the second is zero voltage, which produces invalid reference support. The
 expected outcome is exact agreement for all four frequency and block
 comparisons, two score rows, one invalid row, and status `invalid_support`.
-The invalid row has `valid: false`, `n_bulk: 0`, `required_multiplier_q16: null`,
+The invalid row has `valid: false`, `n_bulk: 128`, `required_multiplier_q16: null`,
 and recorded mask zero. It is never replaced by a numerical score or silently
 removed.
 
@@ -64,13 +63,11 @@ point. In the example, the saved products come from the CPU reference, and the
 binary and configuration evidence is labeled synthetic. Exact arithmetic and
 the refusal paths are checked by the component tests.
 
-`--decision-version fine_decision_v3` binds the channel for fine decision v3
-and also writes `stat.raw`. The synthetic bundle has a word of
-393216 (6.0 in Q16) and a power-limit word of 278528 (4.25), and the stage
-applies the power-limit word. At that word the random block is flagged, and
+The synthetic bundle binds the channel with a fixed word of 278528 (4.25 in
+Q16), and the example writes `stat.raw`. At that word the random block is flagged, and
 its recorded mask is 0. The zero block has `d_rho = 0`, so its row is invalid
 and its `expected_decision` is 1. With `--valid-only`, the second random block
-is kept. The word of 6.0 keeps both random blocks.
+is kept. A word of 393216 (6.0) keeps both random blocks.
 
 ## Supported capture format
 
@@ -104,20 +101,19 @@ configurations also write `dtv_stat` with `hdf5FileWrite`, not
 `rawFileWrite`: the Pathfinder recv node in frames of 1024 blocks, and the
 F-engine one block per frame. CHIME's `dtv.j2` writes raw frames, but its
 bundles use `chime_freq_id`, which the replay refuses. The command cannot yet
-replay a recorded v3 capture. The v3 checks run on captures in the pinned
+replay a recorded capture. The checks run on captures in the pinned
 layout, such as the synthetic example.
 
 The FPGA sequence of a mask or stat frame is that of the first voltage sample
 in the block, and its downsampling is the input downsampling times the block
-length. Every plan needs the mask and stat files. Kernel core 5.0.0 removed the
-frame powers, and the replay no longer reads `dtv_powers` files.
+length. Every plan needs the mask and stat files.
 
 The submitted loader binds physical channels 14 to 36 and the CH37 control
 row of the bundle. A bound control is scored like a pilot, and its saved mask
 must be zero, as the stage writes it without `mask_control`. Unbound
 frequencies must have zero saved masks, and they receive parity checks but no
 fine score. In `stat` files, the rows of
-unbound, v1 and v2 frequencies must hold `[0, 2^64 - 1]`, the pair of a row
+unbound frequencies must hold `[0, 2^64 - 1]`, the pair of a row
 the detector does not evaluate. Every bound captured profile
 must be in the export with `fine_calibration.status: calibrated`, or
 `control` on CH37. That label is
@@ -149,7 +145,7 @@ The plan has schema `pilotproxy_capture_fine_replay_plan_v1` and contains:
 | `input_state_contract` | Fixed ordered inputs, gains, quantization, preprocessing, and validity interval |
 | `producer` | Recorded runtime producer and configuration contract |
 | `bundle_files` | All five runtime bundle members, individually pinned, retaining their names in one directory |
-| `raw_files` | Explicit ordered arrays named `voltage`, `masks`, and `powers`, and `stat` for the `dtv_stat` frames; no globs or inferred sorting. `stat` is required when a bound profile uses `fine_decision_v3`, and optional otherwise |
+| `raw_files` | Explicit ordered arrays named `voltage`, `masks` and `stat` (the `dtv_stat` frames), all required; no globs or inferred sorting |
 | `profiles` | One `{physical_channel, profile_id}` entry per bound captured profile |
 
 Packing schema `pilotproxy_capture_packing_v1` specifies `layout: TFPD`,
@@ -194,9 +190,8 @@ runtime producer and the exact installed reference sources and environment.
 Every score keeps the raw file paths, byte offsets, metadata hashes, timing and
 frequency identity, recorded and expected masks and statistics, support, and
 the exact Q16 boundary. With `stat` files it also keeps the recorded and
-expected pairs. A v3 score also has `expected_decision`. `bundle_multiplier_q16`
-is the word the stage applies: `cfar_multiplier_q16` for v1 and v2, and
-`v3_word` for v3. A valid always-masked boundary is written as the
+expected pairs. Every score also has `expected_decision`. `bundle_multiplier_q16`
+is the word the stage applies, `v3_word`. A valid always-masked boundary is written as the
 decimal string `18446744073709551616`, and an invalid row has a null boundary.
 
 The exported `trial_id` is derived from native block content, timing, clock

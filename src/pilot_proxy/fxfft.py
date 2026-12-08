@@ -3,8 +3,8 @@
 fine reduction.
 
 This module is the verification reference for the window-axis FFT of the
-fine detection path (``docs/DESIGN_DECISIONS.md``, "The deployed decision
-is the fine designated-set CFAR in the kernel"). The CUDA deployment must
+fine detection path (``docs/DESIGN_DECISIONS.md``, "The decision is fine
+decision v3, formed in the kernel"). The CUDA deployment must
 reproduce these outputs bit for bit, and ``tests/core/test_fxfft256.py``
 holds the golden-vector gate. In the offline analyzer, the float pipeline
 (``fine_reduction.py``) is a different code path. A library FFT cannot

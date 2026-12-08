@@ -97,7 +97,7 @@ class KernelFeatures:
 # Only the core major version is bound to the PilotProxy C API. Older
 # libraries use a different symbol namespace and must be rebuilt together with
 # their consumers.
-REQUIRED_CORE_MAJOR = 5
+REQUIRED_CORE_MAJOR = 6
 
 
 @dataclass(frozen=True)
@@ -322,62 +322,6 @@ class PilotProxyKernel:
         if self._has_supports_fused_fine:
             self._lib.PilotProxy_Supports_FusedFine.argtypes = []
             self._lib.PilotProxy_Supports_FusedFine.restype = ctypes.c_int
-        self._has_fused_fine_mask_u64 = _has_symbol(
-            self._lib, "PilotProxy_Compute_FusedFineMask_U64"
-        )
-        if self._has_fused_fine_mask_u64:
-            self._lib.PilotProxy_Compute_FusedFineMask_U64.argtypes = [
-                ctypes.c_void_p,   # handle
-                ctypes.c_void_p,   # weights pointer (host)
-                ctypes.c_int,      # anchor_bin
-                ctypes.c_int,      # designated_half_width
-                ctypes.POINTER(ctypes.c_uint64),  # bulk mask words (host, 4)
-                ctypes.c_int,      # cfar_rank
-                ctypes.c_ulonglong,  # multiplier_q16
-                ctypes.c_void_p,   # device uint64 fine-power accumulator
-                ctypes.c_void_p,   # device int32 mask output
-                ctypes.c_void_p,   # optional device int32 row-projection tap (or NULL)
-            ]
-            self._lib.PilotProxy_Compute_FusedFineMask_U64.restype = None
-        self._has_supports_fused_fine_mask = _has_symbol(
-            self._lib, "PilotProxy_Supports_FusedFineMask"
-        )
-        if self._has_supports_fused_fine_mask:
-            self._lib.PilotProxy_Supports_FusedFineMask.argtypes = []
-            self._lib.PilotProxy_Supports_FusedFineMask.restype = ctypes.c_int
-        self._has_fused_fine_mask_with_support_u64 = _has_symbol(
-            self._lib, "PilotProxy_Compute_FusedFineMaskWithSupport_U64"
-        )
-        if self._has_fused_fine_mask_with_support_u64:
-            self._lib.PilotProxy_Compute_FusedFineMaskWithSupport_U64.argtypes = [
-                ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_int,
-                ctypes.POINTER(ctypes.c_uint64), ctypes.c_int, ctypes.c_ulonglong,
-                ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
-                ctypes.c_void_p,
-            ]
-            self._lib.PilotProxy_Compute_FusedFineMaskWithSupport_U64.restype = None
-        self._has_supports_fused_fine_mask_with_support = _has_symbol(
-            self._lib, "PilotProxy_Supports_FusedFineMaskWithSupport"
-        )
-        if self._has_supports_fused_fine_mask_with_support:
-            self._lib.PilotProxy_Supports_FusedFineMaskWithSupport.argtypes = []
-            self._lib.PilotProxy_Supports_FusedFineMaskWithSupport.restype = ctypes.c_int
-        self._has_fused_fine_mask_v2 = all(
-            _has_symbol(self._lib, name) for name in (
-                "PilotProxy_Compute_FusedFineMaskV2_U64",
-                "PilotProxy_Compute_FusedFineMaskV2WithSupport_U64",
-                "PilotProxy_Supports_FusedFineMaskV2",
-            )
-        )
-        if self._has_fused_fine_mask_v2:
-            self._lib.PilotProxy_Compute_FusedFineMaskV2_U64.argtypes = (
-                self._lib.PilotProxy_Compute_FusedFineMask_U64.argtypes)
-            self._lib.PilotProxy_Compute_FusedFineMaskV2_U64.restype = None
-            self._lib.PilotProxy_Compute_FusedFineMaskV2WithSupport_U64.argtypes = (
-                self._lib.PilotProxy_Compute_FusedFineMaskWithSupport_U64.argtypes)
-            self._lib.PilotProxy_Compute_FusedFineMaskV2WithSupport_U64.restype = None
-            self._lib.PilotProxy_Supports_FusedFineMaskV2.argtypes = []
-            self._lib.PilotProxy_Supports_FusedFineMaskV2.restype = ctypes.c_int
         self._has_fine_stat_v3 = all(
             _has_symbol(self._lib, name)
             for name in ("PilotProxy_Compute_FineStatV3_U64", "PilotProxy_Supports_FineStatV3")
@@ -719,178 +663,6 @@ class PilotProxyKernel:
         )
         self._check_call("PilotProxy_Compute_FusedFine_U64")
 
-    def supports_fused_fine_mask(self) -> bool:
-        """Return True when the decision epilogue (core 2.3.0) is available."""
-        if not getattr(self, "_has_fused_fine_mask_u64", False):
-            return False
-        if getattr(self, "_has_supports_fused_fine_mask", False):
-            return bool(int(self._lib.PilotProxy_Supports_FusedFineMask()) == 1)
-        return True
-
-    def compute_fused_fine_mask_u64(
-        self, handle, weights_ptr, anchor_bin, designated_half_width, bulk_mask_words,
-        cfar_rank, multiplier_q16, fine_powers_ptr, mask_ptr,
-        row_projections_tap_ptr=0,
-    ):
-        """Compute the fine decision v1 mask with an optional row-projection tap."""
-        self._compute_fused_fine_mask_u64(
-            handle, weights_ptr, anchor_bin, designated_half_width, bulk_mask_words,
-            cfar_rank, multiplier_q16, fine_powers_ptr, mask_ptr,
-            row_projections_tap_ptr,
-        )
-
-    def supports_fused_fine_mask_with_support(self) -> bool:
-        """Return True when the additive full-rate rank-support outputs exist."""
-        if not getattr(self, "_has_fused_fine_mask_with_support_u64", False):
-            return False
-        if getattr(self, "_has_supports_fused_fine_mask_with_support", False):
-            return bool(int(self._lib.PilotProxy_Supports_FusedFineMaskWithSupport()) == 1)
-        return True
-
-    def compute_fused_fine_mask_with_support_u64(
-        self, handle, weights_ptr, anchor_bin, designated_half_width, bulk_mask_words,
-        cfar_rank, multiplier_q16, fine_powers_ptr, mask_ptr, rank_valid_ptr,
-        n_bulk_ptr, row_projections_tap_ptr=0,
-    ):
-        """Write the mask bits and the int32[batch] rank_valid and n_bulk outputs.
-
-        Rank validity does not cover input-health or calibration
-        qualification. All device output regions must be distinct. For
-        insufficient rank support, (0, count) is written to the required
-        support outputs, and (1, count) is written otherwise.
-        """
-        support = (
-            _checked_uint64(rank_valid_ptr, field="rank_valid_ptr", positive=True),
-            _checked_uint64(n_bulk_ptr, field="n_bulk_ptr", positive=True),
-        )
-        self._compute_fused_fine_mask_u64(
-            handle, weights_ptr, anchor_bin, designated_half_width, bulk_mask_words,
-            cfar_rank, multiplier_q16, fine_powers_ptr, mask_ptr,
-            row_projections_tap_ptr, support=support,
-        )
-
-    def supports_fused_fine_mask_v2(self) -> bool:
-        """Return True when the fine decision v2 entry points are available."""
-        return bool(getattr(self, "_has_fused_fine_mask_v2", False)
-                    and int(self._lib.PilotProxy_Supports_FusedFineMaskV2()) == 1)
-
-    def compute_fused_fine_mask_v2_u64(
-        self, handle, weights_ptr, anchor_bin, designated_half_width, bulk_mask_words,
-        cfar_rank, multiplier_q16, fine_powers_ptr, mask_ptr,
-        row_projections_tap_ptr=0,
-    ):
-        """Compute the fine decision v2 mask, with the arguments of the v1 call."""
-        self._compute_fused_fine_mask_u64(
-            handle, weights_ptr, anchor_bin, designated_half_width, bulk_mask_words,
-            cfar_rank, multiplier_q16, fine_powers_ptr, mask_ptr,
-            row_projections_tap_ptr, version=2,
-        )
-
-    def compute_fused_fine_mask_v2_with_support_u64(
-        self, handle, weights_ptr, anchor_bin, designated_half_width, bulk_mask_words,
-        cfar_rank, multiplier_q16, fine_powers_ptr, mask_ptr, rank_valid_ptr,
-        n_bulk_ptr, row_projections_tap_ptr=0,
-    ):
-        """Compute the fine decision v2 mask with the rank-support outputs."""
-        support = (
-            _checked_uint64(rank_valid_ptr, field="rank_valid_ptr", positive=True),
-            _checked_uint64(n_bulk_ptr, field="n_bulk_ptr", positive=True),
-        )
-        self._compute_fused_fine_mask_u64(
-            handle, weights_ptr, anchor_bin, designated_half_width, bulk_mask_words,
-            cfar_rank, multiplier_q16, fine_powers_ptr, mask_ptr,
-            row_projections_tap_ptr, support=support, version=2,
-        )
-
-    def _compute_fused_fine_mask_u64(
-        self,
-        handle,
-        weights_ptr: int,
-        anchor_bin: int,
-        designated_half_width: int,
-        bulk_mask_words,
-        cfar_rank: int,
-        multiplier_q16: int,
-        fine_powers_ptr: int,
-        mask_ptr: int,
-        row_projections_tap_ptr: int = 0,
-        *,
-        support: tuple[int, int] | None = None,
-        version: int = 1,
-    ):
-        """Run the deployed fused form of the fine decision (kernel core 2.3.0).
-
-        Packed samples and bundle constants go in, and one mask bit per
-        aligned frame comes out. The fused datapath is followed by the
-        frozen fine decision v1 epilogue, which is bit-identical to
-        ``pilot_proxy.fine_decision.fine_mask_decision`` over the same exact
-        fine powers. ``bulk_mask_words`` is the 4-word packed 256-bit bulk
-        mask (``fine_decision.pack_bulk_mask``). ``mask_ptr`` must address
-        ``batch`` int32 on the device. The library zeros this buffer and
-        also uses it as the completion counter during the launch.
-        ``fine_powers_ptr`` is the required exact accumulator.
-
-        When nonzero, ``row_projections_tap_ptr`` receives the exact row
-        projections. It is 0 in production. The anchor, width, rank, and multiplier are taken from
-        the runtime bundle.
-        """
-        symbol = "PilotProxy_Compute_FusedFineMaskWithSupport_U64" if support is not None else "PilotProxy_Compute_FusedFineMask_U64"
-        feature = "_has_fused_fine_mask_with_support_u64" if support is not None else "_has_fused_fine_mask_u64"
-        if version == 2:
-            symbol = symbol.replace("FusedFineMask", "FusedFineMaskV2")
-            feature = "_has_fused_fine_mask_v2"
-        elif version != 1:
-            raise ValueError("version must be 1 or 2.")
-        if not getattr(self, feature, False):
-            raise RuntimeError(
-                f"Kernel library does not expose {symbol}."
-            )
-        raw_words = list(bulk_mask_words)
-        if len(raw_words) != 4:
-            raise ValueError("bulk_mask_words must contain 4 uint64 words.")
-        words = [
-            _checked_uint64(word, field=f"bulk_mask_words[{index}]")
-            for index, word in enumerate(raw_words)
-        ]
-        multiplier = _checked_uint64(
-            multiplier_q16,
-            field="multiplier_q16",
-            positive=True,
-        )
-        anchor = _checked_c_int(
-            anchor_bin,
-            field="anchor_bin",
-            minimum=0,
-            maximum=255,
-        )
-        half_width = _checked_c_int(
-            designated_half_width,
-            field="designated_half_width",
-            minimum=0,
-            maximum=127,
-        )
-        rank = _checked_c_int(
-            cfar_rank,
-            field="cfar_rank",
-            minimum=0,
-            maximum=255,
-        )
-        arr = (ctypes.c_uint64 * 4)(*words)
-        getattr(self._lib, symbol)(
-            handle,
-            weights_ptr,
-            anchor,
-            half_width,
-            arr,
-            rank,
-            multiplier,
-            fine_powers_ptr,
-            mask_ptr,
-            *(support or ()),
-            row_projections_tap_ptr if row_projections_tap_ptr else None,
-        )
-        self._check_call(symbol)
-
     def supports_fine_stat_v3(self) -> bool:
         """Return True when the fine decision v3 entry point is available."""
         return bool(getattr(self, "_has_fine_stat_v3", False)
@@ -902,7 +674,7 @@ class PilotProxyKernel:
         """Compute the fine decision v3 statistic ``[n_peak, d_rho]`` of every batch entry.
 
         ``stat_ptr`` must address ``2 * batch`` uint64 on the device, and
-        ``fine_powers_ptr`` the exact fine powers, as for the v1 and v2 calls.
+        ``fine_powers_ptr`` the exact fine-power accumulator.
         The consumer applies its word with ``fine_decision.fine_keep_v3``.
         """
         symbol = "PilotProxy_Compute_FineStatV3_U64"

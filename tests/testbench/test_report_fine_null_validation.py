@@ -34,13 +34,13 @@ def study(tmp_path):
     path = out / "trial-identities.npy"
     ids = np.load(path, allow_pickle=False)
     new = np.array([("null_validation", 2048, i, 120 + i, 120 + i,
-        2 + (hashlib.sha256(f"{REDUCER.PLAN_SCHEMA}:fixture-choice:null_validation:{i}".encode()).digest()[0] & 1))
+        2 + (hashlib.sha256(f"{REDUCER.SEED_NAMESPACE}:fixture-choice:null_validation:{i}".encode()).digest()[0] & 1))
         for i in range(2)], dtype=ids.dtype)
     np.save(path, np.concatenate((ids, new)), allow_pickle=False)
     plan = REDUCER.read_json(out / "plan.json")
     plan["identities_sha256"] = REDUCER.sha(path)
     plan["counts"]["null_validation"] = 2
-    plan["false_alarm_gate"] = {"confidence": .95, "family_tests": 1334,
+    plan["false_alarm_gate"] = {"confidence": .95, "family_tests": 2,
         "cap_multiple": 2., "pointwise_width_max_multiple_nominal": 1.}
     write(out / "plan.json", plan)
     # Rebind this synthetic fixture before calibration, never after its freeze.
@@ -66,8 +66,8 @@ def validation(out, plan, *, special=False, no_exceedances=False, coarse_members
         coarse[0, :, 0] = 150
     if special:
         fine[0, :, 0, :] = 0
-        fine[0, :, 0, 202] = 100  # positive designated / zero bulk = sentinel
-        fine[1, :, 1:, :] = 0    # undefined rank, retained in denominator
+        fine[0, :, 0, 202] = 1 << 62  # keep word above 2**64 - 1 = sentinel
+        fine[1, :, 1:, :] = 0    # no decision (d_rho = 0), retained in denominator
         coarse[1, :, 1:] = 0
     if coarse_members is not None:
         coarse = np.full_like(coarse, coarse_members)
@@ -92,12 +92,12 @@ def test_two_trial_engineering_report_has_full_denominators_and_failing_gates(tm
     validation(out, plan)
     result = REPORT.run(out)
     assert result["trials_per_policy"] == 2
-    assert result["primary_family_size"] == 1334
-    assert result["primary_policy_rows"] == result["failed_primary_rows"] == 58
+    assert result["primary_family_size"] == 2
+    assert result["primary_policy_rows"] == result["failed_primary_rows"] == 2
     assert result["passed_primary_rows"] == 0
     assert result["all_primary_gates_passed"] is False
     assert 'ignores those labels' in result["null_fixture_labels"]
-    assert len(result["rows"]) == 8 * 7 * 4 * 3 + 6 * 3
+    assert len(result["rows"]) == 7 * 3 + 6 * 3
     for row in result["rows"]:
         assert row["exceedances"] == 1
         assert row["invalid_trials"] == 0
@@ -131,8 +131,8 @@ def test_primary_gate_passes_only_when_every_criterion_is_met(tmp_path, monkeypa
     reasons = ([] if cap else ["simultaneous_cap_not_demonstrated"]) + ([] if width else ["pointwise_precision_not_met"])
     passed = cap and width
     assert result["all_primary_gates_passed"] is passed
-    assert result["passed_primary_rows"] == (58 if passed else 0)
-    assert result["failed_primary_rows"] == (0 if passed else 58)
+    assert result["passed_primary_rows"] == (2 if passed else 0)
+    assert result["failed_primary_rows"] == (0 if passed else 2)
     for row in result["rows"]:
         if row["primary_family"]:
             assert row["gate_failure_reasons"] == reasons
@@ -153,7 +153,7 @@ def test_frame_level_rows_use_the_fine_sums_not_the_raw_coarse_members(tmp_path)
         assert row["exceedances"] == 1
     assert "all-bin sums of the fine powers" in result["coarse_scope"]
     data = np.load(out / "reports/null_validation/ch14.npz")
-    p0, p_ref = 248 * 100 + 8 * 600, 2 * 256 * 100
+    p0, p_ref = 249 * 100 + 7 * 600, 2 * 256 * 100
     np.testing.assert_allclose(data["coarse_float"][0, :3], 2 * p0 / p_ref, rtol=1e-15)
     np.testing.assert_allclose(data["coarse_float"][1, :3], 1.0, rtol=1e-15)
 

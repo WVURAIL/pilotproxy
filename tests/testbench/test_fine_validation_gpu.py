@@ -166,26 +166,20 @@ def test_shared_noise_reuse_is_exact_and_inputs_are_not_changed(engine):
 
 
 @pytest.mark.cuda
-def test_optional_device_q16_epilogue_matches_host_and_preserves_powers(engine):
-    from pilot_proxy.fine_reduction import independent_bin_mask
+def test_optional_device_v3_stat_matches_host_and_preserves_powers(engine):
+    from pilot_proxy.fine_decision import fine_stat_v3
+    from pilot_proxy.testbench.sensitivity_study import STAGE_FIXED_FLOAT_DECISION
 
-    decision = {
-        "anchor_bin": 0,
-        "designated_half_width": 2,
-        "bulk_mask": independent_bin_mask(256, designated_bins=[0]),
-        "cfar_rank": 62,
-        "multiplier_q16": 65536,
-    }
-    base = engine.evaluate(20260909006, 0.1)
-    for eta in (1, 65536, 2**64 - 1):
-        decision["multiplier_q16"] = eta
-        tested = engine.evaluate(20260909006, 0.1, decision=decision)
-        assert tested["device_q16_checked"]
-        assert tested["device_q16_mask"] in (0, 1)
+    for amplitude in (0, 0.1):
+        base = engine.evaluate(20260909006, amplitude)
+        tested = engine.evaluate(20260909006, amplitude, check_stat=True)
+        assert tested["device_stat_checked"] and not base["device_stat_checked"]
         assert tested["output_sha256"] == base["output_sha256"]
-    decision["bulk_mask"][:] = False
-    tested = engine.evaluate(20260909006, 0.1, decision=decision)
-    assert tested["device_q16_mask"] == 0
+        stat = fine_stat_v3(tested["powers_by_stage"][STAGE_FIXED_FLOAT_DECISION])
+        assert tested["device_stat"] == [stat.n_peak, stat.d_rho]
+        assert stat.d_rho > 0
+    with pytest.raises(TypeError):
+        engine.evaluate(20260909006, 0.1, check_stat=1)
 
 
 @pytest.mark.cuda

@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-SPEC = importlib.util.spec_from_file_location("reduce_fine_validation_v1_tested", ROOT / "tools/reduce_fine_validation.py")
+SPEC = importlib.util.spec_from_file_location("reduce_fine_validation_tested", ROOT / "tools/reduce_fine_validation.py")
 REDUCER = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = REDUCER
 SPEC.loader.exec_module(REDUCER)
@@ -18,12 +18,11 @@ def write(path, value):
     path.write_text(json.dumps(value))
 
 
-# Seven distinct calibrated anchors and an odd nominal one. Each tone sits at an
-# odd designated bin, so it is in no anchor's (even) bulk.
+# Seven carrier cases. Each tone sits at an odd bin, outside the even reference bins.
 ANCHORS = [202 + 6 * case for case in range(7)]
-NOMINAL = 195
-TONE_BINS = [a + 1 for a in ANCHORS] + [NOMINAL]
-NULL_TONES = [120 + 5 * slot for slot in range(8)]
+TONE_BINS = [a + 1 for a in ANCHORS]
+NULL_TONE_BIN = 37
+NULL_TONE = 150
 DISCOVERY_TONE = 600
 
 
@@ -39,14 +38,14 @@ def float_powers(fixed, tone_bins):
     return floating
 
 
-def fixture(tmp_path, *, invalid_null=False, invalid_fine_rank=False):
+def fixture(tmp_path, *, invalid_null=False, invalid_float_reference=False):
     out = tmp_path / "study"
     out.mkdir()
     cache = tmp_path / "cache"
     profile = {"physical_channel": 14, "layout": {"target_norm_sq": 100, "reference_norm_sum_sq": 200},
                "cases": [{"calibrated_anchor_bin_normal": 54, "nominal_anchor_bin_normal": 54,
                           "calibrated_anchor_bin_inverted": anchor,
-                          "nominal_anchor_bin_inverted": NOMINAL} for anchor in ANCHORS]}
+                          "nominal_anchor_bin_inverted": 202} for anchor in ANCHORS]}
     write(cache / "plan.json", {"profiles": [profile]})
     source = tmp_path / "generator-source.py"
     source.write_text("# Explicit engineering fake-power generator fixture\n")
@@ -60,9 +59,9 @@ def fixture(tmp_path, *, invalid_null=False, invalid_fine_rank=False):
             "channels": [14], "streams": 2048, "windows": 128, "window_samples": 128, "fine_bins": 256,
             "float_stages": list(REDUCER.FLOAT_STAGES[:-1]), "fixed_stage": REDUCER.FLOAT_STAGES[-1],
             "counts": {"null_calibration": 2, "discovery": 2},
-            "primary_pfa": [0.01, 0.05], "diagnostic_pfa": [0.001],
-            "geometry": {"designated_half_width": 2, "guard_native_bins": 1, "rank_fractions": [.25, .5, .75, 1.]},
-            "evaluation_grid_rule": {"target_probabilities": [.5, .9], "pfa": [.01, .05], "max_points": 61},
+            "primary_pfa": [0.1], "diagnostic_pfa": [0.01, 0.05],
+            "geometry": {"decision": "fine_decision_v3", "searched_bins": 256, "reference_rank": 63},
+            "evaluation_grid_rule": {"target_probabilities": [.5, .9], "pfa": [.1], "max_points": 61},
             "discovery_snr_db": list(range(-66, -20, 3)), "source_sha256": {str(source): REDUCER.sha(source)},
             "identities_sha256": REDUCER.sha(out / "trial-identities.npy"), "cache_path": str(cache),
             "cache_sha256": {"plan.json": REDUCER.sha(cache / "plan.json")}}
@@ -74,19 +73,19 @@ def fixture(tmp_path, *, invalid_null=False, invalid_fine_rank=False):
             fine = np.full((2, second, 3, 256), 100, dtype=np.uint64)
             coarse = np.full((2, second, 3), 100, dtype=np.uint64)
             if case is None:
-                fine[1, :, 0][:, TONE_BINS] = NULL_TONES
+                fine[1, :, 0, NULL_TONE_BIN] = NULL_TONE
                 coarse[1, :, 0] = 120
                 if invalid_null:
                     fine[1, :, 1:, :] = 0
-                tones = TONE_BINS
+                tones = [NULL_TONE_BIN]
             else:
                 # Independent fixture observations at each SNR remain paired.
                 fine[:, 6:, 0, TONE_BINS[case]] = DISCOVERY_TONE
                 coarse[:, 6:, 0] = 140
                 tones = [TONE_BINS[case]]
             floating = float_powers(fine, tones)
-            if invalid_fine_rank:
-                # No floating bulk bin has a reference; the fixed powers and
+            if invalid_float_reference:
+                # No floating even bin has a reference; the fixed powers and
                 # the frame sums stay valid.
                 floating[1, :, :, 1:, ::2] = 0
             arrays = {"fixed_fine": fine, "fixed_coarse": coarse,
@@ -117,18 +116,17 @@ def test_engineering_power_files_end_to_end_complete_frozen_grid(tmp_path):
     calibration = REDUCER.calibrate(out)
     assert calibration["status"] == "calibrated"
     fine = calibration["fine"]["ch14"]
-    assert set(fine) == {str(a) for a in ANCHORS + [NOMINAL]}
-    for slot, anchor in enumerate(ANCHORS + [NOMINAL]):
-        tone = NULL_TONES[slot]
-        for stage_index, stage in enumerate(REDUCER.FLOAT_STAGES):
-            scale = stage_scale(stage_index) if stage_index < 5 else 1
-            for record in fine[str(anchor)][stage].values():
-                assert record["0.01"]["threshold"] == pytest.approx(tone / 100 * scale, rel=1e-12)
-        assert fine[str(anchor)][REDUCER.Q16_STAGE]["62"]["0.01"]["threshold"] == -(-tone * 65536 // 100)
-    assert fine["202"][REDUCER.Q16_STAGE]["62"]["0.01"]["threshold"] == 78644
+    assert set(fine) == {*REDUCER.FLOAT_STAGES, REDUCER.Q16_STAGE}
+    # n_peak = 2 * tone over the median reference 200
     for stage_index, stage in enumerate(REDUCER.FLOAT_STAGES):
         scale = stage_scale(stage_index) if stage_index < 5 else 1
-        p0 = 248 * 100 + sum(NULL_TONES) * scale
+        assert set(fine[stage]) == {"0.01", "0.05", "0.1"}
+        for record in fine[stage].values():
+            assert record["threshold"] == pytest.approx(NULL_TONE / 100 * scale, rel=1e-12)
+    assert fine[REDUCER.Q16_STAGE]["0.1"]["threshold"] == -(-NULL_TONE * 65536 // 100) == 98304
+    for stage_index, stage in enumerate(REDUCER.FLOAT_STAGES):
+        scale = stage_scale(stage_index) if stage_index < 5 else 1
+        p0 = 255 * 100 + NULL_TONE * scale
         assert calibration["coarse"]["ch14"][stage]["0.01"]["threshold"] == pytest.approx(p0 / 25600, rel=1e-12)
     assert (out / "calibration.sha256").read_text().strip() == REDUCER.sha(out / "calibration.json")
     REDUCER.score_stage(out, "discovery")
@@ -138,7 +136,7 @@ def test_engineering_power_files_end_to_end_complete_frozen_grid(tmp_path):
     assert set(frozen["grids"]) == {f"ch14/case{i}" for i in range(7)}
     for case in range(7):
         assert frozen["grids"][f"ch14/case{case}"] == list(np.arange(-52.5, -46.49, .75))
-        assert len(frozen["details"][f"ch14/case{case}"]["curves"]) == 52
+        assert len(frozen["details"][f"ch14/case{case}"]["curves"]) == 2 * REDUCER.CURVES_PER_CELL == 26
     assert (out / "evaluation-grid.sha256").read_text().strip() == REDUCER.sha(out / "evaluation-grid.json")
     REDUCER.rehash(out, frozen["calibration_inputs_sha256"])
     with pytest.raises(ValueError, match="overwrite"):
@@ -146,11 +144,10 @@ def test_engineering_power_files_end_to_end_complete_frozen_grid(tmp_path):
 
 
 def fine_refusals(stages, reason):
-    return {(anchor, stage, int(rank), reason(stage)) for anchor in ANCHORS + [NOMINAL]
-            for stage in stages for rank in REDUCER.construct_geometry(anchor).ranks}
+    return {(stage, reason(stage)) for stage in stages}
 
 
-@pytest.mark.parametrize("damage", ["invalid_null", "invalid_fine_rank"])
+@pytest.mark.parametrize("damage", ["invalid_null", "invalid_float_reference"])
 def test_invalid_null_frame_refuses_instead_of_trimming(tmp_path, damage):
     out = fixture(tmp_path, **{damage: True})
     REDUCER.score_stage(out, "null_calibration")
@@ -158,18 +155,18 @@ def test_invalid_null_frame_refuses_instead_of_trimming(tmp_path, damage):
         REDUCER.calibrate(out)
     report = REDUCER.read_json(out / "calibration-refused.json")
     assert report["null_trials"] == 2
-    fine = {(r["anchor"], r["stage"], r["rank"], r["reason"]) for r in report["refusals"] if "coarse" not in r}
+    fine = {(r["stage"], r["reason"]) for r in report["refusals"] if "coarse" not in r}
     coarse = {(r["stage"], r["reason"]) for r in report["refusals"] if "coarse" in r}
     assert len(fine) + len(coarse) == len(report["refusals"])
     if damage == "invalid_null":
         # Every reference of trial 1 is zero, so every path refuses.
         assert fine == fine_refusals((*REDUCER.FLOAT_STAGES, REDUCER.Q16_STAGE), lambda stage: (
-            "invalid fine ranks must be reported before calibration; no rows are dropped"
-            if stage == REDUCER.Q16_STAGE else "Invalid fine rank"))
+            "frames without a decision must be reported before calibration; no rows are dropped"
+            if stage == REDUCER.Q16_STAGE else "Null frame without a decision"))
         assert coarse == {(stage, "Invalid coarse reference") for stage in REDUCER.FLOAT_STAGES}
     else:
-        # Only the floating fine ranks of trial 1 are invalid.
-        assert fine == fine_refusals(REDUCER.FLOAT_STAGES[:5], lambda stage: "Invalid fine rank")
+        # Only the floating fine statistics of trial 1 have no decision.
+        assert fine == fine_refusals(REDUCER.FLOAT_STAGES[:5], lambda stage: "Null frame without a decision")
         assert not coarse
     assert not (out / "calibration.json").exists()
     assert not (out / "calibration.sha256").exists()
@@ -241,8 +238,8 @@ def test_malformed_score_manifest_cannot_omit_a_declared_cell(tmp_path):
 def test_actual_fixed_float_and_q16_score_shapes_and_coarse_norms():
     fine = np.ones((3, 3, 256), dtype=np.uint64)
     floating = np.repeat(fine[:, None], 5, axis=1).astype(float)
-    values = REDUCER.reduce_powers(floating, fine, [202, 203], 2.)
-    assert values["fine_float"].shape == (3, 2, 6, 4)
+    values = REDUCER.reduce_powers(floating, fine, 2.)
+    assert values["fine_float"].shape == (3, 6) and values["required_q16"].shape == (3,)
     assert values["required_q16"].dtype == np.uint64
     np.testing.assert_array_equal(values["coarse_float"], [[1, 1, 1, .5, .5, .5]] * 3)
     assert np.all(values["fine_float"] == 1)
@@ -253,7 +250,7 @@ def test_frame_level_ratios_are_the_fine_bin_sums_of_every_stage():
     fixed = rng.integers(1, 1 << 40, size=(4, 3, 256), dtype=np.uint64)
     floating = rng.uniform(1.0, 1000.0, size=(4, 5, 3, 256))
     mu0 = 1.25
-    values = REDUCER.reduce_powers(floating, fixed, [202, 203], mu0)
+    values = REDUCER.reduce_powers(floating, fixed, mu0)
     assert values["coarse_valid"].all()
     for stage in range(5):
         p = floating[:, stage].sum(axis=-1)
@@ -308,8 +305,8 @@ def test_raw_coarse_members_are_never_read(tmp_path):
     for name in a:
         np.testing.assert_array_equal(a[name], b[name])
     assert b["coarse_valid"].all()
-    # Frame 1 carries the null tones in eight target bins over a flat 100.
-    p0 = 248 * 100 + sum(NULL_TONES) * np.array([stage_scale(s) for s in range(3)])
+    # Frame 1 carries the null tone in one target bin over a flat 100.
+    p0 = 255 * 100 + NULL_TONE * np.array([stage_scale(s) for s in range(3)])
     np.testing.assert_allclose(b["coarse_float"][1, :3], 2 * p0 / (2 * 256 * 100), rtol=1e-15)
 
 

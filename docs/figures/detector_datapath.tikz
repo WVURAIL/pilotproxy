@@ -23,8 +23,8 @@
   $\times 2$ padded fixed-point FFT (fxfft256) across $W$ windows
   (coherent) $\to$ 256 fine bins, 11.92\,Hz, incoherent feed sum\\
   \scriptsize exact uint64 fine powers $S_n[f]$ for the three terms};
-\node[blk,below=of s2] (v2)
-  {\textbf{Fine decision v3 (design; v1/v2 in Kotekan \texttt{develop}):}
+\node[blk,below=of s2] (dec)
+  {\textbf{Fine decision v3:}
   $n_{\mathrm{peak}}=\max_f 2S_t[f]$ over all 256 bins,
   $d_\rho=$ median of $S_{r1}[f]+S_{r2}[f]$ over the 128 even bins\\
   \scriptsize peak and median $\to$ pair $[n_{\mathrm{peak}},d_\rho]$;
@@ -33,11 +33,11 @@
 \draw[->,thick] (in) -- (seg);
 \draw[->,thick] (seg) -- (s1);
 \draw[->,thick] (s1) -- (s2);
-\draw[->,thick] (s2) -- (v2);
+\draw[->,thick] (s2) -- (dec);
 
 \coordinate (brx) at ([xshift=0.22cm]s1.east);
 \draw[decorate,decoration={brace,amplitude=5pt},thick,PilotProxyGray]
-  (brx |- in.north) -- (brx |- v2.south)
+  (brx |- in.north) -- (brx |- dec.south)
   node[midway,right=7pt,font=\scriptsize\color{PilotProxyGray},align=left,
        text width=2.0cm]
   {two-stage zoom channelization:\\ 390.625\,kHz\\ $\to$ 3051.76\,Hz\\

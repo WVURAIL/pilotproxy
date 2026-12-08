@@ -33,17 +33,24 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 from pilot_proxy.testbench.fine_validation_scores import (
-    construct_geometry, decode_requirements, fixed_scores, float_scores,
+    decode_requirements, fixed_scores, float_scores,
 )
 from pilot_proxy.testbench.fine_validation_stats import (
     empirical_null_threshold, exact_q16_null_threshold, raw_crossing_brackets,
 )
 from pilot_proxy.testbench.sensitivity_study import FLOAT_RESPONSE_STAGES, STAGE_FIXED_Q16_CPU
 
-PLAN_SCHEMA = "literal-fine-validation-campaign-v1"
-SCORE_SCHEMA = "literal-fine-scores-v1"
-CAL_SCHEMA = "literal-fine-calibration-v1"
-GRID_SCHEMA = "literal-fine-evaluation-grid-v1"
+PLAN_SCHEMA = "literal-fine-validation-campaign-v2"
+SCORE_SCHEMA = "literal-fine-scores-v2"
+CAL_SCHEMA = "literal-fine-calibration-v2"
+GRID_SCHEMA = "literal-fine-evaluation-grid-v2"
+# trial identities and fixture labels are hashed under this name (validate_fine_detector.SEED_NAMESPACE)
+SEED_NAMESPACE = "literal-fine-validation-campaign-v1"
+PRIMARY_PFA = [0.1]
+DIAGNOSTIC_PFA = [0.01, 0.05]
+TARGETS = (0.5, 0.9)
+# fine curves of the six float stages and the exact Q16 stage, and the six coarse curves, at each primary Pfa
+CURVES_PER_CELL = (2 * len(FLOAT_RESPONSE_STAGES) + 1) * len(PRIMARY_PFA)
 FLOAT_STAGES = tuple(FLOAT_RESPONSE_STAGES)
 Q16_STAGE = STAGE_FIXED_Q16_CPU
 GRID = np.arange(-66.0, -20.999, 0.75)
@@ -173,13 +180,13 @@ def load_contract(out):
         raise ValueError("Unplanned calibration/discovery counts")
     if plan["discovery_snr_db"] != list(range(-66, -20, 3)):
         raise ValueError("Discovery grid differs")
-    if plan["primary_pfa"] != [0.01, 0.05] or plan["diagnostic_pfa"] != [0.001]:
+    if plan["primary_pfa"] != PRIMARY_PFA or plan["diagnostic_pfa"] != DIAGNOSTIC_PFA:
         raise ValueError("False-alarm levels differ")
-    if (plan["geometry"]["designated_half_width"] != 2
-            or plan["geometry"]["guard_native_bins"] != 1
-            or plan["geometry"]["rank_fractions"] != [0.25, 0.5, 0.75, 1.0]
-            or plan["evaluation_grid_rule"]["target_probabilities"] != [0.5, 0.9]
-            or plan["evaluation_grid_rule"]["pfa"] != [0.01, 0.05]
+    if (plan["geometry"].get("decision") != "fine_decision_v3"
+            or plan["geometry"].get("searched_bins") != 256
+            or plan["geometry"].get("reference_rank") != 63
+            or plan["evaluation_grid_rule"]["target_probabilities"] != list(TARGETS)
+            or plan["evaluation_grid_rule"]["pfa"] != PRIMARY_PFA
             or plan["evaluation_grid_rule"]["max_points"] != 61):
         raise ValueError("Frozen score/grid geometry differs")
     rehash(out, plan["source_sha256"])
@@ -201,19 +208,14 @@ def load_contract(out):
     geometry = {}
     for channel in plan["channels"]:
         profile = profiles[channel]
-        cases = profile["cases"]
-        if len(cases) != 7:
+        if len(profile["cases"]) != 7:
             raise ValueError("Each channel needs all seven frozen cases")
-        anchors = [int(c["calibrated_anchor_bin_inverted"]) for c in cases]
-        nominal = int(cases[0]["nominal_anchor_bin_inverted"])
-        if any(int(c["nominal_anchor_bin_inverted"]) != nominal for c in cases):
-            raise ValueError("Nominal anchor differs between cases")
         layout = profile["layout"]
         target = int(layout["target_norm_sq"])
         reference = int(layout["reference_norm_sum_sq"])
         if target <= 0 or reference <= 0:
             raise ValueError("Nonpositive profile norm")
-        geometry[channel] = {"anchors": anchors + [nominal], "mu0": 2 * target / reference,
+        geometry[channel] = {"mu0": 2 * target / reference,
                              "norm_target": target, "norm_reference_sum": reference}
     cache_snapshot = out / "reduction/cache-plan.json"
     cache_snapshot.parent.mkdir(parents=True, exist_ok=True)
@@ -338,39 +340,22 @@ def frame_powers(float_fine, fixed_fine):
     return float_fine.sum(axis=-1, dtype=np.float64), fixed
 
 
-def reduce_powers(float_fine, fixed_fine, anchors, mu0):
-    """Reduce frame-flat power arrays to six floating ablations and the exact Q16 requirements.
+def reduce_powers(float_fine, fixed_fine, mu0):
+    """Reduce frame-flat power arrays to six floating v3 responses and the exact Q16 keep words.
 
     The frame-level (coarse) ratios use :func:`frame_powers`, the all-bin
     sums of the same fine powers that are read by the fine scores.
     """
     n = len(fixed_fine)
-    fine = np.empty((n, len(anchors), 6, 4))
+    fine = np.empty((n, 6))
     valid = np.empty(fine.shape, dtype=bool)
-    required = np.zeros((n, len(anchors), 4), dtype=np.uint64)
-    always = np.zeros(required.shape, dtype=bool)
-    fixed_valid = np.zeros(required.shape, dtype=bool)
-    bulk_count = np.empty((n, len(anchors)), dtype=np.uint16)
-    cache = {}
-    for slot, anchor in enumerate(anchors):
-        if anchor not in cache:
-            geometry = construct_geometry(anchor)
-            floats = [float_scores(float_fine[:, k], geometry) for k in range(5)]
-            fixed = fixed_scores(fixed_fine, geometry)
-            cache[anchor] = floats, fixed
-        floats, fixed = cache[anchor]
-        for stage, result in enumerate(floats):
-            fine[:, slot, stage] = result["response"]
-            valid[:, slot, stage] = result["valid"]
-        fine[:, slot, 5] = fixed["fixed_float_response"]
-        valid[:, slot, 5] = fixed["valid"]
-        required[:, slot] = fixed["required_q16"]
-        always[:, slot] = fixed["always_masked"]
-        fixed_valid[:, slot] = fixed["valid"]
-        bulk_count[:, slot] = fixed["n_bulk"]
+    for stage in range(5):
+        result = float_scores(float_fine[:, stage])
+        fine[:, stage], valid[:, stage] = result["response"], result["valid"]
+    fixed = fixed_scores(fixed_fine)
+    fine[:, 5], valid[:, 5] = fixed["fixed_float_response"], fixed["valid"]
     coarse, coarse_valid = np.empty((n, 6)), np.empty((n, 6), dtype=bool)
     float_frame, fixed_frame = frame_powers(float_fine, fixed_fine)
-    geometry = construct_geometry(anchors[0])
     for stage in range(6):
         # input-only quantization with ideal unit-modulus weights keeps mu0=1
         normalization = 1.0 if stage in (0, 1, 2) else mu0
@@ -378,11 +363,10 @@ def reduce_powers(float_fine, fixed_fine, anchors, mu0):
         # Only the coarse ratio is needed here. A zero fine placeholder is passed
         # so that float_scores supplies the normalization and no second
         # implementation of it is written.
-        result = float_scores(np.zeros((n, 3, 256)), geometry,
-                              coarse_powers=power, mu0=normalization)
+        result = float_scores(np.zeros((n, 3, 256)), coarse_powers=power, mu0=normalization)
         coarse[:, stage], coarse_valid[:, stage] = result["coarse_ratio"], result["coarse_valid"]
-    return {"fine_float": fine, "fine_valid": valid, "required_q16": required,
-            "always_masked": always, "fixed_valid": fixed_valid, "fixed_n_bulk": bulk_count,
+    return {"fine_float": fine, "fine_valid": valid, "required_q16": fixed["required_q16"],
+            "always_masked": fixed["always_masked"], "fixed_valid": fixed["valid"],
             "coarse_float": coarse, "coarse_valid": coarse_valid}
 
 
@@ -425,7 +409,7 @@ def score_stage(out, phase):
                 for column, channel in enumerate(plan["channels"]):
                     g = geometries[channel]
                     pieces[channel].append(reduce_powers(raw["float_fine"][:, column], raw["fixed_fine"][:, column],
-                        g["anchors"], g["mu0"]))
+                        g["mu0"]))
             cells = [(c, None, pieces[c]) for c in plan["channels"]]
         else:
             cells = []
@@ -439,8 +423,7 @@ def score_stage(out, phase):
                         raw = read_raw(path, metadata, len(plan["discovery_snr_db"]))
                         shape = raw["fixed_fine"].shape[:2]
                         flat = lambda a: a.reshape((-1, *a.shape[2:]))
-                        reduced = reduce_powers(flat(raw["float_fine"]), flat(raw["fixed_fine"]),
-                            [g["anchors"][case], g["anchors"][7]], g["mu0"])
+                        reduced = reduce_powers(flat(raw["float_fine"]), flat(raw["fixed_fine"]), g["mu0"])
                         pieces.append({k: v.reshape((*shape, *v.shape[1:])) for k, v in reduced.items()})
                     cells.append((channel, case, pieces))
         for channel, case, pieces in cells:
@@ -448,10 +431,8 @@ def score_stage(out, phase):
             expected = plan["counts"][phase]
             if any(len(v) != expected for v in merged.values()):
                 raise ValueError("Derived coverage count differs")
-            anchors = geometries[channel]["anchors"] if case is None else [geometries[channel]["anchors"][case], geometries[channel]["anchors"][7]]
             metadata = {"schema": SCORE_SCHEMA, "plan_sha256": bindings["plan.json"], "phase": phase,
-                        "channel": channel, "case_index": case, "anchors": anchors,
-                        "ranks": [construct_geometry(a).ranks.tolist() for a in anchors],
+                        "channel": channel, "case_index": case, "statistic": "fine_decision_v3",
                         "float_stages": list(FLOAT_STAGES), "trials": expected,
                         "snr_db": None if case is None else plan["discovery_snr_db"],
                         "scope": plan["scope"], "mu0_packed_weights": geometries[channel]["mu0"],
@@ -514,17 +495,15 @@ def load_scores(path):
             raise ValueError("Score schema/stages differ")
         if metadata["coordinate_system"] != "native-inverted-adapted":
             raise ValueError("Score coordinate system differs")
-        anchors = metadata["anchors"]
-        if metadata["ranks"] != [construct_geometry(a).ranks.tolist() for a in anchors]:
-            raise ValueError("Score rank geometry differs")
+        if metadata.get("statistic") != "fine_decision_v3":
+            raise ValueError("Score statistic differs")
         lead = (metadata["trials"],) if metadata["snr_db"] is None else (metadata["trials"], len(metadata["snr_db"]))
         layout = {
-            "fine_float": ((*lead, len(anchors), 6, 4), np.float64),
-            "fine_valid": ((*lead, len(anchors), 6, 4), bool),
-            "required_q16": ((*lead, len(anchors), 4), np.uint64),
-            "always_masked": ((*lead, len(anchors), 4), bool),
-            "fixed_valid": ((*lead, len(anchors), 4), bool),
-            "fixed_n_bulk": ((*lead, len(anchors)), np.uint16),
+            "fine_float": ((*lead, 6), np.float64),
+            "fine_valid": ((*lead, 6), bool),
+            "required_q16": (lead, np.uint64),
+            "always_masked": (lead, bool),
+            "fixed_valid": (lead, bool),
             "coarse_float": ((*lead, 6), np.float64),
             "coarse_valid": ((*lead, 6), bool),
         }
@@ -537,7 +516,7 @@ def load_scores(path):
                 raise ValueError(f"Score shape/dtype differs: {name}")
             result[name] = value
         if np.any(result["always_masked"] & ~result["fixed_valid"]):
-            raise ValueError("Invalid rank cannot carry a valid always-masked sentinel")
+            raise ValueError("A frame without a decision cannot carry a valid always-masked sentinel")
         return result, metadata
 
 
@@ -552,39 +531,32 @@ def calibrate(out):
     for channel in plan["channels"]:
         values, metadata = load_scores(out / "scores/null_calibration" / f"ch{channel}.npz")
         if (metadata["channel"] != channel or metadata["case_index"] is not None
-                or metadata["phase"] != "null_calibration" or metadata["plan_sha256"] != bindings["plan.json"]
-                or metadata["anchors"] != geometries[channel]["anchors"]):
+                or metadata["phase"] != "null_calibration" or metadata["plan_sha256"] != bindings["plan.json"]):
             raise ValueError("Null score cell identity differs")
         n = plan["counts"]["null_calibration"]
-        if values["fine_float"].shape != (n, 8, 6, 4) or values["required_q16"].shape != (n, 8, 4):
+        if values["fine_float"].shape != (n, 6) or values["required_q16"].shape != (n,):
             raise ValueError("Null score shapes differ")
         fine[f"ch{channel}"], coarse[f"ch{channel}"] = {}, {}
-        for slot, anchor in enumerate(metadata["anchors"]):
-            if str(anchor) in fine[f"ch{channel}"]:
-                continue
-            dest = fine[f"ch{channel}"].setdefault(str(anchor), {})
-            for stage_index, stage in enumerate((*FLOAT_STAGES, Q16_STAGE)):
-                dest[stage] = {}
-                for rank_column, rank in enumerate(metadata["ranks"][slot]):
-                    dest[stage][str(rank)] = {}
-                    try:
-                        if stage == Q16_STAGE:
-                            sample = decode_requirements(values["required_q16"][:, slot, rank_column],
-                                values["always_masked"][:, slot, rank_column], values["fixed_valid"][:, slot, rank_column])
-                            calibrator = exact_q16_null_threshold
-                        else:
-                            if not values["fine_valid"][:, slot, stage_index, rank_column].all():
-                                raise ValueError("Invalid fine rank")
-                            sample = values["fine_float"][:, slot, stage_index, rank_column]
-                            calibrator = empirical_null_threshold
-                        for pfa in pfas:
-                            record = calibrator(sample, pfa=pfa)
-                            dest[stage][str(rank)][str(pfa)] = record
-                            if record["status"] != "available":
-                                raise ValueError("Null threshold is not deployable")
-                    except (ValueError, TypeError) as error:
-                        refusals.append({"channel": channel, "anchor": anchor, "stage": stage,
-                                         "rank": rank, "reason": str(error)})
+        dest = fine[f"ch{channel}"]
+        for stage_index, stage in enumerate((*FLOAT_STAGES, Q16_STAGE)):
+            dest[stage] = {}
+            try:
+                if stage == Q16_STAGE:
+                    sample = decode_requirements(values["required_q16"], values["always_masked"],
+                                                 values["fixed_valid"])
+                    calibrator = exact_q16_null_threshold
+                else:
+                    if not values["fine_valid"][:, stage_index].all():
+                        raise ValueError("Null frame without a decision")
+                    sample = values["fine_float"][:, stage_index]
+                    calibrator = empirical_null_threshold
+                for pfa in pfas:
+                    record = calibrator(sample, pfa=pfa)
+                    dest[stage][str(pfa)] = record
+                    if record["status"] != "available":
+                        raise ValueError("Null threshold is not deployable")
+            except (ValueError, TypeError) as error:
+                refusals.append({"channel": channel, "stage": stage, "reason": str(error)})
         for stage_index, stage in enumerate(FLOAT_STAGES):
             coarse[f"ch{channel}"][stage] = {}
             try:
@@ -620,7 +592,7 @@ def curve_grid(snr_db, curves):
         raise ValueError("Full declared discovery grid and nonempty curves are required")
     selected, details, fallback = set(), [], False
     for name, rates in curves.items():
-        for target in (0.5, 0.9):
+        for target in TARGETS:
             result = raw_crossing_brackets(snr, rates, target=target)
             segments = [v["indices"] for v in result["upward_brackets"] + result["downward_brackets"]] + result["plateau_segments"]
             if not segments:
@@ -668,23 +640,19 @@ def freeze_grid(out):
                     or metadata["snr_db"] != plan["discovery_snr_db"]):
                 raise ValueError("Discovery score cell identity differs")
             n, ns = plan["counts"]["discovery"], len(plan["discovery_snr_db"])
-            if (values["fine_float"].shape != (n, ns, 2, 6, 4)
-                    or values["required_q16"].shape != (n, ns, 2, 4)
-                    or metadata["anchors"] != [geometries[channel]["anchors"][case], geometries[channel]["anchors"][7]]):
-                raise ValueError("Discovery score shape/geometry differs")
+            if values["fine_float"].shape != (n, ns, 6) or values["required_q16"].shape != (n, ns):
+                raise ValueError("Discovery score shape differs")
             curves = {}
-            anchor = str(metadata["anchors"][0])
-            rank = str(metadata["ranks"][0][1])
             try:
                 for stage_index, stage in enumerate((*FLOAT_STAGES, Q16_STAGE)):
-                    thresholds = calibration["fine"][f"ch{channel}"][anchor][stage][rank]
+                    thresholds = calibration["fine"][f"ch{channel}"][stage]
                     if stage == Q16_STAGE:
-                        sample = decode_requirements(values["required_q16"][:, :, 0, 1],
-                            values["always_masked"][:, :, 0, 1], values["fixed_valid"][:, :, 0, 1])
+                        sample = decode_requirements(values["required_q16"], values["always_masked"],
+                                                     values["fixed_valid"])
                     else:
-                        if not values["fine_valid"][:, :, 0, stage_index, 1].all():
-                            raise ValueError("Invalid discovery rank")
-                        sample = values["fine_float"][:, :, 0, stage_index, 1]
+                        if not values["fine_valid"][:, :, stage_index].all():
+                            raise ValueError("Discovery frame without a decision")
+                        sample = values["fine_float"][:, :, stage_index]
                         if not np.isfinite(sample).all():
                             raise ValueError("Nonfinite discovery response")
                     for pfa in plan["primary_pfa"]:
@@ -696,7 +664,7 @@ def freeze_grid(out):
                     for pfa in plan["primary_pfa"]:
                         threshold = calibration["coarse"][f"ch{channel}"][stage][str(pfa)]["threshold"]
                         curves[f"coarse/{stage}/pfa{pfa}"] = np.mean(values["coarse_float"][:, :, stage_index] > threshold, axis=0)
-                if len(curves) != 26:
+                if len(curves) != CURVES_PER_CELL:
                     raise ValueError("Missing discovery curve")
                 grids[key], details[key] = curve_grid(plan["discovery_snr_db"], curves)
             except (ValueError, KeyError, TypeError) as error:
@@ -706,7 +674,7 @@ def freeze_grid(out):
               "coordinate_system": plan["coordinate_system"],
               "grids": grids, "details": details, "refusals": refusals,
               "calibration_inputs_sha256": bindings, "source_sha256": source["source_sha256"],
-              "expected_cells": len(plan["channels"]) * 7, "curves_per_cell": 26,
+              "expected_cells": len(plan["channels"]) * 7, "curves_per_cell": CURVES_PER_CELL,
               "evaluation_outcomes_used": False, "physical_certification": False}
     rehash(out, bindings)
     rehash(out, source["source_sha256"])

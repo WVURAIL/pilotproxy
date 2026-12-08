@@ -24,11 +24,10 @@ sys.path.insert(0, str(ROOT / 'tools'))
 
 from pilot_proxy.testbench.fine_validation_stats import false_alarm_validation
 from reduce_fine_validation import (
-    CAL_SCHEMA, FLOAT_STAGES, Q16_STAGE, load_contract, load_score_manifest,
+    CAL_SCHEMA, FLOAT_STAGES, Q16_STAGE, SEED_NAMESPACE, load_contract, load_score_manifest,
     phase_ids, read_json, read_raw,
     reduce_powers, rehash, sha, utc, write_json,
 )
-from pilot_proxy.testbench.fine_validation_scores import construct_geometry
 
 
 MAX_Q16 = (1 << 64) - 1
@@ -105,7 +104,7 @@ def count_outcomes(samples, valid, threshold, *, always=None):
     }
 
 
-def validate_calibration(out, plan, geometry, contract_bindings):
+def validate_calibration(out, plan, contract_bindings):
     calibration = read_json(out / 'calibration.json')
     if (calibration['schema'] != CAL_SCHEMA or calibration['scope'] != plan['scope']
             or calibration['coordinate_system'] != plan['coordinate_system']
@@ -152,18 +151,11 @@ def validate_calibration(out, plan, geometry, contract_bindings):
     if set(calibration['fine']) != expected_channels or set(calibration['coarse']) != expected_channels:
         raise ValueError('Calibration channel coverage differs')
     for channel in plan['channels']:
-        fine = calibration['fine'][f'ch{channel}']
-        if set(fine) != {str(a) for a in geometry[channel]['anchors']}:
-            raise ValueError('Calibration anchor coverage differs')
-        for anchor, stages in fine.items():
-            if set(stages) != set((*FLOAT_STAGES, Q16_STAGE)):
-                raise ValueError('Calibration stage coverage differs')
-            ranks = {str(int(r)) for r in construct_geometry(int(anchor)).ranks}
-            for stage, records in stages.items():
-                if set(records) != ranks:
-                    raise ValueError('Calibration rank coverage differs')
-                for levels in records.values():
-                    check_threshold_records(levels, pfas, plan, exact=stage == Q16_STAGE)
+        stages = calibration['fine'][f'ch{channel}']
+        if set(stages) != set((*FLOAT_STAGES, Q16_STAGE)):
+            raise ValueError('Calibration stage coverage differs')
+        for stage, levels in stages.items():
+            check_threshold_records(levels, pfas, plan, exact=stage == Q16_STAGE)
         coarse = calibration['coarse'][f'ch{channel}']
         if set(coarse) != set(FLOAT_STAGES):
             raise ValueError('Calibration coarse stage coverage differs')
@@ -190,7 +182,7 @@ def independent_inventory(out, plan, ids, calibration):
     # fixture-choice recipe as the other phases. The labels are checked here
     # and otherwise unused, since the raw null phase injects amplitude 0.
     expected_labels = [2 + (hashlib.sha256(
-        f"{plan['schema']}:fixture-choice:null_validation:{int(trial)}".encode()
+        f"{SEED_NAMESPACE}:fixture-choice:null_validation:{int(trial)}".encode()
     ).digest()[0] & 1) for trial in selected['trial']]
     if selected['payload'].tolist() != expected_labels:
         raise ValueError('Independent null identity labels differ from the frozen recipe')
@@ -227,10 +219,11 @@ def run(out):
     gate = plan['false_alarm_gate']
     expected_n = 2 if plan['scope'] == 'engineering_only' else 10000
     if (plan['counts']['null_validation'] != expected_n or gate['confidence'] != 0.95
-            or gate['family_tests'] != 1334 or gate['cap_multiple'] != 2.0
+            or gate['family_tests'] != 2 * len(plan['channels']) * len(plan['primary_pfa'])
+            or gate['cap_multiple'] != 2.0
             or gate['pointwise_width_max_multiple_nominal'] != 1.0):
         raise ValueError('Independent null count or frozen acceptance family differs')
-    calibration = validate_calibration(out, plan, geometry, bindings)
+    calibration = validate_calibration(out, plan, bindings)
     bindings.update(calibration['calibration_inputs_sha256'])
     bindings.update({name: sha(out / name) for name in ('calibration.json', 'calibration.sha256')})
     inventory, raw_bindings = independent_inventory(out, plan, ids, calibration)
@@ -275,8 +268,7 @@ def _write_report(out, plan, geometry, bindings, calibration, inventory, target)
             raise ValueError('Raw fixed power exceeds the frozen signed accumulation capacity')
         for column, channel in enumerate(plan['channels']):
             g = geometry[channel]
-            reduced = reduce_powers(raw['float_fine'][:, column], raw['fixed_fine'][:, column],
-                                    g['anchors'], g['mu0'])
+            reduced = reduce_powers(raw['float_fine'][:, column], raw['fixed_fine'][:, column], g['mu0'])
             reduced['clip_count'] = raw['clip_count'][:, column]
             pieces[channel].append(reduced)
     rows, artifacts = [], {}
@@ -312,25 +304,18 @@ def _write_report(out, plan, geometry, bindings, calibration, inventory, target)
         with path.open('xb') as stream:
             np.savez(stream, **data)
         artifacts[str(path.relative_to(out))] = sha(path)
-        for slot, anchor in enumerate(geometry[channel]['anchors']):
-            g = construct_geometry(anchor)
-            for stage_index, stage in enumerate((*FLOAT_STAGES, Q16_STAGE)):
-                for rank_index, rank in enumerate(g.ranks):
-                    for pfa in pfas:
-                        threshold = calibration['fine'][f'ch{channel}'][str(anchor)][stage][str(int(rank))][str(pfa)]['threshold']
-                        exact = stage == Q16_STAGE
-                        primary = exact and slot < 7 and pfa in plan['primary_pfa']
-                        row = {'channel': channel, 'kind': 'fine', 'geometry_slot': slot,
-                               'anchor': anchor, 'rank_index': rank_index, 'rank': int(rank),
-                               'stage': stage}
-                        if exact:
-                            append(row, data['required_q16'][:, slot, rank_index],
-                                   data['fixed_valid'][:, slot, rank_index], threshold, pfa,
-                                   primary, data['always_masked'][:, slot, rank_index])
-                        else:
-                            append(row, data['fine_float'][:, slot, stage_index, rank_index],
-                                   data['fine_valid'][:, slot, stage_index, rank_index],
-                                   threshold, pfa, primary)
+        for stage_index, stage in enumerate((*FLOAT_STAGES, Q16_STAGE)):
+            for pfa in pfas:
+                threshold = calibration['fine'][f'ch{channel}'][stage][str(pfa)]['threshold']
+                exact = stage == Q16_STAGE
+                primary = exact and pfa in plan['primary_pfa']
+                row = {'channel': channel, 'kind': 'fine', 'stage': stage}
+                if exact:
+                    append(row, data['required_q16'], data['fixed_valid'], threshold, pfa,
+                           primary, data['always_masked'])
+                else:
+                    append(row, data['fine_float'][:, stage_index], data['fine_valid'][:, stage_index],
+                           threshold, pfa, primary)
         for stage_index, stage in enumerate(FLOAT_STAGES):
             for pfa in pfas:
                 threshold = calibration['coarse'][f'ch{channel}'][stage][str(pfa)]['threshold']
@@ -339,10 +324,10 @@ def _write_report(out, plan, geometry, bindings, calibration, inventory, target)
                        threshold, pfa,
                        stage_index == len(FLOAT_STAGES)-1 and pfa in plan['primary_pfa'])
     primary = [r for r in rows if r['primary_family']]
-    expected = len(plan['channels'])*(7*4*2+2)
+    expected = 2 * len(plan['channels']) * len(plan['primary_pfa'])
     if len(primary) != expected or (plan['scope'] != 'engineering_only' and expected != gate['family_tests']):
         raise ValueError('Primary false-alarm family denominator differs')
-    report = {'schema': 'literal-fine-independent-null-report-v1', 'completed_utc': utc(),
+    report = {'schema': 'literal-fine-independent-null-report-v2', 'completed_utc': utc(),
               'plan_sha256': sha(out / 'plan.json'), 'scope': plan['scope'],
               'trials_per_policy': n, 'primary_family_size': gate['family_tests'],
               'primary_policy_rows': len(primary), 'passed_primary_rows': sum(r['gate_passed'] for r in primary),
@@ -356,7 +341,7 @@ def _write_report(out, plan, geometry, bindings, calibration, inventory, target)
               'rows': rows, 'inputs_sha256': bindings, 'outputs_sha256': artifacts,
               'source_sha256': sources, 'snapshots_sha256': snapshots,
               'physical_certification': False,
-              'interpretation': 'Independent evaluation of frozen thresholds. Primary simultaneous cap is twice nominal Pfa; no claim of equality to nominal. All0.001 rows and nonprimary paths are pointwise diagnostics. Failed gates are retained.'}
+              'interpretation': 'Independent evaluation of frozen thresholds. Primary simultaneous cap is twice nominal Pfa; no claim of equality to nominal. Diagnostic Pfa rows and nonprimary paths are pointwise diagnostics. Failed gates are retained.'}
     rehash(out, bindings)
     rehash(out, sources)
     rehash(out, snapshots)

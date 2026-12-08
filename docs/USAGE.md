@@ -156,8 +156,8 @@ with:
 - the weight and input coordinate systems and the window reversal;
 - reference-placement summary metadata.
 
-Bundles exported before kernel core 5.0.0 carry revision 2, which adds the
-retired coarse-ratio and positive-excess strings, and are still read.
+A detector contract of revision 2 also carries the coarse-ratio and
+positive-excess strings, and is read.
 
 The integration metadata is validated with:
 

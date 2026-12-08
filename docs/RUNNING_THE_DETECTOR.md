@@ -13,11 +13,11 @@ The detector tests for a small excess of power at a television pilot over nearby
 | Word of each channel | The residual power the BAO forecast tolerates on the channel, the coupling, the channelizer and the detector geometry | `pilot-proxy fixed-words`, no data needed |
 | Control word | Given by the operator | `--control-word-q16` of `bind-fixed-words` |
 
-Under fine decision v3 the bundle carries no search geometry. The detector takes the largest target over all 256 fine bins against the median reference of the 128 even bins, and publishes the pair `[n_peak, d_rho]`. Each consumer applies its own word to the pair and keeps a frame when `n_peak * 2^16 <= word * d_rho`. Each channel has its own word.
+The bundle carries no search geometry. The detector takes the largest target over all 256 fine bins against the median reference of the 128 even bins, and publishes the pair `[n_peak, d_rho]`. Each consumer applies its own word to the pair and keeps a frame when `n_peak * 2^16 <= word * d_rho`. Each channel has its own word.
 
 The word of each channel is fixed. It is computed from the instrument and the forecast only, never from measured data or captures. It does not change when the interference level changes. Setting a word from data recorded on the telescope is future work. The word, its inputs and its derivation are in [FIXED_WORD.md](FIXED_WORD.md) and `src/pilot_proxy/fixed_word.py`.
 
-Bundles of fine decisions v1 and v2 carry an anchor bin, a search half-width, reference bins and a rank. Kotekan still runs them, and the Pathfinder runs one. PilotProxy no longer writes their words. `bind-fixed-words` writes v3 bundles only.
+PilotProxy writes and reads only `fine_decision_v3` bundles. `validate-runtime-weight-bundle` refuses a bundle of another decision version.
 
 In detect-only mode the detector records its decisions and the visibilities do not change.
 
@@ -160,7 +160,7 @@ The recv node writes the products under `/mnt/cs00/data/dtv/acq_<start time>/`, 
 
 After a run, `tools/check_pathfinder_dtv_run.py` checks each channel from the recv node's files: windows and gaps, missing blocks, valid tests, the masked percent and the visibilities' `frac_dtv_mask_enabled`. For a run in which the mask is switched on and off, `tools/compare_pathfinder_dtv_mask.py` compares the visibilities with the mask on and off.
 
-A Kotekan stage that runs only v1 refuses v2 and v3 bundles. A bundle from `bind-fixed-words` is v3 and needs a build with kotekan#1924, which publishes `dtv_stat` and applies the words in `DtvRfiMask`.
+A bundle from `bind-fixed-words` needs a Kotekan build with kotekan#1924, which publishes `dtv_stat` and applies the words in `DtvRfiMask`.
 
 ### CHIME upgrade
 

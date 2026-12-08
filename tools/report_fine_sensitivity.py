@@ -4,8 +4,8 @@
 The ordinary paired bootstrap draws are represented by integer
 multiplicities. Each original null sample is sorted once, and the cumulative
 resampled multiplicities select the exact higher order statistic. The same
-resampling arrays are reused for every channel and case, both Pfa levels, all
-stages, and both Pd targets. This report does not cover all-band equivalence,
+resampling arrays are reused for every channel and case, every primary Pfa
+level, all stages, and both Pd targets. This report does not cover all-band equivalence,
 since the intervals are pointwise and the grid bounds are raw.
 """
 from __future__ import annotations
@@ -28,14 +28,14 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "tools"))
-from pilot_proxy.testbench.fine_validation_scores import construct_geometry, decode_requirements
+from pilot_proxy.testbench.fine_validation_scores import decode_requirements
 from pilot_proxy.testbench.fine_validation_stats import binomial_interval, raw_crossing_brackets
 from reduce_fine_validation import (
-    CAL_SCHEMA, GRID_SCHEMA, FLOAT_STAGES, Q16_STAGE, load_contract, load_score_manifest,
+    CAL_SCHEMA, GRID_SCHEMA, FLOAT_STAGES, Q16_STAGE, SEED_NAMESPACE, TARGETS, load_contract, load_score_manifest,
     load_scores, phase_ids, read_json, read_raw, reduce_powers, rehash, sha, utc, write_json,
 )
 
-SCHEMA = "literal-fine-sensitivity-report-v1"
+SCHEMA = "literal-fine-sensitivity-report-v2"
 STAGES = (*FLOAT_STAGES, Q16_STAGE)
 SENTINEL = 1 << 64
 PAIRS = ((0, 1, "tone_to_atsc_model"), (1, 2, "input_quantization"),
@@ -113,7 +113,7 @@ def inventory(out, plan, ids, phase, grid):
         raise ValueError("Held-out waveform roles differ")
     if phase == "evaluation":
         for item in selected:
-            identity = f"literal-fine-validation-campaign-v1:fixture-choice:{phase}:{int(item['trial'])}".encode()
+            identity = f"{SEED_NAMESPACE}:fixture-choice:{phase}:{int(item['trial'])}".encode()
             if int(item["payload"]) != 2 + (hashlib.sha256(identity).digest()[0] & 1):
                 raise ValueError("Frozen randomized fixture rule differs")
     expected_keys = {f"ch{c}/case{k}" for c in plan["channels"] for k in range(7)}
@@ -305,7 +305,7 @@ def curve_summary(samples, valid, threshold, snrs, *, exact=False, always=None):
     n = len(samples)
     intervals = [binomial_interval(int(k), n) for k in counts]
     rates = counts / n
-    crossings = {str(t): raw_crossing_brackets(snrs, rates, target=t) for t in (.5, .9)}
+    crossings = {str(t): raw_crossing_brackets(snrs, rates, target=t) for t in TARGETS}
     return {"trials": n, "counts": counts.tolist(), "pd": rates.tolist(),
             "cp95_lower": [v["lower"] for v in intervals], "cp95_upper": [v["upper"] for v in intervals],
             "invalid_trials": invalid.tolist(), "nonfinite_response_trials": nonfinite.tolist(),
@@ -326,13 +326,13 @@ def paired_ladder(null_by_stage, h1_by_stage, qualified, point_crossings, snrs, 
             exact = name == Q16_STAGE
             thresholds, available = weighted_thresholds(null_by_stage[name], weights["null_counts"], pfa=pfa, exact=exact)
             rates = bootstrap_rates(h1_by_stage[name], thresholds, available, weights["h1_counts"], exact=exact)
-            for t, target in enumerate((.5, .9)):
+            for t, target in enumerate(TARGETS):
                 estimates[p, t, stage], codes[p, t, stage] = crossing_arrays(snrs, rates, target)
     loss = np.full((len(pfas), 2, len(PAIRS), b), np.nan)
     valid = np.zeros(loss.shape, dtype=bool)
     summaries = []
     for p, pfa in enumerate(pfas):
-        for t, target in enumerate((.5, .9)):
+        for t, target in enumerate(TARGETS):
             for pair, (left, right, label) in enumerate(PAIRS):
                 ok = (codes[p, t, left] == 0) & (codes[p, t, right] == 0)
                 valid[p, t, pair] = ok
@@ -374,7 +374,7 @@ def freeze_report_sources(out, target, phase, plan_hash):
               "source_sha256": sources, "snapshots_sha256": snapshots,
               "runtime": {"python": platform.python_version(), "executable": sys.executable,
                           "numpy": np.__version__, "scipy": package_version("scipy"), "bootstrap_generator": "numpy.PCG64"},
-              "bootstrap_scope": "Median rank, calibrated anchor, both primary Pfa, both Pd targets, all8 paired stage contrasts; fixed nominal and other ranks descriptive only",
+              "bootstrap_scope": "Fine decision v3 statistic, every primary Pfa, both Pd targets, all 8 paired stage contrasts; diagnostic Pfa descriptive only",
               "all_profile_equivalence": "not established; no simultaneous/discretization confidence bound"}
     write_json(target / "analysis-contract.json", record)
     return sources, snapshots
@@ -430,12 +430,11 @@ def run(out, phase):
         for channel in plan["channels"]:
             null, null_meta = load_scores(out / "scores/null_calibration" / f"ch{channel}.npz")
             if (null_meta["channel"] != channel or null_meta["plan_sha256"] != sha(out / "plan.json")
-                    or null_meta["anchors"] != geometry[channel]["anchors"]
+                    or null_meta["statistic"] != "fine_decision_v3"
                     or null_meta["trials"] != plan["counts"]["null_calibration"]):
                 raise ValueError("Calibration score identity/geometry differs")
             for case in range(7):
                 snrs = grid["grids"][f"ch{channel}/case{case}"]
-                anchors = [geometry[channel]["anchors"][case], geometry[channel]["anchors"][7]]
                 pieces = []
                 for path, metadata in files[channel, case]:
                     raw = read_raw(path, metadata, len(snrs))
@@ -443,8 +442,7 @@ def run(out, phase):
                     flat = lambda a: a.reshape((-1, *a.shape[2:]))
                     # Frame powers are the fine sums (kernel core 3.0.0); the raw
                     # shards' coarse members are authenticated but not read.
-                    result = reduce_powers(flat(raw["float_fine"]), flat(raw["fixed_fine"]),
-                        anchors, geometry[channel]["mu0"])
+                    result = reduce_powers(flat(raw["float_fine"]), flat(raw["fixed_fine"]), geometry[channel]["mu0"])
                     result = {k: v.reshape((*shape, *v.shape[1:])) for k, v in result.items()}
                     result["clip_count"] = raw["clip_count"]
                     pieces.append(result)
@@ -453,36 +451,31 @@ def run(out, phase):
                     raise ValueError("Sensitivity trial denominator differs")
                 curve_records, primary_crossings, qualified = [], {str(p): {} for p in plan["primary_pfa"]}, {}
                 primary_null, primary_h1 = {}, {}
-                for slot, anchor in enumerate(anchors):
-                    ranks = construct_geometry(anchor).ranks
-                    for stage_index, stage in enumerate(STAGES):
-                        for column, rank in enumerate(ranks):
-                            exact = stage == Q16_STAGE
-                            sample = data["required_q16"][:, :, slot, column] if exact else data["fine_float"][:, :, slot, stage_index, column]
-                            valid = data["fixed_valid"][:, :, slot, column] if exact else data["fine_valid"][:, :, slot, stage_index, column]
-                            always = data["always_masked"][:, :, slot, column] if exact else None
-                            for pfa in plan["diagnostic_pfa"] + plan["primary_pfa"]:
-                                threshold = calibration["fine"][f"ch{channel}"][str(anchor)][stage][str(int(rank))][str(pfa)]["threshold"]
-                                summary = curve_summary(sample, valid, threshold, snrs, exact=exact, always=always)
-                                summary.update(kind="fine", stage=stage, geometry="calibrated" if slot == 0 else "fixed_nominal",
-                                               anchor=anchor, rank=int(rank), rank_index=column, pfa=pfa)
-                                decisions = valid & (sample > (np.uint64(threshold) if exact else threshold))
-                                if exact:
-                                    decisions |= valid & always
-                                summary["fixture_descriptive"] = {
-                                    str(payload): {"trials": int(mask.sum()), "counts": np.count_nonzero(decisions[mask], axis=0).tolist()}
-                                    for payload in sorted(set(h1_ids["payload"].tolist())) for mask in [h1_ids["payload"] == payload]}
-                                curve_records.append(summary)
-                                if slot == 0 and column == 1 and pfa in plan["primary_pfa"]:
-                                    primary_crossings[str(pfa)][stage] = summary["crossings"]
-                                    qualified[stage] = summary["response_qualified"]
-                            if slot == 0 and column == 1:
-                                if exact:
-                                    primary_null[stage] = decode_requirements(null["required_q16"][:, case, column], null["always_masked"][:, case, column], null["fixed_valid"][:, case, column])
-                                    primary_h1[stage] = decode_requirements(sample, always, valid).T if valid.all() else None
-                                else:
-                                    primary_null[stage] = null["fine_float"][:, case, stage_index, column]
-                                    primary_h1[stage] = sample.T
+                for stage_index, stage in enumerate(STAGES):
+                    exact = stage == Q16_STAGE
+                    sample = data["required_q16"] if exact else data["fine_float"][:, :, stage_index]
+                    valid = data["fixed_valid"] if exact else data["fine_valid"][:, :, stage_index]
+                    always = data["always_masked"] if exact else None
+                    for pfa in plan["diagnostic_pfa"] + plan["primary_pfa"]:
+                        threshold = calibration["fine"][f"ch{channel}"][stage][str(pfa)]["threshold"]
+                        summary = curve_summary(sample, valid, threshold, snrs, exact=exact, always=always)
+                        summary.update(kind="fine", stage=stage, pfa=pfa)
+                        decisions = valid & (sample > (np.uint64(threshold) if exact else threshold))
+                        if exact:
+                            decisions |= valid & always
+                        summary["fixture_descriptive"] = {
+                            str(payload): {"trials": int(mask.sum()), "counts": np.count_nonzero(decisions[mask], axis=0).tolist()}
+                            for payload in sorted(set(h1_ids["payload"].tolist())) for mask in [h1_ids["payload"] == payload]}
+                        curve_records.append(summary)
+                        if pfa in plan["primary_pfa"]:
+                            primary_crossings[str(pfa)][stage] = summary["crossings"]
+                            qualified[stage] = summary["response_qualified"]
+                    if exact:
+                        primary_null[stage] = decode_requirements(null["required_q16"], null["always_masked"], null["fixed_valid"])
+                        primary_h1[stage] = decode_requirements(sample, always, valid).T if valid.all() else None
+                    else:
+                        primary_null[stage] = null["fine_float"][:, stage_index]
+                        primary_h1[stage] = sample.T
                 coarse_records = []
                 for stage_index, stage in enumerate(FLOAT_STAGES):
                     for pfa in plan["diagnostic_pfa"] + plan["primary_pfa"]:
@@ -496,7 +489,7 @@ def run(out, phase):
                     for coarse in coarse_records:
                         if coarse["pfa"] not in plan["primary_pfa"]:
                             continue
-                        for pd in (.5, .9):
+                        for pd in TARGETS:
                             fine = primary_crossings[str(coarse["pfa"])][coarse["stage"]][str(pd)]
                             # Positive is a fine sensitivity advantage: coarse crossing minus fine.
                             benchmarks.append({"stage": coarse["stage"], "pfa": coarse["pfa"], "target_pd": pd,
@@ -506,7 +499,7 @@ def run(out, phase):
                 prefix.parent.mkdir(parents=True, exist_ok=True)
                 score_path, bootstrap_path = prefix.with_suffix(".npz"), prefix.with_name(prefix.name + "-bootstrap.npz")
                 with score_path.open("xb") as stream:
-                    np.savez(stream, **data, raw_seed=h1_ids["raw_seed"], payload=h1_ids["payload"], snr_db=np.asarray(snrs), anchors=np.asarray(anchors))
+                    np.savez(stream, **data, raw_seed=h1_ids["raw_seed"], payload=h1_ids["payload"], snr_db=np.asarray(snrs))
                 with bootstrap_path.open("xb") as stream:
                     np.savez(stream, **bootstrap)
                 report = {"schema": SCHEMA, "phase": phase, "channel": channel, "case_index": case,
@@ -515,7 +508,7 @@ def run(out, phase):
                     "coarse_curves": coarse_records, "paired_contrasts": contrasts, "aligned_benchmarks": benchmarks,
                     "bootstrap_array_axes": {"crossing_estimate_db": ["pfa", "pd_target", "stage", "replicate"],
                                              "loss_db": ["pfa", "pd_target", "pair", "replicate"]},
-                    "bootstrap_pfas": plan["primary_pfa"], "bootstrap_targets": [.5, .9], "bootstrap_stages": list(STAGES),
+                    "bootstrap_pfas": plan["primary_pfa"], "bootstrap_targets": list(TARGETS), "bootstrap_stages": list(STAGES),
                     "bootstrap_pairs": [p[2] for p in PAIRS], "bootstrap_status_codes": STATUS,
                     "bootstrap_seed": seed, "bootstrap_resampling_sha256": sha(weights_path),
                     "bootstrap_replicates": replicates, "all_profile_equivalence": "not established",
@@ -540,8 +533,8 @@ def run(out, phase):
                   "trials_per_cell_snr": len(h1_ids), "fixture_counts": fixture_counts,
                   "inputs_sha256": bindings, "outputs_sha256": outputs, "source_sha256": sources,
                   "snapshots_sha256": snapshots, "bootstrap_seed": seed, "bootstrap_replicates": replicates,
-                  "bootstrap_scope": "All paired stage contrasts, both Pd targets and both primary Pfa, median rank/calibrated geometry only",
-                  "pending_inference": ["Bootstrap for nonmedian ranks and fixed nominal anchor", "Simultaneous all-cell loss bound including grid discretization", "Measured physical receiver/feed covariance and transfer"],
+                  "bootstrap_scope": "All paired stage contrasts, both Pd targets and every primary Pfa",
+                  "pending_inference": ["Simultaneous all-cell loss bound including grid discretization", "Measured physical receiver/feed covariance and transfer"],
                   "all_profile_equivalence": "not established", "physical_certification": False,
                   "chronology_scope": "Receipts authenticate completion after the frozen grid. The bound generating runner enforces calibration/grid before generation; completion timestamps alone do not independently prove start time.",
                   "thresholds_changed": False, "evaluation_grid_changed": False}

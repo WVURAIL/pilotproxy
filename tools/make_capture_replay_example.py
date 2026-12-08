@@ -3,8 +3,8 @@
 
 The default pair has one valid random block and one invalid all-zero block.
 With --valid-only, both blocks are uniform synthetic draws, so every block has a
-score. With --decision-version fine_decision_v3, the bound
-channel carries a fine decision v3 word. Neither fixture can qualify a threshold or test a GPU implementation.
+score. The bound channel carries a fine decision v3 word. Neither fixture can
+qualify a threshold or test a GPU implementation.
 """
 
 from __future__ import annotations
@@ -25,13 +25,7 @@ from pilot_proxy.capture_reference import (
     expected_products,
 )
 from pilot_proxy.detector_contract import WEIGHT_COORDINATE_POST_NYQUIST_ZONE
-from pilot_proxy.fine_decision import (
-    FINE_DECISION_V3_VERSION,
-    FINE_DECISION_VERSION,
-    FINE_DECISION_VERSIONS,
-    pack_bulk_mask,
-)
-from pilot_proxy.fine_reduction import independent_bin_mask
+from pilot_proxy.fine_decision import FINE_DECISION_VERSION
 from pilot_proxy.runtime_bundle import (
     DEFAULT_SHA256SUMS_FILENAME,
     FIXED_WORD_RECORD_SCHEMA,
@@ -100,7 +94,6 @@ def make_example(
     *,
     valid_only=False,
     weight_coordinate_system=WEIGHT_COORDINATE_POST_NYQUIST_ZONE,
-    decision_version=FINE_DECISION_VERSION,
     v3_words=None,
     control=False,
     frequency_ids=(2408, 1600),
@@ -108,13 +101,9 @@ def make_example(
     """Write a new example directory and return its replay plan path.
 
     The voltage, dtv_mask and dtv_stat frames are written, as Kotekan records them.
-    ``v3_words`` replaces the Q16 words of a fine_decision_v3 profile.
+    ``v3_words`` replaces the Q16 words of the profiles.
     ``control`` adds the channel-37 control row (chord id 3115), bound when 3115 is in ``frequency_ids``.
     """
-    if decision_version not in FINE_DECISION_VERSIONS:
-        raise ValueError(f"unknown decision version {decision_version!r}")
-    if v3_words is not None and decision_version != FINE_DECISION_V3_VERSION:
-        raise ValueError("v3_words needs fine_decision_v3")
     output = Path(output_dir).resolve()
     output.mkdir(parents=True, exist_ok=False)
     receiver = json.loads(
@@ -150,33 +139,20 @@ def make_example(
     )
     bundle_path = output / "bundle/pilot_profiles.json"
     bundle = json.loads(bundle_path.read_text())
-    if decision_version == FINE_DECISION_V3_VERSION:
-        # v3 has no search geometry. The word flags the first random block and keeps the second of
-        # --valid-only; 393216 keeps both. New bundles carry no power_limit_multiplier_q16 (legacy).
-        fields = {"cfar_multiplier_q16": 278528}
-        if v3_words is not None:
-            fields = dict(v3_words)
-    else:
-        bulk = independent_bin_mask(256, designated_bins=list(range(60, 65)))
-        fields = {
-            "anchor_bin": 62,
-            "designated_half_width": 2,
-            "bulk_mask_words_hex": [f"0x{word:016x}" for word in pack_bulk_mask(bulk)],
-            "cfar_rank": int(sum(bulk) // 2),
-            "cfar_multiplier_q16": 196608,
-        }
+    # The word flags the first random block and keeps the second of --valid-only; 393216 keeps both.
+    # New bundles carry no power_limit_multiplier_q16 (legacy).
+    fields = {"cfar_multiplier_q16": 278528}
+    if v3_words is not None:
+        fields = dict(v3_words)
     evidence = file_ref(output / "synthetic_evidence.json", output)["sha256"]
     for row in bundle["profiles"]:
-        provenance = {"epochs": ["synthetic_fixture_only"], "null_quantile": None, "source_product_sha256": [evidence]}
-        if decision_version == FINE_DECISION_V3_VERSION:
-            provenance["fixed_word"] = {"schema": FIXED_WORD_RECORD_SCHEMA, "words_sha256": evidence,
-                                        "table_sha256": evidence, "word_q16": fields["cfar_multiplier_q16"],
-                                        "worst_case": False, "over_budget_allowed": False}
-        else:
-            provenance["null_quantile"] = 0.99  # a v1/v2 block is calibrated on a null quantile
+        provenance = {"epochs": ["synthetic_fixture_only"], "null_quantile": None, "source_product_sha256": [evidence],
+                      "fixed_word": {"schema": FIXED_WORD_RECORD_SCHEMA, "words_sha256": evidence,
+                                     "table_sha256": evidence, "word_q16": fields["cfar_multiplier_q16"],
+                                     "worst_case": False, "over_budget_allowed": False}}
         row["fine_calibration"] = {
             "status": "control" if row["physical_channel"] == 37 else "calibrated",
-            "decision_version": decision_version,
+            "decision_version": FINE_DECISION_VERSION,
             **fields,
             "provenance": provenance,
         }
@@ -360,14 +336,8 @@ def main():
         action="store_true",
         help="generate two uniform blocks without the invalid-support example",
     )
-    parser.add_argument(
-        "--decision-version",
-        choices=FINE_DECISION_VERSIONS,
-        default=FINE_DECISION_VERSION,
-        help="fine decision of the bound channel (default: %(default)s)",
-    )
     args = parser.parse_args()
-    print(make_example(args.output_dir, valid_only=args.valid_only, decision_version=args.decision_version))
+    print(make_example(args.output_dir, valid_only=args.valid_only))
 
 
 if __name__ == "__main__":

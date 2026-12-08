@@ -28,9 +28,6 @@ void test_pilotproxy_c_header(void)
     (void)PilotProxy_Create_Batch(0, 1, 1);
     (void)PilotProxy_Supports_FusedFine();
     PilotProxy_Compute_FusedFine_U64(0, 0, 0, 0);
-    (void)PilotProxy_Supports_FusedFineMaskWithSupport();
-    PilotProxy_Compute_FusedFineMaskWithSupport_U64(
-        0, 0, 0, 0, 0, 0, 1ULL, 0, 0, 0, 0, 0);
     (void)PilotProxy_Supports_FineStatV3();
     PilotProxy_Compute_FineStatV3_U64(0, 0, 0, 0, 0);
     (void)pilotproxy_v3_keep(1, 1, 1);

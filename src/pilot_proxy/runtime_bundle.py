@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import argparse
 import math
-import re
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -24,15 +23,7 @@ from pilot_proxy.detector_contract import (
     validate_detector_contract,
     weight_term_norms_sq,
 )
-from pilot_proxy.fine_decision import (
-    CALIBRATION_DECISION_VERSION,
-    FINE_DECISION_V3_VERSION,
-    FINE_DECISION_VERSIONS,
-)
-from pilot_proxy.fine_reduction import (
-    CFAR_DEFAULT_GUARD_FINE_BINS,
-    FINE_PAD_FACTOR,
-)
+from pilot_proxy.fine_decision import FINE_DECISION_VERSION
 from pilot_proxy.integration import (
     load_detector_core_profile,
     load_receiver_profile,
@@ -653,11 +644,6 @@ FINE_CALIBRATION_STATUS_CALIBRATED = "calibrated"
 # is never "calibrated".
 FINE_CALIBRATION_STATUS_CONTROL = "control"
 CONTROL_PHYSICAL_CHANNEL = 37
-FINE_CALIBRATION_DEFAULT_HALF_WIDTH = 2  # survey window convention
-FINE_CALIBRATION_NUM_BINS = 256
-FINE_CALIBRATION_GUARD_PADDED_BINS = (
-    CFAR_DEFAULT_GUARD_FINE_BINS * FINE_PAD_FACTOR
-)
 
 
 def _validate_fine_calibration_provenance(
@@ -836,30 +822,20 @@ def _validate_mask_qualification(*, qualification: object, status: str, field: s
         _add_error(errors, f"{field}.reviewer", "must be a non-empty string")
 
 
-def _default_fine_calibration_block(decision_version: str = CALIBRATION_DECISION_VERSION) -> dict[str, Any]:
+def _default_fine_calibration_block() -> dict[str, Any]:
     """Return the per-channel ``fine_calibration`` block, exported as pending_campaign.
 
-    These values are passed as runtime arguments to the fused entry points of
-    the block's decision version: ``PilotProxy_Compute_FusedFineMask_U64`` and
-    ``PilotProxy_Compute_FusedFineMaskWithSupport_U64`` for ``fine_decision_v1``,
-    and their ``V2`` forms for ``fine_decision_v2``. The ``WithSupport`` entry
-    is called by kotekan when its support buffer is bound. A ``fine_decision_v3``
-    block has no search geometry and carries only its words. The arithmetic of
-    each version is frozen, and the operating point is bundle data. New blocks
-    are version 3. ``bind-fixed-words`` fills the word, sets ``status`` to
-    ``calibrated`` and records the provenance. Until then, a consumer must
-    treat the channel's fine mask path as not deployable.
+    The block holds the word of the channel's fine decision v3. The kernel
+    writes the statistic ``[n_peak, d_rho]`` (``PilotProxy_Compute_FineStatV3_U64``)
+    and the consumer keeps a block when ``n_peak * 2**16 <= word * d_rho``. The
+    arithmetic is frozen, and the word is bundle data. ``bind-fixed-words``
+    fills the word, sets ``status`` to ``calibrated`` and records the
+    provenance. Until then, a consumer must treat the channel's fine mask path
+    as not deployable.
     """
-    geometry = {} if decision_version == FINE_DECISION_V3_VERSION else {
-        "anchor_bin": None,
-        "designated_half_width": FINE_CALIBRATION_DEFAULT_HALF_WIDTH,
-        "bulk_mask_words_hex": None,
-        "cfar_rank": None,
-    }
     return {
         "status": FINE_CALIBRATION_STATUS_PENDING,
-        "decision_version": decision_version,
-        **geometry,
+        "decision_version": FINE_DECISION_VERSION,
         "cfar_multiplier_q16": None,
         "provenance": {
             "epochs": [],
@@ -892,35 +868,6 @@ def _fine_calibration_int(
     return value
 
 
-def _fine_calibration_mask_words(
-    *,
-    value: object,
-    field: str,
-    errors: list[dict[str, str]],
-) -> list[int] | None:
-    """Parse the four JSON string words that encode the 256-bit bulk mask."""
-    if not isinstance(value, list):
-        _add_error(
-            errors,
-            field,
-            "bulk_mask_words_hex must be a list of four hex strings",
-        )
-        return None
-    if len(value) != 4:
-        _add_error(errors, field, "must contain exactly 4 hex words")
-        return None
-    if any(not isinstance(word, str) for word in value):
-        _add_error(errors, field, "every mask word must be a hex string")
-        return None
-    if any(re.fullmatch(r"0[xX][0-9a-fA-F]{1,16}", word) is None for word in value):
-        _add_error(
-            errors, field,
-            "words must be uint64 hex strings with a 0x/0X prefix and 1 to 16 hex digits",
-        )
-        return None
-    return [int(word, 16) for word in value]
-
-
 def _validate_fine_calibration(
     *,
     profiles: list[Any],
@@ -928,12 +875,11 @@ def _validate_fine_calibration(
 ) -> None:
     """Validate the required ``fine_calibration`` block of each profile.
 
-    Each block must declare a known decision version and a known status. A
-    ``calibrated`` or ``control`` block must carry complete, range-checked
-    values. Its bulk mask must exclude the designated set, the optional
-    ``marker_guard_bins`` guard band, and the anchor's guard, and it must hold
-    more bins than the rank. ``control`` is accepted only on channel 37, which
-    is never ``calibrated``.
+    Each block must declare fine decision v3 and a known status. A block of
+    another decision version is refused. A ``calibrated`` or ``control`` block
+    must carry its word. v3 has no search geometry, so a block carries no
+    anchor, search width, bulk mask or rank. ``control`` is accepted only on
+    channel 37, which is never ``calibrated``.
     """
     for index, row in enumerate(profiles):
         if not isinstance(row, dict):
@@ -950,38 +896,26 @@ def _validate_fine_calibration(
         if not isinstance(block, dict):
             _add_error(errors, field, "fine_calibration is not an object")
             continue
-        required_fields = {
-            "status",
-            "decision_version",
-            "anchor_bin",
-            "designated_half_width",
-            "bulk_mask_words_hex",
-            "cfar_rank",
-            "cfar_multiplier_q16",
-            "provenance",
-        }
-        is_v3 = block.get("decision_version") == FINE_DECISION_V3_VERSION
-        if is_v3:
-            # v3 has no geometry: it searches every bin and takes the median of the even bins at rank 63
-            required_fields -= {"bulk_mask_words_hex", "cfar_rank", "anchor_bin", "designated_half_width"}
-            for key in ("bulk_mask_words_hex", "cfar_rank", "marker_guard_bins", "anchor_bin",
-                        "designated_half_width"):
-                if key in block:
-                    _add_error(errors, f"{field}.{key}",
-                               f"{FINE_DECISION_V3_VERSION} has no search geometry and takes no {key}")
+        if block.get("decision_version") != FINE_DECISION_VERSION:
+            _add_error(
+                errors,
+                f"{field}.decision_version",
+                f"decision_version {block.get('decision_version')!r} is not supported: "
+                f"pilotproxy reads only {FINE_DECISION_VERSION} bundles",
+            )
+            continue
+        required_fields = {"status", "decision_version", "cfar_multiplier_q16", "provenance"}
+        for key in ("bulk_mask_words_hex", "cfar_rank", "marker_guard_bins", "anchor_bin",
+                    "designated_half_width"):
+            if key in block:
+                _add_error(errors, f"{field}.{key}",
+                           f"{FINE_DECISION_VERSION} has no search geometry and takes no {key}")
         missing_fields = sorted(required_fields - set(block))
         if missing_fields:
             _add_error(
                 errors,
                 f"{field}.required_fields",
                 f"missing required fields: {missing_fields}",
-            )
-        if block.get("decision_version") not in FINE_DECISION_VERSIONS:
-            _add_error(
-                errors,
-                f"{field}.decision_version",
-                f"decision_version {block.get('decision_version')!r} is "
-                f"not one of {list(FINE_DECISION_VERSIONS)!r}",
             )
         status = block.get("status")
         if status not in (
@@ -1013,99 +947,11 @@ def _validate_fine_calibration(
         )
         if status == FINE_CALIBRATION_STATUS_PENDING:
             continue
-        if is_v3:
-            _validate_v3_fine_calibration(block=block, field=field, errors=errors)
-            continue
-        provenance = block.get("provenance")
-        if isinstance(provenance, dict) and "fixed_word" in provenance:
-            _add_error(errors, f"{field}.provenance.fixed_word",
-                       f"a fixed word is bound only under {FINE_DECISION_V3_VERSION}")
-        anchor = _fine_calibration_int(
-            block=block,
-            key="anchor_bin",
-            field=field,
-            errors=errors,
-        )
-        half_width = _fine_calibration_int(
-            block=block,
-            key="designated_half_width",
-            field=field,
-            errors=errors,
-        )
-        rank = _fine_calibration_int(
-            block=block,
-            key="cfar_rank",
-            field=field,
-            errors=errors,
-        )
-        mult = _fine_calibration_int(
-            block=block,
-            key="cfar_multiplier_q16",
-            field=field,
-            errors=errors,
-        )
-        words = _fine_calibration_mask_words(
-            value=block.get("bulk_mask_words_hex"),
-            field=f"{field}.bulk_mask_words_hex",
-            errors=errors,
-        )
-        guard_band = 0
-        if "marker_guard_bins" in block:
-            guard_band = _fine_calibration_int(
-                block=block,
-                key="marker_guard_bins",
-                field=field,
-                errors=errors,
-            )
-        if None in (anchor, half_width, rank, mult, guard_band) or words is None:
-            continue
-        if not 0 <= guard_band < FINE_CALIBRATION_NUM_BINS // 2 - max(half_width, 0):
-            _add_error(
-                errors,
-                f"{field}.marker_guard_bins",
-                f"out of range: {guard_band}",
-            )
-            continue
-        if not 0 <= anchor < FINE_CALIBRATION_NUM_BINS:
-            _add_error(errors, f"{field}.anchor_bin", f"out of range: {anchor}")
-        if not 0 <= half_width < FINE_CALIBRATION_NUM_BINS // 2:
-            _add_error(
-                errors,
-                f"{field}.designated_half_width",
-                f"out of range: {half_width}",
-            )
-        if not 0 < mult < (1 << 64):
-            _add_error(
-                errors,
-                f"{field}.cfar_multiplier_q16",
-                f"must be in uint64 range [1, {(1 << 64) - 1}]: {mult}",
-            )
-        if 0 <= anchor < FINE_CALIBRATION_NUM_BINS:
-            popcount = sum(bin(w).count("1") for w in words)
-            if not 0 <= rank < popcount:
-                _add_error(
-                    errors,
-                    f"{field}.cfar_rank",
-                    f"rank {rank} is not below the bulk population "
-                    f"{popcount}",
-                )
-            if 0 <= half_width < FINE_CALIBRATION_NUM_BINS // 2:
-                exclusion_half_width = max(
-                    half_width + guard_band, FINE_CALIBRATION_GUARD_PADDED_BINS
-                )
-                for k in range(-exclusion_half_width, exclusion_half_width + 1):
-                    b = (anchor + k) % FINE_CALIBRATION_NUM_BINS
-                    if (words[b >> 6] >> (b & 63)) & 1:
-                        _add_error(
-                            errors,
-                            f"{field}.bulk_mask_words_hex",
-                            f"designated/guard bin {b} is set in the bulk mask",
-                        )
-                        break
+        _validate_v3_fine_calibration(block=block, field=field, errors=errors)
 
 
 def _validate_v3_fine_calibration(*, block: dict, field: str, errors: list[dict[str, str]]) -> None:
-    """Check the words of a fine_decision_v3 block."""
+    """Check the words of a bound fine_decision_v3 block."""
     keys = ["cfar_multiplier_q16"] + (["power_limit_multiplier_q16"] if "power_limit_multiplier_q16" in block else [])
     for key in keys:
         word = _fine_calibration_int(block=block, key=key, field=field, errors=errors)
@@ -1199,15 +1045,15 @@ def _validate_receiver_channel_ids(
             errors=errors,
         )
     if receiver_channel_id_namespace is None:
-        # DtvRfiMask maps v3 words by receiver_channel_id, and Kotekan refuses a v3 row without a namespace
+        # DtvRfiMask maps words by receiver_channel_id, and Kotekan refuses a row without a namespace
         v3_rows = [index for index, row in enumerate(profiles)
                    if isinstance(row, dict) and isinstance(row.get("fine_calibration"), dict)
-                   and row["fine_calibration"].get("decision_version") == FINE_DECISION_V3_VERSION]
+                   and row["fine_calibration"].get("decision_version") == FINE_DECISION_VERSION]
         if v3_rows:
             _add_error(
                 errors,
                 "pilot_profiles.receiver_channel_id_namespace",
-                f"profile rows {v3_rows} carry fine_decision_v3, which needs a receiver_channel_id_namespace",
+                f"profile rows {v3_rows} carry {FINE_DECISION_VERSION}, which needs a receiver_channel_id_namespace",
             )
     for index, row in enumerate(profiles):
         if not isinstance(row, dict):
@@ -1661,16 +1507,13 @@ def export_runtime_weight_bundle(
     physical_channels: Sequence[int],
     weight_coordinate_system: str,
     output_dir: Path,
-    decision_version: str = CALIBRATION_DECISION_VERSION,
 ) -> dict[str, Path]:
     """Write a compact runtime detector bundle for selected DTV pilots.
 
-    Its profiles are pending under ``decision_version``, version 3 unless named. A
-    ``fine_decision_v3`` profile needs the receiver profile's ``metadata.channel_id_map``, since Kotekan maps v3
-    words by receiver channel id.
+    Its profiles are pending under fine decision v3. A profile needs the receiver
+    profile's ``metadata.channel_id_map``, since Kotekan maps words by receiver
+    channel id.
     """
-    if decision_version not in FINE_DECISION_VERSIONS:
-        raise ValueError(f"decision_version must be one of {FINE_DECISION_VERSIONS}, got {decision_version!r}")
     profile = load_receiver_profile(receiver_profile_path)
     core = load_detector_core_profile(detector_core_profile_path)
     validate_integration_compatibility(profile=profile, detector_core=core)
@@ -1762,7 +1605,7 @@ def export_runtime_weight_bundle(
                 # The fine decision block, with frozen arithmetic and the
                 # operating point as data. It is exported pending until
                 # bind-fixed-words fills the word.
-                "fine_calibration": _default_fine_calibration_block(decision_version),
+                "fine_calibration": _default_fine_calibration_block(),
             }
         )
         offset += profile_nbytes

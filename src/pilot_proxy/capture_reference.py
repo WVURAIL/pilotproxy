@@ -27,12 +27,10 @@ from typing import Any, Sequence
 import numpy as np
 
 from pilot_proxy.fine_decision import (
-    FINE_DECISION_V3_VERSION,
-    FINE_DECISION_VERSIONS,
+    FINE_DECISION_VERSION,
     MISSING_ROW,
     FineRequiredMultiplier,
-    calibration_geometry,
-    decision_functions,
+    fine_required_multiplier_q16,
     fine_stat_v3,
     masks_from_stat,
     v3_word,
@@ -389,20 +387,19 @@ class ExpectedProducts:
 def expected_products(
     block_bytes: Any, bundle: dict[str, Any], weight_bank: bytes, *, geometry: CaptureGeometry,
 ) -> ExpectedProducts:
-    """Compute fine masks, exact Q16 keep boundaries and the v3 statistic.
+    """Compute the fine masks, the v3 statistic and its exact Q16 keep boundaries.
 
-    Unbound frequencies have a zero mask and a ``None`` decision, as in
-    the submitted stage. Every bound frequency must have a fine calibration.
-    A bound control row (channel 37) is decided like a pilot and its mask is
-    zero, as the stage writes it without ``mask_control``.
-    Invalid rank support remains a decision with ``valid=False`` and mask zero.
+    The detector writes the statistic and does not decide, so every mask is
+    zero. Unbound frequencies have a ``None`` decision, as in the submitted
+    stage. Every bound frequency must have a bound word. A bound control row
+    (channel 37) is decided like a pilot.
 
-    ``stats`` holds the dtv_stat rows. A fine_decision_v3 row is ``[n_peak, d_rho]``
-    and its mask is zero, since the detector does not decide it. Every other row
-    is ``[0, 2^64 - 1]``, the pair of a row the detector does not evaluate.
-    ``stat_decisions`` holds the decision DtvRfiMask makes from a v3 pair at
-    ``v3_word`` (1 rejects, 0 keeps, and ``d_rho = 0`` rejects), and ``None`` for
-    other rows.
+    ``stats`` holds the dtv_stat rows. A bound row is ``[n_peak, d_rho]``, and
+    every other row is ``[0, 2^64 - 1]``, the pair of a row the detector does
+    not evaluate. ``stat_decisions`` holds the decision DtvRfiMask makes from a
+    bound pair at ``v3_word`` (1 rejects, 0 keeps, and ``d_rho = 0`` rejects),
+    and ``None`` for other rows. ``decisions`` holds the keep boundary of each
+    bound row, with ``valid=False`` when ``d_rho = 0``.
     """
     profiles = {}
     for row in bundle["profiles"]:
@@ -428,9 +425,10 @@ def expected_products(
             stat_decisions.append(None)
             continue
         calibration = profile["fine_calibration"]
-        if calibration.get("status") not in ("calibrated", "control") or calibration.get("decision_version") not in FINE_DECISION_VERSIONS:
-            raise ValueError("bound profile requires a bound word and a known decision version; leave a pending channel unbound")
-        decide, boundary = decision_functions(calibration["decision_version"])
+        if (calibration.get("status") not in ("calibrated", "control")
+                or calibration.get("decision_version") != FINE_DECISION_VERSION):
+            raise ValueError(f"bound profile requires a bound {FINE_DECISION_VERSION} word; "
+                             "leave a pending channel unbound")
         offset = _integer(profile["weight_bank_offset_bytes"], "weight_bank_offset_bytes")
         nbytes = _integer(profile["weight_bank_nbytes"], "weight_bank_nbytes", 1)
         if nbytes != 3 * geometry.k or offset + nbytes > len(weight_bank):
@@ -438,29 +436,11 @@ def expected_products(
         real, imag = detector_rows_from_voltage(block_bytes, index, reverse, geometry=geometry)
         projections = expected_matched_filter_row_projections(real, imag, weight_bank[offset:offset + nbytes])
         fine = fine_power_fx(projections, num_streams=geometry.num_streams)
-        if calibration["decision_version"] != FINE_DECISION_V3_VERSION:
-            words = calibration["bulk_mask_words_hex"]
-            if not isinstance(words, list) or len(words) != 4 or any(not isinstance(word, str) for word in words):
-                raise ValueError("bulk_mask_words_hex must contain four hexadecimal strings")
-        bulk, rank = calibration_geometry(calibration)
-        # v3 searches every bin and has no anchor or search width
-        args = {
-            "anchor_bin": calibration.get("anchor_bin"),
-            "designated_half_width": calibration.get("designated_half_width"),
-            "bulk_mask": bulk,
-            "cfar_rank": rank,
-        }
-        if calibration["decision_version"] == FINE_DECISION_V3_VERSION:
-            # DtvRfiMask decides a v3 row from the pair at the word it applies
-            stat = fine_stat_v3(fine)
-            stats[index] = stat.n_peak, stat.d_rho
-            stat_decisions.append(int(masks_from_stat(stats[index:index + 1], v3_word(calibration))[0]))
-        else:
-            # the stage decides the control but, without mask_control, never writes its mask
-            if calibration["status"] != "control":
-                masks[index] = decide(fine, multiplier_q16=calibration["cfar_multiplier_q16"], **args).mask
-            stat_decisions.append(None)
-        decisions.append(boundary(fine, **args))
+        # DtvRfiMask decides the row from the pair at the word it applies
+        stat = fine_stat_v3(fine)
+        stats[index] = stat.n_peak, stat.d_rho
+        stat_decisions.append(int(masks_from_stat(stats[index:index + 1], v3_word(calibration))[0]))
+        decisions.append(fine_required_multiplier_q16(fine))
     for array in (masks, stats):
         array.flags.writeable = False
     return ExpectedProducts(masks, tuple(decisions), stats, tuple(stat_decisions))

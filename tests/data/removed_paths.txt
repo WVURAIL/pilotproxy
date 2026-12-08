@@ -909,3 +909,16 @@ tests/testbench/test_noise_signal_references.py	43b0daf
 tools/measure_fine_gain.py	43b0daf
 tests/core/test_measure_fine_gain.py	43b0daf
 tools/extract_baseband_channels.py	43b0daf
+src/pilot_proxy/detectors/__init__.py	381b3c4
+src/pilot_proxy/detectors/narrowband_marker/__init__.py	381b3c4
+src/pilot_proxy/detectors/narrowband_marker/anchors.py	381b3c4
+src/pilot_proxy/detectors/narrowband_marker/scores.py	381b3c4
+src/pilot_proxy/rank_scores.py	381b3c4
+tests/characterization/test_adapter_imports.py	381b3c4
+tests/core/test_fine_decision.py	381b3c4
+tests/core/test_fine_decision_median_reference.py	381b3c4
+tests/detectors/narrowband_marker/test_bulk_mask.py	381b3c4
+tests/detectors/narrowband_marker/test_ledger_api_contracts.py	381b3c4
+tests/detectors/narrowband_marker/test_residual_scores.py	381b3c4
+tests/kernel/test_fused_mask_gpu.py	381b3c4
+tests/kernel/test_fused_mask_median_reference_gpu.py	381b3c4

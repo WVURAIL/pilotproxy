@@ -37,9 +37,8 @@ detector row `m`. Then the exact fine power spectrum `S[n, f]` of each term is
 formed. It is the frozen fixed-point 256-point transform (`fxfft256_v1`) of the
 128 projections of each stream, squared and summed over streams (see
 "Time-coherent fine reduction" below). Every decision is formed from these
-exact `uint64` fine powers. Kernel core 5.0.0 removed the frame powers
-`P_n = sum_f S[n, f]` and the coarse ratio `2 P_target / (P_ref_lower +
-P_ref_upper)` formed from them, since no decision used them.
+exact `uint64` fine powers. The kernel forms no frame powers and no coarse
+ratio.
 
 ## Noise-only level of the weights
 
@@ -63,8 +62,7 @@ relative to the channel's own `mu_0` (`fixed_word.py`).
 
 ## Time-coherent fine reduction
 
-The front end, present since kernel core 2.0.0, is an exact int32 complex row
-sum. For each weight term `n` and detector row `m`, stage 1 returns
+The front end is an exact int32 complex row sum. For each weight term `n` and detector row `m`, stage 1 returns
 
 ```text
 z[n, m] = sum_k w_term[n, k] * x[m, k]        (exact integer complex)
@@ -76,8 +74,9 @@ In stage 2, the rows of each term are reshaped to
 the result is summed incoherently over streams:
 
 ```text
-S[n, b] = sum_streams |fxfft256(z[n, stream, :])[b]|^2      (exact uint64)
-F2[b]   = 2 * S_target[b] / (S_ref_lower[b] + S_ref_upper[b])
+S[n, b]  = sum_streams |fxfft256(z[n, stream, :])[b]|^2      (exact uint64)
+num[b]   = 2 * S_target[b]
+den[b]   = S_ref_lower[b] + S_ref_upper[b]
 ```
 
 The reduction is coherent in time over one frame and incoherent over streams
@@ -95,34 +94,34 @@ float prototype only, gated at ULP tolerance in its own tests.
 The decision paths in the repository have different operational status:
 
 - The floating-point fine reduction is a measurement and makes no decision.
-  The archive products of earlier releases and their post-processing are no
-  longer read here.
-- Kernel core 5.0.0 implements three exact integer fine decisions, each with
-  bit-equality tests against its Python reference in `fine_decision.py`. Fine
-  decisions v1 and v2 test the designated bins
-  `anchor_bin +/- designated_half_width` against a ranked reference over the
-  bundle's bulk bins, and the kernel writes the mask bit. Fine decision v3 has
-  no anchor or search width. The kernel writes the pair `[n_peak, d_rho]`: the
-  largest target power over all 256 fine bins and the median reference power
-  over the 128 even bins. The consumer keeps a frame when
-  `n_peak * 2^16 <= word * d_rho`, with the Q16 keep word of the channel. A
-  frame with `d_rho = 0` has no decision, and `DtvRfiMask` rejects it.
-- On 2026-11-22, every bundle installed in Kotekan, on `develop` and on
-  `chord`, is fine decision v1 with a designated half-width of 32. Kotekan
-  `develop` runs v1, v2 and, since kotekan#1924, v3 bundles.
-  `bind-fixed-words` writes v3 only.
-- Under v3, each bound channel carries a fixed word `cfar_multiplier_q16`.
+- Kernel core 6.0.0 implements one exact integer fine decision, fine decision
+  v3, with bit-equality tests against its Python reference in
+  `fine_decision.py`. It has no anchor or search width. The kernel writes the
+  pair `[n_peak, d_rho]`: `n_peak` is the largest `num[b]` over all 256 fine
+  bins, and `d_rho` is the `den[b]` of zero-based rank 63 over the 128 even
+  bins, zeros included. The consumer keeps a frame when
+  `n_peak * 2^16 <= word * d_rho` (`pilotproxy_v3_keep`), with the Q16 keep
+  word of the channel. A frame with `d_rho = 0` has no decision, and
+  `DtvRfiMask` rejects it.
+- A bundle row must carry `decision_version` `fine_decision_v3`, and the
+  bundle validator refuses any other version. Kotekan `develop` ships
+  `chime-first-56005bb7`, `chime-hello-world-d1ed7815`,
+  `pathfinder-commissioning-b8026807` and `pathfinder-commissioning-e2e90219`
+  as `fine_decision_v1`, which the validator refuses, and
+  `pathfinder-run1-day1-ef14658c` (kotekan#1932) as `fine_decision_v3`, which
+  validates. Kotekan runs v3 bundles since kotekan#1924.
+- Each bound channel carries a fixed word `cfar_multiplier_q16`.
   It is computed from the checked power limit of the forecast, the coupling,
   the pilot passband factor, the null level of the weights and the detector
   geometry (`fixed_word.py`, [FIXED_WORD.md](FIXED_WORD.md)). No word is set
   from measured data. Setting a word from data is future work.
-  Kotekan's `DtvRfiMask` applies `power_limit_multiplier_q16` where an older
-  bundle carries one (`fine_decision.v3_word`), and `cfar_multiplier_q16`
-  otherwise.
+  A bundle row may also carry `power_limit_multiplier_q16`. Kotekan's
+  `DtvRfiMask` applies it where a row carries it (`fine_decision.v3_word`),
+  and `cfar_multiplier_q16` otherwise.
 - An exported bundle marks its profiles `pending_campaign`, and a pending
   profile never reaches a mask. `bind-fixed-words` marks the bound channels
-  `calibrated` and the control `control`. `calibrated` is the historical name
-  of the status of a bound word; no word is calibrated on data. Kotekan turns
+  `calibrated` and the control `control`. `calibrated` is the status of a
+  bound word; no word is calibrated on data. Kotekan turns
   the mask on only when every `calibrated` channel of the bundle carries a
   `mask_qualification` record. `bind-fixed-words` writes it with the SHA-256
   of the word table and the name of the reviewer.

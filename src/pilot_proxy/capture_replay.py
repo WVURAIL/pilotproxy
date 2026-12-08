@@ -29,12 +29,7 @@ from pilot_proxy.detector_geometry import (
     frequency_axis_nyquist_zone,
     nyquist_zone_is_mirrored,
 )
-from pilot_proxy.fine_decision import (
-    FINE_DECISION_V3_VERSION,
-    calibration_geometry,
-    pack_bulk_mask,
-    v3_word,
-)
+from pilot_proxy.fine_decision import v3_word
 from pilot_proxy.integration.receiver_profile import (
     load_receiver_profile,
     receiver_profile_hash_matches,
@@ -68,11 +63,6 @@ INPUT_SCHEMA = "pilotproxy_capture_input_state_v1"
 PRODUCER_SCHEMA = "pilotproxy_capture_producer_v1"
 
 
-
-def _score_geometry(calibration: dict) -> dict:
-    """Return the reference-bin mask and rank of a bundle block as a score profile states them."""
-    bulk, rank = calibration_geometry(calibration)
-    return {"bulk_mask_words_hex": [f"0x{w:016x}" for w in pack_bulk_mask(bulk)], "cfar_rank": rank}
 
 def _fraction(value, name, positive=False):
     _require(type(value) in (str, int, float), f"{name} must be a finite decimal")
@@ -314,9 +304,6 @@ def replay_capture(plan_path):
             "windows_per_stream": geometry.windows_per_stream,
             "frame_size_samples": geometry.block_samples,
             "fine_bins": 256,
-            # v3 has no anchor or search width: it searches every bin
-            **{key: calibration[key] for key in ("anchor_bin", "designated_half_width") if key in calibration},
-            **_score_geometry(calibration),
         }
         validate_score_profile(profile)
         profiles[channel] = profile
@@ -373,9 +360,8 @@ def replay_capture(plan_path):
             decision = expected.decisions[freq_index]
             _require(decision is not None, "Missing fine reference decision")
             calibration = matched["fine_calibration"]
-            # the word the stage applies: DtvRfiMask applies v3_word to a v3 row
-            word = (v3_word(calibration) if calibration["decision_version"] == FINE_DECISION_V3_VERSION
-                    else calibration["cfar_multiplier_q16"])
+            # the word the stage applies: DtvRfiMask applies v3_word
+            word = v3_word(calibration)
             rows_by_channel[matched["physical_channel"]].append({
                 **provenance,
                 **comparison,

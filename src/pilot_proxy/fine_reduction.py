@@ -38,12 +38,11 @@ tolerance in the CUDA test
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Sequence
+from typing import Any
 
 import numpy as np
 
 FINE_PAD_FACTOR = 2
-CFAR_DEFAULT_GUARD_FINE_BINS = 1
 
 WEIGHT_TERM_TARGET = 0
 WEIGHT_TERM_REF_LOWER = 1
@@ -64,36 +63,6 @@ def fine_bin_frequencies_hz(
     bins = np.arange(p2)
     centered = ((bins + p2 // 2) % p2) - p2 // 2
     return centered * (float(envelope_rate_hz) / p2)
-
-
-def independent_bin_mask(
-    num_bins: int,
-    *,
-    pad_factor: int = FINE_PAD_FACTOR,
-    designated_bins: Sequence[int] = (),
-    guard_fine_bins: int = CFAR_DEFAULT_GUARD_FINE_BINS,
-    census_excluded_bins: Sequence[int] = (),
-) -> np.ndarray:
-    """Return the boolean mask of independent, non-designated, non-excluded fine bins.
-
-    Zero padding correlates adjacent bins, so every ``pad_factor``-th bin is
-    taken as an independent sample of the underlying ``windows``-point
-    spectrum.
-    Designated bins are removed together with ``guard_fine_bins`` unpadded
-    fine bins (``guard_fine_bins * pad_factor`` padded bins) on each side.
-    """
-    n = int(num_bins)
-    mask = np.zeros(n, dtype=bool)
-    mask[:: int(pad_factor)] = True
-    guard = int(guard_fine_bins) * int(pad_factor)
-    for b in designated_bins:
-        lo = int(b) - guard
-        hi = int(b) + guard
-        idx = np.arange(lo, hi + 1) % n
-        mask[idx] = False
-    for b in census_excluded_bins:
-        mask[int(b) % n] = False
-    return mask
 
 
 @dataclass

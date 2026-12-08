@@ -63,7 +63,6 @@ def update_raw(plan_path, kind, change):
     example.write_json(plan_path, plan)
 
 
-V3 = "fine_decision_v3"
 UNTESTED = ["0", str(2**64 - 1)]
 # one stat frame of the fixture: two frequencies of [n_peak, d_rho]
 STAT_FRAME = 4 + CHORD_METADATA_SIZE + 2 * 2 * 8
@@ -92,8 +91,7 @@ def test_example_preserves_exact_valid_and_invalid_scores(tmp_path):
     ) == (2, 2, 2, 1)
     assert report["telescope_qualification"] is False
     rows = read(output / "scores_CH14.json")["scores"]
-    # the detector does not evaluate a v1 row's statistic
-    assert rows[0]["expected_stat"] == rows[0]["recorded_stat"] == UNTESTED
+    assert rows[0]["expected_stat"] == rows[0]["recorded_stat"] == ["286283146", "61866904"]
     assert {
         key: rows[0][key]
         for key in (
@@ -105,13 +103,13 @@ def test_example_preserves_exact_valid_and_invalid_scores(tmp_path):
         )
     } == {
         "valid": True,
-        "n_bulk": 123,
-        "rank_bin": 68,
-        "limiting_bin": 64,
-        "required_multiplier_q16": "82009",
+        "n_bulk": 128,
+        "rank_bin": 238,
+        "limiting_bin": 3,
+        "required_multiplier_q16": "303262",
     }
     assert rows[1]["valid"] is False
-    assert rows[1]["n_bulk"] == 0
+    assert rows[1]["n_bulk"] == 128
     assert rows[1]["required_multiplier_q16"] is None
     assert rows[1]["expected_mask"] == 0
     assert (
@@ -382,7 +380,7 @@ def test_output_and_input_tampering_refused_by_revalidation(tmp_path):
 
 
 def test_v3_replay_checks_the_stat_and_exports_the_applied_decision(tmp_path):
-    plan = make_plan(tmp_path, decision_version=V3)
+    plan = make_plan(tmp_path)
     output = tmp_path / "replay"
     report = replay.write_replay(plan, output)
     assert report["status"] == "invalid_support"
@@ -409,7 +407,7 @@ def test_v3_replay_checks_the_stat_and_exports_the_applied_decision(tmp_path):
 
 
 def test_v3_flagged_and_kept_frames_match(tmp_path):
-    plan = make_plan(tmp_path, decision_version=V3, valid_only=True)
+    plan = make_plan(tmp_path, valid_only=True)
     report = replay.replay_capture(plan)["replay.json"]
     assert report["status"] == "matched"
     bound = [row for row in report["comparisons"] if row["receiver_channel_id"] == 2408]
@@ -423,7 +421,7 @@ def test_v3_flagged_and_kept_frames_match(tmp_path):
 
 @pytest.mark.parametrize(("block", "freq_index", "column"), ((0, 0, 0), (0, 0, 1), (1, 1, 1)))
 def test_v3_stat_bit_change_fails_and_names_the_frame(tmp_path, block, freq_index, column):
-    plan = make_plan(tmp_path, decision_version=V3)
+    plan = make_plan(tmp_path)
     update_raw(plan, "stat", flip_bit(stat_offset(block, freq_index, column)))
     output = tmp_path / "replay"
     report = replay.write_replay(plan, output)
@@ -438,7 +436,7 @@ def test_v3_stat_bit_change_fails_and_names_the_frame(tmp_path, block, freq_inde
 
 
 def test_v3_nonzero_mask_row_fails(tmp_path):
-    plan = make_plan(tmp_path, decision_version=V3)
+    plan = make_plan(tmp_path)
     # the flagged block's decision written into dtv_mask, which the detector never does for a v3 row
     update_raw(plan, "masks", lambda data: data.__setitem__(4 + CHORD_METADATA_SIZE, 1))
     report = replay.replay_capture(plan)["replay.json"]
@@ -451,7 +449,7 @@ def test_v3_nonzero_mask_row_fails(tmp_path):
 
 def test_v3_default_word_flags_with_zero_masks(tmp_path):
     # no power-limit word, so the stage applies cfar_multiplier_q16, which flags the random block
-    plan = make_plan(tmp_path, decision_version=V3, v3_words={"cfar_multiplier_q16": 196608})
+    plan = make_plan(tmp_path, v3_words={"cfar_multiplier_q16": 196608})
     artifacts = replay.replay_capture(plan)
     assert artifacts["replay.json"]["product_agreement"] is True
     rows = artifacts["scores_CH14.json"]["scores"]
@@ -461,7 +459,7 @@ def test_v3_default_word_flags_with_zero_masks(tmp_path):
 
 
 def test_v3_stat_frames_are_validated(tmp_path):
-    plan = make_plan(tmp_path, decision_version=V3)
+    plan = make_plan(tmp_path)
     update_raw(plan, "stat", lambda data: struct.pack_into("<q", data, STAT_FRAME + 4 + 32, 12345))
     with pytest.raises(ValueError, match="stat frame 1"):
         replay.replay_capture(plan)
@@ -470,26 +468,11 @@ def test_v3_stat_frames_are_validated(tmp_path):
         replay.replay_capture(plan)
 
 
-@pytest.mark.parametrize("version", (V3, "fine_decision_v1"))
-def test_capture_without_stat_refused(tmp_path, version):
-    path = make_plan(tmp_path, decision_version=version)
+def test_capture_without_stat_refused(tmp_path):
+    path = make_plan(tmp_path)
     plan = read(path)
     del plan["raw_files"]["stat"]
     example.write_json(path, plan)
     with pytest.raises(ValueError, match="stat files"):
         replay.write_replay(path, tmp_path / "replay")
     assert not (tmp_path / "replay").exists()
-
-
-def test_stat_of_a_v1_capture_is_checked(tmp_path):
-    path = make_plan(tmp_path)
-    artifacts = replay.replay_capture(path)
-    report = artifacts["replay.json"]
-    assert report["product_agreement"] is True
-    assert all(row["expected_stat"] == UNTESTED and "expected_decision" not in row for row in report["comparisons"])
-    assert {row["bundle_multiplier_q16"] for row in artifacts["scores_CH14.json"]["scores"]} == {"196608"}
-    update_raw(path, "stat", flip_bit(stat_offset(0, 0, 1)))
-    report = replay.replay_capture(path)["replay.json"]
-    assert report["status"] == "product_mismatch"
-    assert [(row["block_index"], row["receiver_channel_id"]) for row in report["comparisons"]
-            if not row["stat_matches"]] == [(0, 2408)]

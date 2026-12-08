@@ -10,7 +10,6 @@ from pilot_proxy.fine_reduction import (
     fine_bin_count,
     fine_bin_frequencies_hz,
     fine_reduce,
-    independent_bin_mask,
 )
 
 TERMS = 3
@@ -129,24 +128,5 @@ def test_synthetic_tone_lands_in_correct_padded_bin() -> None:
 
     freqs = fine_bin_frequencies_hz(WINDOWS, envelope_rate_hz=3051.7578125)
     assert freqs[peak] == pytest.approx(q * 3051.7578125 / WINDOWS)
-
-
-def test_independent_bin_mask_guard_and_census() -> None:
-    p2 = fine_bin_count(WINDOWS)
-    designated = [10]
-    census = [40]
-    mask = independent_bin_mask(
-        p2,
-        designated_bins=designated,
-        census_excluded_bins=census,
-        guard_fine_bins=1,
-    )
-    assert mask[0]
-    assert not mask[1]  # padded neighbor of bin 0, so not independent
-    guard = FINE_PAD_FACTOR
-    for b in range(10 - guard, 10 + guard + 1):
-        assert not mask[b % p2]
-    assert not mask[40]
-    assert mask[(10 + guard + FINE_PAD_FACTOR) % p2]
 
 

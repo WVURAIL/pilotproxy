@@ -1,22 +1,25 @@
-"""Short runs of the multi-process rehearsal: real broker processes, pipelines in their own processes."""
-from relay import messages as msg
+"""Short runs of the multi-process rehearsal: pipelines in their own processes at the real frame rate."""
+import pytest
+
 from relay import rehearsal as rh
+from relay.node import multicast_available
 
 
-def test_clean_run_delivers_every_decision_before_the_deadline(tmp_path):
-    sc = rh.Scenario("short", "four pipelines, one broker", nodes=4, per_host=2, brokers=1, seconds=8)
+@pytest.mark.parametrize("transport", [pytest.param("multicast", marks=pytest.mark.skipif(
+    not multicast_available(), reason="no loopback multicast")), "unicast"])
+def test_clean_run_keeps_every_keep_frame(transport, tmp_path):
+    sc = rh.Scenario("short", "Pathfinder layout, 8 s", transport=transport, seconds=8)
     s = rh.run(sc, tmp_path)
     print(rh.line(s))
-    assert s["delivery_fraction"] == 1.0
-    assert s["wrong_keep_bit"] == 0 and s["kept_without_decision"] == 0
-    assert s["lag_after_sister_completion_ms"]["max"] < 5 * msg.FRAME_SECONDS * 1e3
-    assert s["writers_behind"] == 0
+    assert s["kept_share"] == 1.0 and s["sister_frames"] > 50_000
+    assert s["kept_without_bit"] == 0 and s["wrong_keep"] == 0
+    assert s["lag_ms"]["max"] < 2 * s["frame_ms"]
 
 
-def test_killed_host_resolves_its_channels_with_the_reject_bit(tmp_path):
-    sc = rh.Scenario("restart", "four pipelines, two brokers, host 0 killed at 6 s and back at 8 s", nodes=4,
-                     per_host=2, seconds=14, kill_host=(0, 6, 2))
+def test_killed_host_masks_its_channels_link_down(tmp_path):
+    sc = rh.Scenario("restart", "CHIME layout, host 9 killed at 4 s and back at 6 s", "chime", transport="unicast",
+                     seconds=10, kill_host=(9, 4, 2))
     s = rh.run(sc, tmp_path)
     print(rh.line(s))
-    assert s["codes"]["PILOT_ABSENT"] > 0 and s["kept_without_decision"] == 0 and s["wrong_keep_bit"] == 0
-    assert s["broker_status"][0]["status"]["absent"] > 0
+    assert s["codes"]["link-down"] > 0 and s["kept_without_bit"] == 0 and s["wrong_keep"] == 0
+    assert s["pipelines_reported"] == 64

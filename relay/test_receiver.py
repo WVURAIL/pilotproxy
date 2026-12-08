@@ -1,0 +1,412 @@
+"""The receiver queue and its release rules, on a simulated clock: no sockets, sleeps or threads.
+
+One test per rule. Time is in frame periods: frame i is written at t = i T_f.
+"""
+import pytest
+
+from relay import messages as msg
+from relay.receiver import Receiver
+
+EPOCH, HASH, N_F, T = 1_700_000_000_000_000_000, 0x1234_5678_9ABC_DEF0, 8192, msg.FRAME_SECONDS
+PILOT_BINS = {18: 2531, 24: 2715, 29: 2869}
+WORDS = {18: 3 << 16, 24: 3 << 16, 29: 2 << 16}
+K, F, D, N, X = msg.KEEP, msg.FLAG, msg.NO_DECISION, msg.NONE, msg.REJECT_BIT
+
+
+def profile(c, rid, status="calibrated", **cal):
+    cal = dict(status=status, decision_version="fine_decision_v3", cfar_multiplier_q16=70000, **cal)
+    return dict(physical_channel=c, receiver_channel_id=rid, fine_calibration=cal)
+
+
+BUNDLE = dict(profiles=[profile(c, k, power_limit_multiplier_q16=WORDS[c]) for c, k in PILOT_BINS.items()]
+              + [profile(37, 3115, status="control")])
+ROLES = msg.bundle_roles(BUNDLE)
+
+
+class Rx:
+    """A receiver holding one bin of channel 29 (and optionally 18), with its releases recorded."""
+
+    def __init__(self, channels=(29,), **params):
+        bins = {29: 2870, 18: 2532, 24: 2716}
+        self.out = []
+        self.alarms = []
+        self.r = Receiver(msg.PATHFINDER, EPOCH, [bins[c] for c in channels], ROLES, HASH,
+                          params=msg.Params(**params), on_release=lambda s, st, tw, tr: self.out.append((s // N_F, st, tr)),
+                          on_alarm=lambda *a: self.alarms.append(a))
+
+    def write(self, i, t=None):
+        self.r.write(i * N_F, i * T if t is None else t)
+
+    def packet(self, i, this, prev=N, t=None, c=29, **kw):
+        p = msg.Packet(msg.PATHFINDER, c, kw.get("epoch", EPOCH), i * N_F, kw.get("hash", HASH), this, prev)
+        return self.r.packet(msg.encode(p), (i + 0.1) * T if t is None else t)
+
+    def poll(self, t):
+        self.r.poll(t)
+
+    def codes(self, c=29):
+        return {f: st[c] for f, st, _ in self.out}
+
+
+def test_packet_is_32_bytes_and_round_trips():
+    p = msg.Packet(msg.PATHFINDER, 29, EPOCH, 1000 * N_F, HASH, K, F)
+    raw = msg.encode(p)
+    assert len(raw) == 32 and msg.decode(raw) == p
+    for this in (N, D, F, K):
+        for prev in (N, D, F, K):
+            q = p._replace(this=this, prev=prev)
+            assert msg.decode(msg.encode(q)) == q
+
+
+@pytest.mark.parametrize("offset, value", [(0, 0), (2, 4), (4, 9), (5, 0x10), (6, 1), (3, 13), (3, 38)],
+                         ids=["magic", "version", "instrument", "bits-4-7", "reserved", "channel-13", "channel-38"])
+def test_format_check(offset, value):
+    raw = bytearray(msg.encode(msg.Packet(msg.PATHFINDER, 29, EPOCH, 1000 * N_F, HASH, K, F)))
+    if offset == 3:
+        raw[4] = value  # the channel byte
+    else:
+        raw[offset] = value
+    assert msg.decode(bytes(raw)) is None
+    assert msg.decode(bytes(raw[:31])) is None
+
+
+def test_off_grid_frame_fails_the_format_check():
+    assert msg.decode(msg.encode(msg.Packet(msg.PATHFINDER, 29, EPOCH, 1000 * N_F + 1, HASH, K))) is None
+    assert msg.decode(msg.encode(msg.Packet(msg.CHIME_UPGRADE, 29, EPOCH, 1001 * N_F, HASH, K))) is None  # N_f 16384
+
+
+def test_pilot_decides_its_pair_at_the_fixed_word():
+    u = 3 << 16
+    assert msg.decide((3, 1), u) == K and msg.decide((4, 1), u) == F
+    assert msg.decide(msg.UNTESTED_PAIR, u) == D  # the detector did not test the frame
+    assert msg.decide((5, 0), u) == D  # d_rho = 0 has no decision
+
+
+def test_keep_is_pilotproxy_v3_keep():
+    top = 2**64 - 1
+    assert msg.keep(3, 1, 3 << 16) == 1 and msg.keep(3 * 2**16 + 1, 2**16, 3 << 16) == 0
+    assert msg.keep(top, top, 1 << 16) == 1 and msg.keep(top, top - 1, 1 << 16) == 0
+    assert msg.keep(top, 1, top) == 0 and msg.keep(0, 1, 1) == 1
+    assert msg.keep(5, 0, top) == -1
+
+
+def test_keep_bit_keeps_and_the_other_decisions_mask_at_once():
+    rx = Rx()
+    for i, d in enumerate((K, F, D)):
+        rx.write(i)
+        rx.packet(i, d)
+    assert rx.codes() == {0: msg.KEPT, 1: msg.DTV | X, 2: msg.UNDECIDED | X}
+    assert [tr for _, _, tr in rx.out] == [0.1 * T, 1.1 * T, 2.1 * T]  # released when the bit arrives
+
+
+def test_one_lost_packet_costs_nothing():
+    rx = Rx(timeout=10, k=10)
+    for i in range(4):
+        rx.write(i)
+        if i != 1:
+            rx.packet(i, K, K)
+    assert rx.codes() == {i: msg.KEPT for i in range(4)}
+
+
+def test_two_lost_packets_mask_one_frame_by_the_gap_rule():
+    rx = Rx(timeout=10, k=10)
+    for i in range(5):
+        rx.write(i)
+        if i not in (1, 2):
+            rx.packet(i, K, K)
+    # packet 3 carries frames 3 and 2; frame 1 cannot be carried any more and is masked when packet 3 arrives
+    assert rx.codes() == {0: msg.KEPT, 1: msg.GAP | X, 2: msg.KEPT, 3: msg.KEPT, 4: msg.KEPT}
+    assert rx.out[1][2] == 3.1 * T
+
+
+def test_a_frame_written_after_its_packets_passed_is_masked_at_its_write():
+    rx = Rx(timeout=10, k=10)
+    rx.write(0)
+    rx.write(1)
+    rx.packet(3, K, K, t=1.5 * T)  # the pilot runs ahead of this node by up to F = 2 frames
+    rx.write(2, 2 * T)
+    rx.write(3, 3 * T)
+    assert rx.codes() == {0: msg.GAP | X, 1: msg.GAP | X, 2: msg.KEPT, 3: msg.KEPT}
+
+
+def test_reordered_packets_lose_nothing():
+    rx = Rx(timeout=10, k=10)
+    rx.write(0)
+    rx.packet(0, K, N)
+    for i in range(1, 9, 2):  # packets i and i + 1 swapped
+        rx.write(i)
+        rx.write(i + 1)
+        rx.packet(i + 1, K, K, t=(i + 1.1) * T)
+        rx.packet(i, K, K, t=(i + 1.2) * T)
+    assert rx.codes() == {i: msg.KEPT for i in range(9)}
+
+
+def test_no_previous_decision_masks_the_frame_before():
+    """A pilot's first packet after a start carries no decision of the frame before, and nothing else will."""
+    rx = Rx(timeout=10, k=10)
+    rx.write(0)
+    rx.write(1)
+    rx.packet(1, K, N)
+    assert rx.codes() == {0: msg.GAP | X, 1: msg.KEPT}
+
+
+def test_per_frame_timeout_masks_an_undecided_frame():
+    rx = Rx(timeout=2, k=10)
+    rx.write(0)
+    rx.poll(1.99 * T)
+    assert rx.out == []
+    rx.poll(2.0 * T)
+    assert rx.codes() == {0: msg.TIMEOUT | X}
+
+
+def test_once_masked_a_frame_stays_masked():
+    rx = Rx(timeout=2, k=10)
+    rx.write(0)
+    rx.poll(2 * T)
+    rx.write(1, 2.5 * T)
+    rx.packet(1, K, K, t=2.6 * T)  # frame 0's keep bit, late
+    assert rx.codes() == {0: msg.TIMEOUT | X, 1: msg.KEPT}
+    assert rx.r.late == 1
+    rx.write(2, 3 * T)
+    rx.packet(2, K, K, t=3.1 * T)  # a routine repeat of frame 1's decision is not late
+    assert rx.r.late == 1
+
+
+def test_end_of_queue_backstop_frees_a_slot_for_the_gpu():
+    """With C = 4 and one slot kept for the GPU's next write, a frame waits at most three writes."""
+    rx = Rx(timeout=0, k=100)
+    for i in range(6):
+        rx.write(i)
+        assert len(rx.r.queue) <= 3
+    assert rx.codes() == {0: msg.QUEUE_END | X, 1: msg.QUEUE_END | X, 2: msg.QUEUE_END | X}
+    assert [tr for _, _, tr in rx.out] == [3 * T, 4 * T, 5 * T]
+
+
+def test_frames_leave_in_order():
+    rx = Rx(timeout=10, k=10)
+    rx.write(0)
+    rx.write(1)
+    rx.packet(1, K, N, t=1.2 * T)  # decides 1 and masks 0 by the gap rule (no claim on frame 0)
+    assert [f for f, _, _ in rx.out] == [0, 1]
+    rx2 = Rx(channels=(29, 18), timeout=10, k=10)
+    rx2.write(0)
+    rx2.write(1)
+    for c in (29, 18):
+        rx2.packet(1, K, msg.NO_DECISION if c == 18 else K, c=c, t=1.2 * T)
+    rx2.packet(0, K, N, c=18, t=1.3 * T)
+    assert [f for f, _, _ in rx2.out] == [0, 1]
+
+
+def test_link_down_waits_out_the_timeout_and_any_packet_ends_it():
+    rx = Rx(timeout=2, k=3)
+    for i in range(3):
+        rx.write(i)
+    # three writes without a packet: link-down, but no frame is masked before its timeout
+    assert rx.r.down[29] is not None and rx.codes() == {}
+    rx.poll(2.0 * T)
+    assert rx.codes() == {0: msg.LINK_DOWN | X}
+    rx.write(3)
+    rx.packet(3, K, K)  # ends link-down; frames 1 and 2 are past the gap horizon, frame 3 is kept
+    assert rx.r.down[29] is None
+    assert rx.codes() == {0: msg.LINK_DOWN | X, 1: msg.GAP | X, 2: msg.KEPT, 3: msg.KEPT}
+
+
+def test_link_down_does_not_mask_a_frame_whose_bit_arrives_in_time():
+    rx = Rx(timeout=2, k=3)
+    for i in range(4):
+        rx.write(i)
+        rx.poll((i + 0.5) * T)
+    assert rx.r.down[29] is not None
+    rx.packet(3, K, K, t=3.6 * T)  # the bit for the just-written frame arrives within its timeout
+    assert rx.codes()[3] == msg.KEPT and rx.codes()[2] == msg.KEPT
+
+
+def test_link_down_needs_k_consecutive_silent_frames():
+    rx = Rx(timeout=0, k=3)
+    for i in range(10):
+        rx.write(i)
+        if i % 2:  # a packet every other frame, each carrying two decisions
+            rx.packet(i, K, K)
+    assert set(rx.codes().values()) == {msg.KEPT}
+
+
+def test_link_down_alarm_after_one_second():
+    rx = Rx(timeout=2, k=3)
+    for i in range(40):
+        rx.write(i)
+        rx.poll((i + 0.5) * T)
+    assert rx.alarms and rx.alarms[0][:2] == ("link-down", 29) and len(rx.alarms) == 1
+    t_alarm = rx.alarms[0][2]
+    assert 1.0 <= t_alarm < 1.0 + T
+
+
+def test_epoch_change_clears_the_queue():
+    rx = Rx(timeout=0, k=10)
+    rx.write(0)
+    rx.write(1)
+    rx.packet(1, K, N)
+    rx.write(2)
+    rx.r.set_epoch(EPOCH + 1, 2.5 * T)
+    assert rx.codes() == {0: msg.GAP | X, 1: msg.KEPT, 2: msg.EPOCH | X}
+    assert rx.packet(3, K, K) is None  # the old epoch, and no frame written yet
+    rx.r.write(0, 3 * T)  # the new epoch restarts the frame count
+    assert rx.packet(0, K, N, t=3.1 * T, epoch=EPOCH + 1) is not None
+    assert rx.codes()[0] == msg.KEPT and rx.r.refused["epoch"] == 1
+
+
+def test_operator_switch_masks_or_passes_every_relayed_bin():
+    rx = Rx(timeout=0, k=10)
+    rx.write(0)
+    rx.r.set_mode("mask", 0.5 * T)
+    rx.write(1)
+    assert rx.codes() == {0: msg.OFF | X, 1: msg.OFF | X}
+    rx.r.set_mode("pass", 1.5 * T)
+    rx.write(2)
+    assert rx.codes()[2] == msg.OFF  # passed through: no reject bit
+    rx.r.set_mode("wait", 2.5 * T)
+    rx.write(3)
+    rx.packet(3, F, K)
+    assert rx.codes()[3] == msg.DTV | X
+    with pytest.raises(ValueError):
+        rx.r.set_mode("off")
+
+
+@pytest.mark.parametrize("change, reason", [(dict(epoch=EPOCH + 1), "epoch"), (dict(hash=HASH ^ 1), "hash"),
+                                            (dict(c=24), "channel"), (dict(i=3), "ahead"),
+                                            (dict(i=10**6), "ahead")])
+def test_acceptance_refuses_and_changes_nothing(change, reason):
+    rx = Rx(timeout=10, k=10)
+    rx.write(0)
+    i = change.pop("i", 0)
+    assert rx.packet(i, K, K, **change) is None  # 3 is F + 1 frames past the newest written frame
+    assert rx.r.refused == {reason: 1} and rx.out == [] and not rx.r.early
+    assert rx.packet(0, K, N) is not None and rx.codes() == {0: msg.KEPT}
+
+
+def test_wrong_frame_number_within_f_decides_the_frame_it_names():
+    """A known limit: a packet that names a frame up to F ahead is taken as that frame's decision, and the first
+    decision for a frame is used. A pilot reads s from the frame's own metadata, so this needs a pilot bug."""
+    rx = Rx(timeout=10, k=10)
+    rx.write(0)
+    rx.packet(0, K, N)
+    rx.packet(2, K, K, t=0.2 * T)  # wrong: frames 1 and 2 are really flagged
+    rx.write(1)
+    rx.packet(1, F, K)
+    rx.write(2)
+    rx.packet(2, F, F)
+    assert rx.codes() == {0: msg.KEPT, 1: msg.KEPT, 2: msg.KEPT}
+    assert rx.packet(3 + 2, K, K) is None  # beyond F of the newest frame: refused
+
+
+def test_packet_before_the_first_write_is_refused():
+    rx = Rx()
+    assert rx.packet(0, K) is None and rx.r.refused == {"ahead": 1}
+
+
+def test_early_decision_is_used_when_the_frame_is_written():
+    """A sister whose clock lags the pilot's holds the decision until it writes the frame."""
+    rx = Rx(timeout=10, k=10)
+    rx.write(0)
+    rx.packet(0, K, N)
+    rx.packet(1, F, K, t=0.9 * T)
+    rx.packet(2, K, F, t=0.95 * T)
+    rx.write(1)
+    rx.write(2)
+    assert rx.codes() == {0: msg.KEPT, 1: msg.DTV | X, 2: msg.KEPT}
+    assert not rx.r.early
+
+
+def test_frame_is_never_kept_without_its_keep_bit():
+    """Every rule but a keep bit masks: a random mix of lost, late and reordered packets never keeps a frame
+    whose keep bit did not arrive before its release."""
+    import random
+    rng = random.Random(7)
+    for trial in range(30):
+        rx = Rx(timeout=rng.choice([0, 1, 2, 3]), k=rng.choice([2, 3, 5]))
+        bits, seen = {}, {}
+        events = []
+        for i in range(60):
+            bits[i] = rng.choice([K, K, K, F, D])
+            events.append((i * T, "w", i))
+            if rng.random() > 0.3:
+                events.append((i * T + rng.expovariate(1 / (0.8 * T)), "p", i))
+            events.append((i * T + 0.5 * T, "poll", i))
+        for t, kind, i in sorted(events):
+            if kind == "w":
+                rx.write(i, t)
+            elif kind == "poll":
+                rx.poll(t)
+            elif rx.packet(i, bits[i], bits.get(i - 1, N) if i else N, t=t) is not None:
+                for f in (i, i - 1):
+                    seen.setdefault(f, t)
+        for f, st, tr in rx.out:
+            if st[29] == msg.KEPT:
+                assert bits[f] == K and seen[f] <= tr
+
+
+def test_writer_never_blocks():
+    rx = Rx(timeout=0, k=10**6)
+    for i in range(1000):
+        rx.write(i)
+        assert len(rx.r.queue) <= rx.r.params.c - rx.r.params.spare
+    assert rx.r.counts[msg.QUEUE_END] == 997
+
+
+def test_write_must_advance():
+    rx = Rx()
+    rx.write(5)
+    with pytest.raises(ValueError):
+        rx.write(5)
+
+
+def test_counters_by_reason():
+    rx = Rx(timeout=2, k=10)
+    rx.write(0)
+    rx.packet(0, K)
+    rx.write(1)
+    rx.packet(1, F, K)
+    rx.write(2)
+    rx.poll(4 * T)
+    assert rx.r.counts == {msg.KEPT: 1, msg.DTV: 1, msg.TIMEOUT: 1}
+    assert rx.r.by_channel[(29, msg.TIMEOUT)] == 1
+
+
+@pytest.mark.parametrize("change, rule", [(dict(spare=0), "spare"), (dict(spare=4), "spare"), (dict(k=1), "K >= 2"),
+                                          (dict(timeout=-1), "timeout"), (dict(ahead=-1), "F >= 0")])
+def test_parameters_are_checked(change, rule):
+    with pytest.raises(ValueError, match=rule):
+        msg.check_params(msg.Params(**change))
+
+
+def test_straddling_bin_keeps_only_when_both_channels_keep():
+    bundle = dict(profiles=[profile(14, 2408), profile(15, 2439)])
+    r = Receiver(msg.PATHFINDER, EPOCH, (2437, 2440), msg.bundle_roles(bundle), HASH)
+    assert r.local == [14, 15]
+    assert r.decision_frame({14: msg.KEPT, 15: msg.KEPT}) == [msg.KEPT, msg.KEPT]
+    assert r.decision_frame({14: msg.KEPT, 15: msg.GAP | X}) == [msg.GAP | X, msg.GAP | X]
+    p = frozenset({2439})  # channel 15's pilot, so channel 15 is masked outright
+    masked = Receiver(msg.PATHFINDER, EPOCH, (2437, 2440), msg.bundle_roles(bundle, p), HASH, permanent=p)
+    assert masked.local == [14]
+    assert masked.decision_frame({14: msg.KEPT}) == [msg.MASKED | X] * 2
+
+
+def test_permanent_bins_and_bins_outside_every_channel():
+    p = frozenset({2532})
+    r = Receiver(msg.PATHFINDER, EPOCH, (2048, 2532, 2533, 2870), ROLES, HASH, permanent=p)
+    assert r.decision_frame({18: msg.KEPT, 29: msg.DTV | X}) == [msg.NOT_RELAYED, msg.MASKED | X, msg.KEPT,
+                                                                   msg.DTV | X]
+
+
+def test_control_channel_is_not_relayed():
+    r = Receiver(msg.PATHFINDER, EPOCH, (3115, 3116), ROLES, HASH)
+    assert r.local == [] and msg.bound_pilots(ROLES, (3115,)) == {}
+
+
+def test_detector_list_must_be_p_on_the_node_s_bins():
+    freqs = (2531, 2532, 2715)
+    permanent = frozenset({2532, 2049})  # 2049 is on another node
+    roles = msg.bundle_roles(BUNDLE, permanent)
+    Receiver(msg.PATHFINDER, EPOCH, freqs, roles, HASH, permanent=permanent, detector_list=(2532,))
+    for wrong in ((), (2532, 2049), (2531, 2532)):
+        with pytest.raises(ValueError, match="permanent_mask_freq_ids"):
+            Receiver(msg.PATHFINDER, EPOCH, freqs, roles, HASH, permanent=permanent, detector_list=wrong)

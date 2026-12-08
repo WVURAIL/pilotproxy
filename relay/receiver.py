@@ -1,0 +1,257 @@
+"""The receiver: the queue between the GPU correlator and N2Accumulate on one pipeline, and its release rules.
+
+The GPU writes one frame per period into a queue of C slots. The accumulator consumes the oldest frame in order.
+Each relayed channel with local bins has its own decision for each frame, and the frame leaves the queue once every
+such channel is resolved. A channel's bins are kept only when its pilot's keep bit arrived; otherwise they are
+released masked, with the reason as the code. Every call takes the time as an argument, so the rules run the same
+under a real clock and in the tests. The network thread calls packet(), and the frame-clocked thread calls write()
+and poll(); a lock serialises them.
+"""
+from __future__ import annotations
+
+import math
+import threading
+from collections import Counter, deque
+from typing import Callable
+
+from . import messages as msg
+
+PENDING = None
+RULES = {msg.GAP, msg.TIMEOUT, msg.QUEUE_END, msg.LINK_DOWN}  # masks made without a decision
+
+
+class Frame:
+    __slots__ = ("f", "t", "deadline", "state")
+
+    def __init__(self, f: int, t: float, deadline: float):
+        self.f, self.t, self.deadline = f, t, deadline
+        self.state: dict[int, int | None] = {}  # channel -> code, or PENDING
+
+
+def _code(decision: int) -> int:
+    return {msg.KEEP: msg.KEPT, msg.FLAG: msg.DTV | msg.REJECT_BIT, msg.NO_DECISION: msg.UNDECIDED | msg.REJECT_BIT,
+            msg.NONE: msg.GAP | msg.REJECT_BIT}[decision]
+
+
+class Receiver:
+    def __init__(self, instrument: int, epoch: int, coarse_freq, roles: msg.Roles, bundle_hash: int,
+                 permanent: frozenset[int] = frozenset(), params: msg.Params = msg.Params(), mode: str = "wait",
+                 period: float = msg.FRAME_SECONDS,
+                 on_release: Callable[[int, dict, float, float], None] | None = None,
+                 on_alarm: Callable[[str, int, float], None] | None = None, detector_list=None):
+        self.params = msg.check_params(params)
+        if detector_list is not None:
+            msg.check_detector_permanent(permanent, coarse_freq, detector_list)
+        self.instrument, self.epoch, self.bundle_hash = instrument, epoch, bundle_hash
+        self.n_f, self.period = msg.FRAME_LENGTH[instrument], period
+        self.coarse_freq, self.roles, self.permanent = tuple(coarse_freq), roles, frozenset(permanent)
+        self.bins = [msg.bin_channels(instrument, k) for k in self.coarse_freq]
+        self.local = msg.local_channels(instrument, roles, self.coarse_freq)
+        self.on_release, self.on_alarm = on_release, on_alarm
+        if mode not in ("wait", "mask", "pass"):
+            raise ValueError(f"mode {mode!r}: wait, mask or pass")
+        self.mode = mode
+        self.lock = threading.Lock()
+        self.counts: Counter = Counter()  # release code (without the reject bit) -> (channel, frame) records
+        self.by_channel: Counter = Counter()  # (channel, code) -> records
+        self.refused: Counter = Counter()  # reason -> packets
+        self.late = 0  # decisions that arrived for frames already masked by a rule
+        self.alarms: list[tuple[str, int, float]] = []
+        self._reset()
+
+    def _reset(self):
+        self.queue: deque[Frame] = deque()
+        self.early: dict[tuple[int, int], int] = {}  # (c, f) -> decision, for frames not yet written
+        self.latest: dict[int, int | None] = {c: None for c in self.local}  # newest frame a packet named
+        self.heard: set[int] = set()  # channels with a packet since the last write
+        self.silent = {c: 0 for c in self.local}  # consecutive writes with no packet
+        self.down: dict[int, float | None] = {c: None for c in self.local}  # when link-down began
+        self.alarmed: set[int] = set()
+        self.newest: int | None = None  # the newest written frame
+        self.masked: set[tuple[int, int]] = set()  # (c, f) masked by a rule, kept for 8 frames
+
+    # operator
+    def set_mode(self, mode: str, now: float = 0.0):
+        """wait: the release rules. mask: every relayed bin masked at once. pass: every relayed bin passed through."""
+        if mode not in ("wait", "mask", "pass"):
+            raise ValueError(f"mode {mode!r}: wait, mask or pass")
+        with self.lock:
+            self.mode = mode
+            if mode != "wait":
+                for fr in self.queue:
+                    for c, code in fr.state.items():
+                        if code is PENDING:
+                            fr.state[c] = self._off()
+                self._release(now)
+
+    def _off(self) -> int:
+        return msg.OFF | (msg.REJECT_BIT if self.mode == "mask" else 0)
+
+    def set_epoch(self, epoch: int, now: float):
+        """An F-engine resync: the queued frames leave, undecided channels masked EPOCH, and the state clears."""
+        with self.lock:
+            for fr in self.queue:
+                for c, code in fr.state.items():
+                    if code is PENDING:
+                        fr.state[c] = msg.EPOCH | msg.REJECT_BIT
+            while self.queue:
+                self._emit(self.queue.popleft(), now)
+            self.epoch = epoch
+            self._reset()
+
+    # frame clock
+    def write(self, s: int, now: float):
+        """The GPU writes frame s. It never waits: a full queue releases its oldest frame first."""
+        with self.lock:
+            f = s // self.n_f
+            if self.newest is not None and f <= self.newest:
+                raise ValueError(f"frame {f} written after {self.newest}")
+            for c in self.local:
+                self.silent[c] = 0 if c in self.heard else self.silent[c] + 1
+                if self.silent[c] >= self.params.k and self.down[c] is None:
+                    self.down[c] = now  # link-down: frames still wait out their timeout, then count as link-down
+            self.heard.clear()
+            self._check_alarms(now)
+            while len(self.queue) >= self.params.c - self.params.spare:
+                old = self.queue.popleft()  # end-of-queue backstop: the GPU needs a free slot
+                for c, code in old.state.items():
+                    if code is PENDING:
+                        old.state[c] = msg.QUEUE_END | msg.REJECT_BIT
+                self._emit(old, now)
+                self._release(now)
+            deadline = now + self.params.timeout * self.period if self.params.timeout else math.inf
+            fr = Frame(f, now, deadline)
+            for c in self.local:
+                fr.state[c] = self._initial(c, f)
+            for key in [k for k in self.early if k[1] <= f]:
+                del self.early[key]
+            self.masked = {k for k in self.masked if k[1] > f - 8}
+            self.queue.append(fr)
+            self.newest = f
+            self._release(now)
+
+    def _initial(self, c: int, f: int) -> int | None:
+        if self.mode != "wait":
+            return self._off()
+        d = self.early.get((c, f))
+        if d is not None:
+            return _code(d)
+        if self.latest[c] is not None and self.latest[c] >= f + 2:
+            return msg.GAP | msg.REJECT_BIT  # the packets that carry f have passed
+        return PENDING
+
+    def poll(self, now: float):
+        """Per-frame timeout, and the link-down alarm. A frame that times out while its channel is in link-down
+        is counted as link-down; link-down itself masks nothing early."""
+        with self.lock:
+            for fr in self.queue:
+                if fr.deadline <= now:
+                    for c, code in fr.state.items():
+                        if code is PENDING:
+                            reason = msg.LINK_DOWN if self.down[c] is not None else msg.TIMEOUT
+                            fr.state[c] = reason | msg.REJECT_BIT
+            self._check_alarms(now)
+            self._release(now)
+
+    def next_deadline(self) -> float:
+        with self.lock:
+            return min((fr.deadline for fr in self.queue if PENDING in fr.state.values()), default=math.inf)
+
+    def _check_alarms(self, now: float):
+        for c, since in self.down.items():
+            if since is not None and c not in self.alarmed and now - since >= self.params.alarm:
+                self.alarmed.add(c)
+                self.alarms.append(("link-down", c, now - since))
+                if self.on_alarm:
+                    self.on_alarm("link-down", c, now - since)
+
+    # network
+    def packet(self, raw: bytes, now: float) -> msg.Packet | None:
+        """A datagram from the network thread. Returns the packet when it is accepted."""
+        p = msg.decode(raw)
+        if p is None:
+            self.refused["format"] += 1
+            return None
+        with self.lock:
+            return self._accept(p, now)
+
+    def local_feed(self, p: msg.Packet, now: float) -> msg.Packet | None:
+        """The pilot node's own decisions, handed over without the network."""
+        with self.lock:
+            return self._accept(p, now)
+
+    def _accept(self, p: msg.Packet, now: float) -> msg.Packet | None:
+        reason = None
+        if p.instrument != self.instrument or p.epoch != self.epoch:
+            reason = "epoch"
+        elif p.bundle_hash != self.bundle_hash:
+            reason = "hash"
+        elif p.channel not in self.local:
+            reason = "channel"
+        elif self.newest is None or p.s // self.n_f > self.newest + self.params.ahead:
+            reason = "ahead"  # names a frame too far past this node's clock
+        if reason:
+            self.refused[reason] += 1
+            return None
+        c, f = p.channel, p.s // self.n_f
+        self.heard.add(c)
+        self.silent[c] = 0
+        if self.down[c] is not None:
+            self.down[c] = None  # any packet ends link-down
+            self.alarmed.discard(c)
+        if self.mode != "wait":
+            return p
+        self.latest[c] = f if self.latest[c] is None else max(self.latest[c], f)
+        self._decide(c, f, p.this)
+        self._decide(c, f - 1, p.prev)
+        for fr in self.queue:  # gap rule: no later packet can carry these frames
+            if fr.f <= f - 2 and fr.state[c] is PENDING:
+                fr.state[c] = msg.GAP | msg.REJECT_BIT
+        self._release(now)
+        return p
+
+    def _decide(self, c: int, f: int, decision: int):
+        if f > self.newest:
+            self.early.setdefault((c, f), decision)  # the first decision for a frame is used
+            return
+        for fr in self.queue:
+            if fr.f == f:
+                if fr.state[c] is PENDING:
+                    fr.state[c] = _code(decision)  # NONE masks: nothing else carries f
+                    return
+                break
+        if decision != msg.NONE and (c, f) in self.masked:
+            self.masked.discard((c, f))
+            self.late += 1  # the frame stays masked
+
+    # consumer
+    def _release(self, now: float):
+        """The accumulator takes the oldest frame once every channel of it is resolved."""
+        while self.queue and PENDING not in self.queue[0].state.values():
+            self._emit(self.queue.popleft(), now)
+
+    def _emit(self, fr: Frame, now: float):
+        for c, code in fr.state.items():
+            if code & 0x0F in RULES:
+                self.masked.add((c, fr.f))
+            self.counts[code & 0x0F] += 1
+            self.by_channel[(c, code & 0x0F)] += 1
+        if self.on_release:
+            self.on_release(fr.f * self.n_f, dict(fr.state), fr.t, now)
+
+    def decision_frame(self, codes: dict[int, int]) -> list[int]:
+        """The uint8 row of a frame in local order, the DTV input of N2Accumulate.
+
+        A bin in P, or in a channel whose pilot is in P, is MASKED and rejected. A bin that straddles an edge keeps
+        only when both channels keep, and carries the code of the first channel that rejects it, or of the lower
+        channel when both keep. A bin in no relayed channel is NOT_RELAYED.
+        """
+        row = []
+        for k, channels in zip(self.coarse_freq, self.bins):
+            if k in self.permanent or any(c in self.roles.masked for c in channels):
+                row.append(msg.MASKED | msg.REJECT_BIT)
+                continue
+            mine = [codes[c] for c in channels if c in codes]
+            rejects = [code for code in mine if code & msg.REJECT_BIT]
+            row.append(rejects[0] if rejects else mine[0] if mine else msg.NOT_RELAYED)
+        return row

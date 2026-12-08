@@ -1,45 +1,49 @@
-"""Offline rehearsal of the relay: separate processes for the brokers and the pipelines, at the real frame rate.
+"""Offline rehearsal of the relay: pipelines in separate processes at the real frame rate, with injected faults.
 
     python3 -m relay.rehearsal --list
     python3 -m relay.rehearsal OUT_DIR SCENARIO [SCENARIO ...] [--seconds S]
 
-Each broker is relay/broker.py run as on a VM. Each host process runs pipelines of relay/node.py, the reference
-receiver: no Kotekan stage implements the relay yet. Every pipeline has its own capture clock on the
-cluster-wide frame grid, offset by its skew, and publishes its pilots' pairs a detector time after each frame
-completes. Every process shares the host's monotonic clock, so a decision's delivery is timed from its send on
-the pilot node to its store on each sister node. Faults are injected in the pipelines (delay, jitter and loss
-on each direction, a pilot that lags, a far-future frame number) and by the parent (a host or a broker killed
-and restarted).
+Each host process runs pipelines of relay/node.py: a frame-clocked thread that writes one frame per period into
+the receiver queue and publishes the pilot's packets, and a network thread. Pilots send straight to the sister
+pipelines, by loopback multicast or by a unicast fan-out list. Two layouts: the Pathfinder (16 pipelines, every
+channel on every pipeline) and the CHIME upgrade (64 pipelines of 16 strided bins). Every pipeline has its own
+frame clock on the cluster-wide grid, offset by its skew. Every process shares the host's monotonic clock, so the
+lag from a sister's write of a frame to the arrival of its bit is measured directly.
 
-Each scenario writes OUT_DIR/SCENARIO/summary.json and the brokers' logs, and the run prints one line per
-scenario.
+Faults are injected on the pilot side (delay, jitter and loss, a second copy of each packet, two consecutive
+packets lost, reordered packets, a pilot that lags or stalls, wrong frame numbers, frames the detector did not
+test) and on the receiver side (delay, jitter, loss, an outage), and by the parent (a host killed and restarted).
+
+Each scenario writes OUT_DIR/SCENARIO/summary.json and the per-host files, and prints one line.
 """
 from __future__ import annotations
 
 import argparse
-import asyncio
 import dataclasses
+import heapq
 import json
-import os
+import math
 import random
 import signal
 import statistics
 import subprocess
 import sys
+import threading
 import time
 from array import array
 from collections import Counter
 from pathlib import Path
 
 from . import messages as msg
-from .node import Node
+from . import node as nd
 
 EPOCH, START = 1_700_000_000_000_000_000, 1000
 HASH = 0x5245_4845_4152_5345
 PILOT_OFFSET = 0.309441  # MHz, the ATSC pilot above its channel's lower edge
 RELAYED = range(14, 37)
-DECIDED = (msg.VALID, msg.UNTESTED, msg.NO_DECISION)  # codes resolved from a decision
 REPO = Path(__file__).resolve().parent
+WARM = 1.0  # s excluded at the start
+LAYOUTS = {"pf": (msg.PATHFINDER, 16, 2), "chime": (msg.CHIME_UPGRADE, 64, 4)}  # instrument, pipelines, per host
 
 
 def pilot_bin(instrument: int, c: int) -> int:
@@ -68,21 +72,29 @@ def frequency_lists(instrument: int, nodes: int) -> list[tuple[int, ...]]:
     return [tuple(f for f in range(1024) if f % nodes == p) for p in range(nodes)]
 
 
-def pair(c: int, frame: int) -> msg.Pair:
-    """The detector's pair for channel c in frame `frame`: about 75% keep, deterministic, so a receiver's code can be
-    checked against it."""
+def untested(c: int, frame: int, period: float) -> bool:
+    """Frames the detector does not test in the no-decision scenario: one in 50 per channel, and a block of 24
+    frames (about 1 s of bad data) every 20 s."""
+    per20 = round(20 / period)
+    return (frame + c) % 50 == 0 or (frame - START) % per20 < round(1 / period) and (frame - START) >= per20
+
+
+def pair(c: int, frame: int, no_decision: bool = False, period: float = msg.FRAME_SECONDS) -> msg.Pair:
+    """The detector's pair for channel c in frame `frame`: about 75% keep, deterministic."""
+    if no_decision and untested(c, frame, period):
+        return msg.UNTESTED_PAIR if frame % 2 else (5, 0)
     n = (frame * 2_654_435_761 + c * 40_503) % (1 << 22)
     return n, 1 << 20
 
 
-def expected_reject(c: int, frame: int) -> bool:
-    return msg.keep(*pair(c, frame), word(c)) != 1
+def truth(c: int, frame: int, no_decision: bool, period: float) -> int:
+    return msg.decide(pair(c, frame, no_decision, period), word(c))
 
 
-def stat_of(freqs, roles):
+def stat_of(freqs, roles, no_decision, period):
     rows = {k: c for c, k in roles.pilots.items() if k in set(freqs)}
     other = (2**63, 1)
-    return lambda frame: [pair(rows[k], frame) if k in rows else other for k in freqs]
+    return lambda frame: [pair(rows[k], frame, no_decision, period) if k in rows else other for k in freqs]
 
 
 @dataclasses.dataclass
@@ -92,141 +104,248 @@ class Impair:
     loss: float = 0.0
 
 
-class RehearsalNode(Node):
-    """Node with impaired links and timestamps of what the rehearsal measures."""
-
-    def setup(self, up: Impair, down: Impair, rng: random.Random):
-        self.up, self.down, self.irng = up, down, rng
-        self.sends: dict[tuple[int, int], float] = {}
-        self.arrivals: dict[tuple[int, int], tuple[float, bool]] = {}
-        self.released: dict[int, float] = {}
-        self._remote, self._batch_s = False, 0
-        self.store = _TimedStore(self)
-
-    def _delay(self, imp: Impair) -> float | None:
-        if imp.loss and self.irng.random() < imp.loss:
-            return None
-        return imp.delay + (self.irng.expovariate(1 / imp.jitter) if imp.jitter else 0.0)
-
-    def _send(self, raw: bytes):
-        if raw[3] == msg.DECISION:
-            s, c = int.from_bytes(raw[16:24], "big"), int.from_bytes(raw[28:30], "big")
-            self.sends.setdefault((c, s), time.monotonic())
-        loop = asyncio.get_running_loop()
-        for addr in self.brokers:
-            delay = self._delay(self.up)
-            if delay is None:
-                continue
-            if delay <= 0:
-                self.transport.sendto(raw, addr)
-            else:
-                loop.call_later(delay, self.transport.sendto, raw, addr)
-
-    def datagram_received(self, data, addr):
-        delay = self._delay(self.down)
-        if delay is None:
-            return
-        if delay <= 0:
-            super().datagram_received(data, addr)
-        else:
-            asyncio.get_running_loop().call_later(delay, super().datagram_received, data, addr)
-
-    def _accept_decision(self, d: msg.Decision):
-        self._remote, self._batch_s = d.node != self.node, d.s
-        try:
-            super()._accept_decision(d)
-        finally:
-            self._remote = False
-
-    def _release(self):
-        n = len(self.frames_out)
-        super()._release()
-        now = time.monotonic()
-        for s, _ in self.frames_out[n:]:
-            self.released[s] = now
-
-
-class _TimedStore(dict):
-    def __init__(self, node: RehearsalNode):
-        super().__init__()
-        self.node = node
-
-    def __setitem__(self, key, value):
-        if self.node._remote:
-            self.node.arrivals.setdefault(key, (time.monotonic(), key[1] < self.node._batch_s))
-        super().__setitem__(key, value)
-
-
 # ---------------------------------------------------------------- host process
 
-async def run_host(cfg: dict) -> None:
-    loop = asyncio.get_running_loop()
+class HarnessPipeline(nd.Pipeline):
+    """Pipeline with impaired links and the timestamps the rehearsal measures."""
+
+    def setup(self, cfg: dict, spec: dict, frames: int):
+        self.cfg, self.spec, self.rng = cfg, spec, random.Random()
+        self.up, self.down = Impair(**cfg["up"]), Impair(**cfg["down"])
+        self.copies = cfg["copies"]
+        self.t0 = cfg["t0"] + spec.get("skew", 0.0)
+        self.out: list = []  # (due, n, addr, raw), the sender's queue
+        self.inq: list = []  # (due, n, raw), the receiver's delayed datagrams
+        self.n = 0
+        self.lock = threading.Lock()
+        self.wake = threading.Event()
+        self.stalls = [(self.t0 + a, self.t0 + a + d) for a, d in spec.get("stalls", [])]
+        self.outage = [(cfg["t0"] + a, cfg["t0"] + a + d) for a, d in cfg.get("outage", [])]
+        self.path_down = cfg.get("path_down")  # (copy, from s)
+        self.local = list(self.receiver.local)
+        self.idx = {c: j for j, c in enumerate(self.local)}
+        self.frames = frames
+        nan = float("nan")
+        self.code = [bytearray(frames) for _ in self.local]
+        self.arrival = [array("d", [nan]) * frames for _ in self.local]
+        self.released = [array("d", [nan]) * frames for _ in self.local]
+        self.written = array("d", [nan]) * frames
+        self.write_lag = array("d")
+        self.slow_writes = 0  # write calls that took more than 1 ms
+        self.blocked = 0
+        self.receiver.on_release = self._on_release
+
+    def _on_release(self, s, state, t_write, t_release):
+        i = s // self.n_f - START
+        if 0 <= i < self.frames:
+            self.written[i] = t_write
+            for c, code in state.items():
+                j = self.idx[c]
+                self.code[j][i] = code
+                self.released[j][i] = t_release
+
+    # pilot side
+    def send(self, c: int, raw: bytes):
+        now = time.monotonic()
+        f = int.from_bytes(raw[16:24], "big") // self.n_f
+        drop2, reorder = self.cfg.get("drop2", 0), self.cfg.get("reorder", 0)
+        if drop2 and (f - START) % drop2 in (0, 1) and f - START >= drop2:
+            return  # two consecutive packets lost
+        extra = 1.5 * self.period if reorder and (f - START) % reorder == 0 else 0.0
+        for addr in self.dest.get(c, ()):
+            for copy in range(self.copies):
+                if self.path_down and copy == self.path_down[0] and now >= self.cfg["t0"] + self.path_down[1]:
+                    continue
+                if self.up.loss and self.rng.random() < self.up.loss:
+                    continue
+                due = now + self.up.delay + extra + (self.rng.expovariate(1 / self.up.jitter) if self.up.jitter else 0)
+                for a, b in self.stalls:
+                    if a <= due < b:
+                        due = b  # the sender is stalled; its queue goes out in order when it resumes
+                if due <= now and not self.out:
+                    self._sendto(raw, addr)
+                else:
+                    with self.lock:
+                        self.n += 1
+                        heapq.heappush(self.out, (due, self.n, addr, raw))
+                    self.wake.set()
+
+    def _sendto(self, raw, addr):
+        try:
+            self.tx.sendto(raw, addr)
+            self.sent += 1
+        except OSError:
+            self.dropped += 1
+
+    def sender_loop(self):
+        while not self.stop.is_set():
+            with self.lock:
+                due = self.out[0][0] if self.out else None
+            if due is None:
+                self.wake.wait(0.2)
+                self.wake.clear()
+                continue
+            delay = due - time.monotonic()
+            if delay > 0:
+                self.wake.wait(delay)
+                self.wake.clear()
+                continue
+            with self.lock:
+                _, _, addr, raw = heapq.heappop(self.out)
+            self._sendto(raw, addr)
+
+    # receiver side
+    def network_loop(self):
+        for s in self.rx:
+            s.setblocking(False)
+        while not self.stop.is_set():
+            timeout = 0.2
+            if self.inq:
+                timeout = max(0.0, min(timeout, self.inq[0][0] - time.monotonic()))
+            for raw in self.receive(timeout):
+                now = time.monotonic()
+                if any(a <= now < b for a, b in self.outage) or (self.down.loss and self.rng.random() < self.down.loss):
+                    continue
+                if self.down.delay or self.down.jitter:
+                    due = now + self.down.delay + (self.rng.expovariate(1 / self.down.jitter) if self.down.jitter else 0)
+                    self.n += 1
+                    heapq.heappush(self.inq, (due, self.n, raw))
+                else:
+                    self.deliver(raw, now)
+            now = time.monotonic()
+            while self.inq and self.inq[0][0] <= now:
+                self.deliver(heapq.heappop(self.inq)[2], now)
+
+    def deliver(self, raw: bytes, now: float):
+        p = self.receiver.packet(raw, now)
+        if p is None:
+            return
+        j, f = self.idx[p.channel], p.s // self.n_f - START
+        for i, d in ((f, p.this), (f - 1, p.prev)):
+            if d != msg.NONE and 0 <= i < self.frames and math.isnan(self.arrival[j][i]):
+                self.arrival[j][i] = now
+
+    def write(self, s: int, t_frame: float):
+        start = time.monotonic()
+        self.write_lag.append(start - t_frame)
+        super().write(s, t_frame)
+        self.slow_writes += time.monotonic() - start > 1e-3
+        # the GPU would wait if the write left no free slot for its next frame
+        self.blocked += len(self.receiver.queue) > self.receiver.params.c - self.receiver.params.spare
+
+    # summary of this pipeline's sister records
+    def summary(self, window: tuple[int, int], timeout_s: float) -> tuple[dict, array]:
+        nd_on, period = self.cfg["no_decision"], self.period
+        codes, lags, masked_in_time = Counter(), array("f"), Counter()
+        should = kept_should = kept = without_bit = wrong = arrived = total = 0
+        for c in self.local:
+            if c in self.bound:
+                continue  # the pilot's own bins take the local feed
+            j = self.idx[c]
+            for i in range(*window):
+                if not self.code[j][i] or i >= self.frames:
+                    continue  # not released inside this incarnation's run
+                code, t_w, t_a, t_r = self.code[j][i], self.written[i], self.arrival[j][i], self.released[j][i]
+                v = truth(c, START + i, nd_on, period)
+                total += 1
+                base = code & 0x0F
+                codes[msg.CODE_NAMES[base]] += 1
+                is_kept = not code & msg.REJECT_BIT
+                kept += is_kept
+                should += v == msg.KEEP
+                kept_should += is_kept and v == msg.KEEP
+                wrong += is_kept and v != msg.KEEP and base == msg.KEPT
+                if not math.isnan(t_a):
+                    arrived += 1
+                    lags.append((t_a - t_w) * 1e3)
+                    if not is_kept and v == msg.KEEP and t_a - t_w <= timeout_s:
+                        masked_in_time[msg.CODE_NAMES[base]] += 1
+                if base == msg.KEPT and (math.isnan(t_a) or t_a > t_r):
+                    without_bit += 1
+        win = [x for x in self.write_lag[:]]
+        return dict(name=self.name, total=total, should=should, kept_should=kept_should, kept=kept,
+                    without_bit=without_bit, wrong=wrong, arrived=arrived, codes=codes,
+                    masked_in_time=masked_in_time, refused=self.receiver.refused, late=self.receiver.late,
+                    alarms=len(self.receiver.alarms), sent=self.sent, send_dropped=self.dropped,
+                    write_late_ms=_quantiles([x * 1e3 for x in win]), write_call_ms=self.write_seconds * 1e3,
+                    slow_writes=self.slow_writes, blocked=self.blocked), lags
+
+
+def run_host(cfg: dict) -> None:
     inst = cfg["instrument"]
     roles = msg.bundle_roles(bundle(inst))
     params = msg.Params(**cfg["params"])
     period = msg.FRAME_SECONDS / cfg["speed"]
     det = min(0.005, 0.1 * period)
-    brokers = [("127.0.0.1", p) for p in cfg["broker_ports"]]
-    nodes = []
-    for spec in cfg["nodes"]:
-        freqs = tuple(spec["freqs"])
-        node = RehearsalNode(spec["name"], inst, EPOCH, msg.FRAME_LENGTH[inst], freqs, roles, HASH, brokers,
-                             stat_of(freqs, roles), relay_id=1, params=params, seed=None, detector_seconds=det)
-        node.setup(Impair(**cfg["up"]), Impair(**cfg["down"]), random.Random())
-        node.spec = spec
-        await loop.create_datagram_endpoint(lambda node=node: node, local_addr=("127.0.0.1", 0))
-        nodes.append(node)
-    t0, t_end = cfg["t0"], cfg["t_end"]
+    lists = [tuple(s["freqs"]) for s in cfg["nodes"]]
+    frames = int(cfg["seconds"] / period) + 16
+    pipes = []
+    for spec, freqs in zip(cfg["nodes"], lists):
+        i = spec["index"]
+        local = msg.local_channels(inst, roles, freqs)
+        bound = msg.bound_pilots(roles, freqs)
+        if cfg["transport"] == "multicast":
+            rx = nd.receive_sockets(cfg["port"], [msg.group(c) for c in local if c not in bound])
+            dest = {c: [(msg.group(c), cfg["port"])] for c in bound}
+        else:
+            rx = nd.receive_sockets(cfg["port"] + i)
+            dest = {c: [(nd.LOOPBACK, cfg["port"] + j) for j in cfg["fanout"][str(c)] if j != i] for c in bound}
+        p = HarnessPipeline(spec["name"], inst, EPOCH, freqs, roles, HASH,
+                            stat_of(freqs, roles, cfg["no_decision"], period), rx, dest, params=params,
+                            period=period, detector_seconds=det)
+        p.setup(cfg, spec, frames)
+        pipes.append(p)
+    threads = []
+    for p in pipes:
+        threads.append(p.start_network())
+        t = threading.Thread(target=p.sender_loop, daemon=True)
+        t.start()
+        threads.append(t)
 
-    async def clock(node: RehearsalNode):
-        spec, n_f = node.spec, node.n_f
-        skew = spec.get("skew", 0.0)
-        events = {e["frame"]: e for e in spec.get("events", [])}
-        lag = 0.0
-        i = max(0, int((time.monotonic() - t0 - skew) / period))  # a restarted node resumes on the grid
-        while True:
-            t = t0 + skew + (i + 1) * period
-            if t > t_end:
-                break
-            await asyncio.sleep(max(0.0, t - time.monotonic()))
-            s = (START + i) * n_f
-            node.tick(s)
-            e = events.get(i)
-            if e and e["action"] == "lag":
-                lag = e["frames"] * period
-            elif e and e["action"] == "jump":
-                for c in msg.channels_of(node.published):
-                    for j in e["frames"]:
-                        node._send(msg.encode(msg.Decision(inst, EPOCH, s + j * n_f, n_f, c, 1, HASH, node.relayed,
-                                                           node.node, node.session, 0, ((0, 0),))))
-            elif e and e["action"] == "silence":
-                node.publishing = False
-            loop.call_at(loop.time() + det + lag, node.publish, s)
-            i += 1
+    def events_of(p: HarnessPipeline) -> dict:
+        out = {}
+        for e in p.spec.get("events", []):
+            def fire(e=e, p=p):
+                if e["action"] == "lag":
+                    p.det = det + e["frames"] * period
+                elif e["action"] == "silence":
+                    p.publishing = False
+                elif e["action"] == "jump":
+                    s = (START + e["frame"]) * p.n_f
+                    for c in p.bound:
+                        for j in e["frames"]:
+                            raw = msg.encode(msg.Packet(inst, c, EPOCH, s + j * p.n_f, HASH, msg.KEEP, msg.KEEP))
+                            p.send(c, raw)
+            out[e["frame"]] = fire
+        return out
 
-    await asyncio.gather(*(clock(n) for n in nodes))
-    await asyncio.sleep(period * (params.d + 2))
-    out, sends = [], []
-    for node in nodes:
-        sends += [[c, s, t] for (c, s), t in node.sends.items()]
-        out.append(dict(
-            name=node.name, node=node.node, incarnation=cfg["incarnation"], published=msg.channels_of(node.published),
-            local=node.local, skew=node.spec.get("skew", 0.0),
-            completed={str(s): t for s, t in node.completed_at.items()},
-            released={str(s): t for s, t in node.released.items()},
-            arrivals=[[c, s, t, r] for (c, s), (t, r) in node.arrivals.items()],
-            codes=[[c, s, code] for (c, s), code in node.resolved.items()],
-            frames_out=len(node.frames_out), events=Counter(e[0] for e in node.events), alarms=[list(map(str, a))
-                                                                                              for a in node.alarms]))
-        node.transport.close()
+    clocks = []
+    for p in pipes:
+        first_i = max(0, int((time.monotonic() - p.t0) / period))  # a restarted host resumes on the grid
+        t = threading.Thread(target=p.clock_loop, args=(p.t0 + first_i * period, START + first_i, None,
+                                                        cfg["t_end"] + p.spec.get("skew", 0.0),
+                                                        {k - first_i: v for k, v in events_of(p).items()}))
+        t.start()
+        clocks.append(t)
+    for t in clocks:
+        t.join()
+    time.sleep(0.2)
+    window = (int(WARM / period), int(cfg["seconds"] / period) - 8)
+    out, lags = [], array("f")
+    for p in pipes:
+        s, lag = p.summary(window, params.timeout * period if params.timeout else math.inf)
+        out.append(s)
+        lags.extend(lag)
+        p.close()
     Path(cfg["out"]).write_text(json.dumps(out))
-    Path(cfg["out"]).with_suffix(".sends").write_text(json.dumps(sends))
+    with open(Path(cfg["out"]).with_suffix(".lags"), "wb") as f:
+        lags.tofile(f)
 
 
 def host_main(path: str) -> None:
     cfg = json.loads(Path(path).read_text())
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
-    asyncio.run(run_host(cfg))
+    run_host(cfg)
 
 
 # ---------------------------------------------------------------- scenarios
@@ -235,82 +354,98 @@ def host_main(path: str) -> None:
 class Scenario:
     name: str
     about: str
-    instrument: int = msg.PATHFINDER
-    nodes: int = 16
-    per_host: int = 2
-    brokers: int = 2
+    layout: str = "pf"
+    transport: str = "multicast"
+    copies: int = 1
     seconds: float = 60.0
     speed: float = 1.0
     up: Impair = dataclasses.field(default_factory=Impair)
     down: Impair = dataclasses.field(default_factory=Impair)
     skew: dict = dataclasses.field(default_factory=dict)  # node index -> s
     events: dict = dataclasses.field(default_factory=dict)  # node index -> [event]
+    stalls: dict = dataclasses.field(default_factory=dict)  # node index -> [(at s, for s)]
     kill_host: tuple | None = None  # (host, at s, down for s)
-    kill_broker: tuple | None = None  # (broker, at s, down for s, or None to leave it down)
+    outage: list = dataclasses.field(default_factory=list)  # [(at s, for s)]: every receiver hears nothing
+    path_down: tuple | None = None  # (copy, from s)
+    drop2: int = 0  # every drop2 frames, two consecutive packets of every pilot are lost
+    reorder: int = 0  # every reorder frames, a packet is delayed 1.5 frames, behind the next one
+    no_decision: bool = False
     params: dict = dataclasses.field(default_factory=dict)
 
+    @property
+    def instrument(self):
+        return LAYOUTS[self.layout][0]
 
-def _pilot_node(sc: Scenario, c: int) -> int:
-    k = pilot_bin(sc.instrument, c)
-    return next(i for i, f in enumerate(frequency_lists(sc.instrument, sc.nodes)) if k in f)
+    @property
+    def nodes(self):
+        return LAYOUTS[self.layout][1]
+
+    @property
+    def per_host(self):
+        return LAYOUTS[self.layout][2]
+
+
+def pilot_node(layout: str, c: int) -> int:
+    inst, nodes, _ = LAYOUTS[layout]
+    k = pilot_bin(inst, c)
+    return next(i for i, f in enumerate(frequency_lists(inst, nodes)) if k in f)
 
 
 def scenarios() -> dict[str, Scenario]:
-    pf, ch = msg.PATHFINDER, msg.CHIME_UPGRADE
     f = 1 / msg.FRAME_SECONDS  # frames per second
-    p18 = _pilot_node(Scenario("", "", pf), 18)
-    p29 = _pilot_node(Scenario("", "", pf), 29)
-    jump = next(i for i in range(int(22 * f), 10**6) if (START + i) % msg.Params().r_ref == 0)  # a refresh frame
-    t_jump = (jump + 1) * msg.FRAME_SECONDS
-    out = [
-        Scenario("pf-clean-1", "Pathfinder, 16 pipelines, one broker, no fault", brokers=1),
-        Scenario("pf-clean-2", "Pathfinder, 16 pipelines, two brokers (dual publish), no fault"),
-        Scenario("pf-jitter", "two brokers; each direction 5 ms + exponential jitter of mean 10 ms",
-                 up=Impair(0.005, 0.010), down=Impair(0.005, 0.010)),
-        Scenario("pf-delay-90", "two brokers; each direction 90 ms + exponential jitter of mean 10 ms",
-                 up=Impair(0.090, 0.010), down=Impair(0.090, 0.010)),
-        Scenario("pf-delay-120", "two brokers; each direction 120 ms + exponential jitter of mean 10 ms, median lag "
-                 "at the deadline", up=Impair(0.120, 0.010), down=Impair(0.120, 0.010)),
-        Scenario("pf-loss-1-1b", "one broker; 1% loss each direction", brokers=1, up=Impair(loss=0.01),
-                 down=Impair(loss=0.01)),
-        Scenario("pf-loss-1-2b", "two brokers; 1% loss each direction", up=Impair(loss=0.01), down=Impair(loss=0.01)),
-        Scenario("pf-loss-10-1b", "one broker; 10% loss each direction", brokers=1, up=Impair(loss=0.1),
-                 down=Impair(loss=0.1)),
-        Scenario("pf-loss-10-2b", "two brokers; 10% loss each direction", up=Impair(loss=0.1),
-                 down=Impair(loss=0.1)),
-        Scenario("pf-host-restart", f"two brokers; the host of pipelines 2 and 3 killed at 20 s, back at 25 s",
-                 kill_host=(1, 20, 5)),
-        Scenario("pf-broker-restart", "one broker, killed at 20 s and restarted at 22 s", brokers=1,
-                 kill_broker=(0, 20, 2)),
-        Scenario("pf-broker-failover", "two brokers; the primary killed at 20 s and left down",
-                 kill_broker=(0, 20, None)),
-        Scenario("pf-skew", "two brokers; capture clocks offset by node (pilot later than its sisters is positive)",
-                 skew={0: 0.100, 1: 0.100, 2: 0.180, 3: 0.180, 4: 0.300, 5: 0.300, 6: -0.500, 7: -0.500,
-                       8: -1.2, 9: -1.2}),
-        Scenario("pf-frame-jump", f"two brokers; at 15 s pipeline {p29} sends DECISIONs 10, 40 and 10^6 frames "
-                 f"ahead, with d_rho = 0; at 30 s pipeline {p18} falls silent",
-                 events={p29: [dict(frame=int(15 * f), action="jump", frames=[10, 40, 10**6])],
-                         p18: [dict(frame=int(30 * f), action="silence")]}),
-        Scenario("pf-jump-first", f"one broker restarted between two registration refreshes; the first DECISION it "
-                 f"hears, from pipeline {p29} at frame {jump}, is 10^6 frames ahead; at 35 s pipeline {p18} falls "
-                 "silent", brokers=1, kill_broker=(0, t_jump - 0.9, 0.4),
-                 events={p29: [dict(frame=jump, action="jump", frames=[10**6])],
-                         p18: [dict(frame=int(35 * f), action="silence")]}),
-        Scenario("pf-late-pilot", f"two brokers; pipeline {p29}'s detector lags 3 frames from 15 s, 8 frames from "
-                 f"30 s, none from 45 s",
-                 events={p29: [dict(frame=int(15 * f), action="lag", frames=3),
-                               dict(frame=int(30 * f), action="lag", frames=8),
-                               dict(frame=int(45 * f), action="lag", frames=0)]}),
-        Scenario("chime-64", "CHIME upgrade: 64 pipelines of 16 strided bins (1024 freq IDs), two brokers",
-                 instrument=ch, nodes=64, per_host=4, seconds=120),
-        Scenario("pf-soak", "Pathfinder, two brokers, 1 ms + jitter of mean 1 ms, 10 minutes",
-                 up=Impair(0.001, 0.001), down=Impair(0.001, 0.001), seconds=600),
-    ]
-    for x in (2, 4, 8, 16):
-        out.append(Scenario(f"chime-64-x{x}", f"CHIME upgrade 64 pipelines, one broker, frames {x} times faster "
-                            "(broker load test)", instrument=ch, nodes=64, per_host=4, brokers=1, seconds=30,
-                            speed=x))
-    return {s.name: s for s in out}
+    out = []
+    for lay in LAYOUTS:
+        p18, p29 = pilot_node(lay, 18), pilot_node(lay, 29)
+        host29 = p29 // LAYOUTS[lay][2]
+        s = lambda name, about, **kw: out.append(Scenario(f"{lay}-{name}", about, lay, **kw))
+        s("clean-mc", "multicast, one group per channel, no fault")
+        s("clean-uc", "unicast fan-out list, no fault", transport="unicast")
+        s("jitter", "5 ms + exponential jitter of mean 10 ms on each side", up=Impair(0.005, 0.010),
+          down=Impair(0.005, 0.010))
+        s("delay-90", "90 ms + jitter of mean 10 ms on each side", up=Impair(0.090, 0.010), down=Impair(0.090, 0.010))
+        s("delay-120", "120 ms + jitter of mean 10 ms on each side", up=Impair(0.120, 0.010),
+          down=Impair(0.120, 0.010))
+        s("delay-35", "35 ms + jitter of mean 5 ms on each side: median lag near the 2-frame timeout",
+          up=Impair(0.035, 0.005), down=Impair(0.035, 0.005))
+        s("loss-1", "1% loss on each side, one copy", up=Impair(loss=0.01), down=Impair(loss=0.01))
+        s("loss-1-x2", "1% loss on each side, two copies of each packet", copies=2, up=Impair(loss=0.01),
+          down=Impair(loss=0.01))
+        s("loss-10", "10% loss on each side, one copy", up=Impair(loss=0.1), down=Impair(loss=0.1))
+        s("loss-10-x2", "10% loss on each side, two copies", copies=2, up=Impair(loss=0.1), down=Impair(loss=0.1))
+        s("host-restart", f"host {host29} (pilot of 29) killed at 20 s, back at 25 s", kill_host=(host29, 20, 5))
+        s("net-outage", "every receiver hears nothing from 20 s to 22 s", outage=[(20, 2)])
+        s("path-failover", "two copies of each packet; copy 1's path lost from 20 s on", copies=2, path_down=(0, 20))
+        s("skew", "frame clocks offset by node (pilot later than its sisters is positive)",
+          skew={i: v for i, v in zip(range(0, LAYOUTS[lay][1], max(1, LAYOUTS[lay][1] // 16)),
+                                     [0.100, 0.100, 0.180, 0.180, 0.300, 0.300, -0.500, -0.500, -1.2, -1.2,
+                                      0.010, 0.010, -0.010, -0.010, 0.030, 0.030])})
+        s("frame-jump", f"at 15 s pipeline {p29} sends keep packets 1, 2, 10, 40 and 10^6 frames ahead; at 30 s "
+          f"pipeline {p18} falls silent", events={p29: [dict(frame=int(15 * f), action="jump",
+                                                             frames=[1, 2, 10, 40, 10**6])],
+                                                   p18: [dict(frame=int(30 * f), action="silence")]})
+        s("jump-first", f"host {host29} restarted at 20 s; just after, pipeline {p18} sends keep packets 10^6 frames "
+          f"ahead for 1 s, so restarted receivers hear them first; at 35 s pipeline {p18} falls silent",
+          kill_host=(host29 if host29 != p18 // LAYOUTS[lay][2] else (host29 + 1) % (LAYOUTS[lay][1] // LAYOUTS[lay][2]),
+                     19.6, 0.4),
+          events={p18: [dict(frame=int(20 * f) + k, action="jump", frames=[10**6]) for k in range(0, 24)]
+                  + [dict(frame=int(35 * f), action="silence")]})
+        s("late-pilot", f"pipeline {p29}'s detector lags 3 frames from 15 s, 8 frames from 30 s, none from 45 s",
+          events={p29: [dict(frame=int(15 * f), action="lag", frames=3), dict(frame=int(30 * f), action="lag", frames=8),
+                        dict(frame=int(45 * f), action="lag", frames=0)]})
+        s("drop2", "every 50 frames, two consecutive packets of every pilot lost", drop2=50)
+        s("drop2-t3", "as drop2, with the timeout at 3 frames, so the gap rule acts first", drop2=50,
+          params=dict(timeout=3.0))
+        s("reorder", "every 5th packet of every pilot delayed 1.5 frames, behind the next", reorder=5)
+        s("no-decision", "the detector does not test one frame in 50 per channel, and a 1 s block every 20 s",
+          no_decision=True)
+        for ms in (100, 200, 300):
+            s(f"stall-{ms}", f"pipeline {p29}'s sender stalls {ms} ms every 5 s, then sends its backlog",
+              stalls={p29: [(t, ms / 1e3) for t in range(5, 60, 5)]})
+        s("soak", "multicast, 1 ms + jitter of mean 1 ms on each side, 10 minutes", up=Impair(0.001, 0.001),
+          down=Impair(0.001, 0.001), seconds=600)
+        for x in (2, 4, 8, 16):
+            s(f"x{x}", f"frames {x} times faster (load test)", seconds=30, speed=x)
+    return {x.name: x for x in out}
 
 
 # ---------------------------------------------------------------- driver
@@ -320,16 +455,17 @@ def _quantiles(xs) -> dict:
         return {}
     xs = sorted(xs)
     q = lambda p: xs[min(len(xs) - 1, int(p * len(xs)))]
-    return dict(n=len(xs), median=xs[len(xs) // 2], p99=q(0.99), p999=q(0.999), max=xs[-1], mean=statistics.fmean(xs))
+    return dict(n=len(xs), p50=round(q(0.5), 3), p99=round(q(0.99), 3), p999=round(q(0.999), 3),
+                max=round(xs[-1], 3), min=round(xs[0], 3))
 
 
 class Proc:
-    """A child process, with its CPU time and memory sampled while it runs."""
+    """A child process, with its CPU time sampled while it runs."""
 
     def __init__(self, args, log):
         self.log = open(log, "a")
         self.p = subprocess.Popen(args, stdout=self.log, stderr=subprocess.STDOUT, cwd=REPO.parent)
-        self.cpu, self.rss = [], []
+        self.cpu = []
         try:
             import psutil
             self.ps = psutil.Process(self.p.pid)
@@ -341,7 +477,6 @@ class Proc:
         if self.ps and self.p.poll() is None:
             try:
                 self.cpu.append(self.ps.cpu_percent())
-                self.rss.append(self.ps.memory_info().rss / 2**20)
             except Exception:
                 pass
 
@@ -353,172 +488,98 @@ class Proc:
 
 def run(sc: Scenario, out_dir: Path) -> dict:
     out_dir.mkdir(parents=True, exist_ok=True)
+    for old in out_dir.glob("host*"):
+        old.unlink()
     params = dataclasses.asdict(msg.check_params(msg.Params(**sc.params)))
-    ports = [31000 + 10 * i + random.randrange(10) for i in range(sc.brokers)]
+    port = 36000 + 100 * random.randrange(200)
     period = msg.FRAME_SECONDS / sc.speed
-    py = sys.executable
-    broker_args = lambda b: [py, str(REPO / "broker.py"), "--host", "127.0.0.1", "--port", str(ports[b]), "--relay-id",
-                             str(b + 1), "--epoch", str(EPOCH), "--report-seconds", "5"] + (
-        ["--primary"] if b == 0 else []) + [a for k, v in sc.params.items() for a in (f"--{k.replace('_', '-')}", str(v))]
-    brokers = [Proc(broker_args(b), out_dir / f"broker{b + 1}.log") for b in range(sc.brokers)]
-    time.sleep(0.5)
     t0 = time.monotonic() + 2.0
     t_end = t0 + sc.seconds
+    roles = msg.bundle_roles(bundle(sc.instrument))
     freqs = frequency_lists(sc.instrument, sc.nodes)
+    local = [set(msg.local_channels(sc.instrument, roles, x)) for x in freqs]
+    fanout = {str(c): [j for j in range(sc.nodes) if c in local[j]] for c in roles.words}
     hosts = [list(range(h, min(h + sc.per_host, sc.nodes))) for h in range(0, sc.nodes, sc.per_host)]
 
     def host_cfg(h, incarnation):
-        cfg = dict(instrument=sc.instrument, params=params, speed=sc.speed, broker_ports=ports, t0=t0, t_end=t_end,
-                   up=dataclasses.asdict(sc.up), down=dataclasses.asdict(sc.down), incarnation=incarnation,
+        cfg = dict(instrument=sc.instrument, params=params, speed=sc.speed, port=port, t0=t0, t_end=t_end,
+                   seconds=sc.seconds, transport=sc.transport, copies=sc.copies, fanout=fanout,
+                   up=dataclasses.asdict(sc.up), down=dataclasses.asdict(sc.down), outage=sc.outage,
+                   path_down=sc.path_down, drop2=sc.drop2, reorder=sc.reorder, no_decision=sc.no_decision,
                    out=str(out_dir / f"host{h}-{incarnation}.json"),
-                   nodes=[dict(name=f"gpu{i}", freqs=freqs[i], skew=sc.skew.get(i, 0.0), events=sc.events.get(i, []))
-                          for i in hosts[h]])
-        path = out_dir / f"host{h}-{incarnation}.cfg.json"
+                   nodes=[dict(name=f"gpu{i}", index=i, freqs=freqs[i], skew=sc.skew.get(i, 0.0),
+                               events=sc.events.get(i, []), stalls=sc.stalls.get(i, [])) for i in hosts[h]])
+        path = out_dir / f"host{h}-{incarnation}.cfg"
         path.write_text(json.dumps(cfg))
-        return Proc([py, "-m", "relay.rehearsal", "--host-config", str(path)], out_dir / f"host{h}.log")
+        return Proc([sys.executable, "-m", "relay.rehearsal", "--host-config", str(path)], out_dir / f"host{h}.log")
 
     procs = {h: host_cfg(h, 0) for h in range(len(hosts))}
-    timeline = []
-    killed_host = killed_broker = None
-    while time.monotonic() < t_end + period * (params["d"] + 4):
+    timeline, killed = [], None
+    while time.monotonic() < t_end + 30:
         time.sleep(0.25)
         now = time.monotonic() - t0
-        for p in brokers + list(procs.values()):
-            if 0 <= now <= sc.seconds:
+        if 0 <= now <= sc.seconds:
+            for p in procs.values():
                 p.sample()
-        if sc.kill_host and killed_host is None and now >= sc.kill_host[1]:
+        if sc.kill_host and killed is None and now >= sc.kill_host[1]:
             procs[sc.kill_host[0]].kill()
-            killed_host = now
+            killed = now
             timeline.append(f"{now:.2f} s: host {sc.kill_host[0]} killed")
-        if sc.kill_host and killed_host is not None and killed_host >= 0 and now >= killed_host + sc.kill_host[2]:
+        if sc.kill_host and killed is not None and killed >= 0 and now >= killed + sc.kill_host[2]:
+            old = procs[sc.kill_host[0]]
             procs[sc.kill_host[0]] = host_cfg(sc.kill_host[0], 1)
-            killed_host = -1
+            procs[sc.kill_host[0]].cpu = old.cpu
+            killed = -1
             timeline.append(f"{now:.2f} s: host {sc.kill_host[0]} restarted")
-        if sc.kill_broker and killed_broker is None and now >= sc.kill_broker[1]:
-            brokers[sc.kill_broker[0]].kill()
-            killed_broker = now
-            timeline.append(f"{now:.2f} s: broker {sc.kill_broker[0] + 1} killed")
-        if (sc.kill_broker and sc.kill_broker[2] is not None and killed_broker is not None and killed_broker >= 0
-                and now >= killed_broker + sc.kill_broker[2]):
-            old = brokers[sc.kill_broker[0]]
-            brokers[sc.kill_broker[0]] = Proc(broker_args(sc.kill_broker[0]), out_dir / f"broker{sc.kill_broker[0] + 1}.log")
-            brokers[sc.kill_broker[0]].cpu, brokers[sc.kill_broker[0]].rss = old.cpu, old.rss
-            killed_broker = -1
-            timeline.append(f"{now:.2f} s: broker {sc.kill_broker[0] + 1} restarted")
         if all(p.p.poll() is not None for p in procs.values()):
             break
     for p in procs.values():
         p.p.wait(timeout=60)
-    time.sleep(5.5)  # one more broker status line
-    for b in brokers:
-        b.p.send_signal(signal.SIGINT)
-        try:
-            b.p.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            b.kill()
-    summary = analyse(sc, out_dir, params, period, t0)
+    summary = analyse(sc, out_dir, params, period)
     summary["timeline"] = timeline
-    summary["broker_resources"] = [dict(cpu_percent=_quantiles(b.cpu), rss_mib=_quantiles(b.rss)) for b in brokers]
-    summary["broker_status"] = [_last_status(out_dir / f"broker{b + 1}.log") for b in range(sc.brokers)]
-    summary["host_cpu_percent_mean"] = statistics.fmean(statistics.fmean(p.cpu) for p in procs.values() if p.cpu) \
-        if any(p.cpu for p in procs.values()) else None
+    cpu = [statistics.fmean(p.cpu) for p in procs.values() if p.cpu]
+    summary["host_cpu_percent_mean"] = round(statistics.fmean(cpu), 1) if cpu else None
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=1))
     return summary
 
 
-def _last_status(log: Path) -> dict | None:
-    last = None
-    for line in log.read_text().splitlines():
-        i = line.find("{")
-        if i >= 0:
-            try:
-                last = json.loads(line[i:])
-            except ValueError:
-                pass
-    alarms = [line.split("WARNING ", 1)[1] for line in log.read_text().splitlines() if "WARNING" in line]
-    return dict(status=last, warnings=Counter(a if "expired" not in a else "registration expired" for a in alarms))
-
-
-def analyse(sc: Scenario, out_dir: Path, params: dict, period: float, t0: float) -> dict:
-    """Delivery, latency and codes of every (channel, frame) on every sister node of the channel's pilot."""
-    files = [p for p in sorted(out_dir.glob("host*-*.json")) if not p.name.endswith(".cfg.json")]
-    pilot = {c: f"gpu{_pilot_node(sc, c)}" for c in RELAYED}
-    skew = {f"gpu{i}": sc.skew.get(i, 0.0) for i in range(sc.nodes)}
-    sends = {}
-    for path in files:
-        for c, s, t in json.loads(path.with_suffix(".sends").read_text()):
-            sends.setdefault((c, s), t)
-    n_f = msg.FRAME_LENGTH[sc.instrument]
-    warm = START + int(3 / period)  # receivers wait up to R_ref for the publishers' REGISTER
-    last = START + int(sc.seconds / period) - params["d"] - 3
-    deadline5 = 5 * period
-    codes, lat, lag, lag_by_skew, missed_safe, wrong, late_arrivals = Counter(), array("d"), array("d"), {}, 0, 0, 0
-    writer_hold, frames_short, events, alarms, decided_by_skew = array("d"), 0, Counter(), Counter(), {}
-    for path in files:
-        for n in json.loads(path.read_text()):
-            events.update(n["events"])
-            alarms.update(a[0] for a in n["alarms"])
-            arr = {(c, s): t for c, s, t, _ in n["arrivals"]}
-            comp = {int(s): t for s, t in n["completed"].items()}
-            rel = {int(s): t for s, t in n["released"].items()}
-            writer_hold.extend(rel[s] - comp[s] for s in rel if s in comp and warm * n_f <= s <= last * n_f)
-            frames_short += len(comp) - n["frames_out"] > params["d"] + 3
-            for c, s, code in n["codes"]:
-                if c not in pilot or pilot[c] == n["name"] or not warm <= s // n_f <= last:
-                    continue
-                base = code & 0x0F
-                codes[base] += 1
-                sk = round(skew[pilot[c]] - n["skew"], 3)
-                by_skew = decided_by_skew.setdefault(sk, [0, 0])
-                by_skew[0] += base in DECIDED
-                by_skew[1] += 1
-                if base not in (msg.VALID, msg.NOT_RELAYED) and not code & msg.REJECT_BIT:
-                    missed_safe += 1  # a frame with no tested decision kept at k_Pi = 0
-                if base == msg.VALID and bool(code & msg.REJECT_BIT) != expected_reject(c, s // n_f):
-                    wrong += 1
-                if (c, s) in arr and (c, s) in sends:
-                    t = arr[(c, s)]
-                    lat.append(t - sends[(c, s)])
-                    if s in comp:
-                        x = t - comp[s]
-                        lag.append(x)
-                        lag_by_skew.setdefault(sk, []).append((x, base in DECIDED))
-                        late_arrivals += x > params["d"] * period
-    total = sum(codes.values())
-    decided = sum(codes[k] for k in DECIDED)
-    ms = lambda d: {k: (round(v * 1e3, 2) if k not in ("n",) else v) for k, v in d.items()}
+def analyse(sc: Scenario, out_dir: Path, params: dict, period: float) -> dict:
+    """Release codes, kept share and bit lag of every (channel, frame) on every sister pipeline."""
+    rows, lags = [], array("f")
+    for path in sorted(out_dir.glob("host*-*.json")):
+        rows += json.loads(path.read_text())
+        with open(path.with_suffix(".lags"), "rb") as f:
+            data = f.read()
+            lags.frombytes(data[: len(data) // 4 * 4])
+    add = lambda key: sum(r[key] for r in rows)
+    merge = lambda key: sum((Counter(r[key]) for r in rows), Counter())
+    total, should = add("total"), add("should")
+    codes = merge("codes")
+    write_late = [r["write_late_ms"].get("max", 0) for r in rows]
     return dict(
-        scenario=sc.name, about=sc.about, seconds=sc.seconds, speed=sc.speed, nodes=sc.nodes, brokers=sc.brokers,
-        params=params, frame_ms=round(period * 1e3, 3), sister_frames=total,
-        delivery_fraction=decided / total if total else None,
-        codes={_code_name(k): v for k, v in sorted(codes.items())},
-        kept_without_decision=missed_safe, wrong_keep_bit=wrong,
-        latency_send_to_store_ms=ms(_quantiles(lat)),
-        lag_after_sister_completion_ms=ms(_quantiles(lag)),
-        over_5_frames=sum(x > deadline5 for x in lag), over_d_frames=late_arrivals,
-        over_frames={str(k): sum(x > k * period for x in lag) for k in (1, 2, 3, 4, 5, 6)},
-        lag_by_skew_ms={str(k): dict(ms(_quantiles([x for x, _ in v])), decided=sum(d for _, d in v) / len(v))
-                        for k, v in sorted(lag_by_skew.items())},
-        delivery_by_skew={str(k): dict(frames=v[1], decided=v[0] / v[1]) for k, v in sorted(decided_by_skew.items())},
-        writer_hold_ms=ms(_quantiles(writer_hold)), writers_behind=frames_short,
-        receiver_events=events, receiver_alarms=alarms)
-
-
-def _code_name(code: int) -> str:
-    return {v: k for k, v in vars(msg).items() if k.isupper() and isinstance(v, int) and k in (
-        "NOT_RELAYED", "VALID", "UNTESTED", "PILOT_ABSENT", "ID_MISMATCH", "RELAY_MISSING", "MASKED",
-        "NO_DECISION")}.get(code, str(code))
+        scenario=sc.name, about=sc.about, layout=sc.layout, transport=sc.transport, copies=sc.copies,
+        seconds=sc.seconds, speed=sc.speed, nodes=sc.nodes, params=params, frame_ms=round(period * 1e3, 3),
+        sister_frames=total, should_keep=should, kept=add("kept"),
+        kept_share=add("kept_should") / should if should else None,
+        reasons={k: v / total for k, v in sorted(codes.items())} if total else {}, codes=dict(codes),
+        bits_arrived=add("arrived") / total if total else None,
+        lag_ms=_quantiles(lags), over_timeout=sum(x > params["timeout"] * period * 1e3 for x in lags),
+        masked_with_keep_bit_in_time=dict(merge("masked_in_time")),
+        kept_without_bit=add("without_bit"), wrong_keep=add("wrong"),
+        writer_blocked=add("blocked"), slow_writes=add("slow_writes"), write_late_ms_max=round(max(write_late, default=0), 3),
+        write_call_ms_max=round(max((r["write_call_ms"] for r in rows), default=0), 3),
+        refused=dict(merge("refused")), late_decisions=add("late"), alarms=add("alarms"), sent=add("sent"),
+        send_dropped=add("send_dropped"), pipelines_reported=len(rows))
 
 
 def line(s: dict) -> str:
-    lag, lat = s["lag_after_sister_completion_ms"], s["latency_send_to_store_ms"]
-    res = s["broker_resources"][0]
-    return (f"{s['scenario']}: delivered {100 * (s['delivery_fraction'] or 0):.4f}% of {s['sister_frames']}; "
-            f"latency med {lat.get('median')} p99 {lat.get('p99')} p99.9 {lat.get('p999')} max {lat.get('max')} ms; "
-            f"lag max {lag.get('max')} ms, {s['over_5_frames']} over 5 frames; codes {s['codes']}; "
-            f"kept without decision {s['kept_without_decision']}, wrong {s['wrong_keep_bit']}; broker CPU mean "
-            f"{res['cpu_percent'].get('mean', 0):.1f}% max {res['cpu_percent'].get('max', 0):.1f}%, RSS max "
-            f"{res['rss_mib'].get('max', 0):.1f} MiB")
+    lag = s["lag_ms"]
+    reasons = ", ".join(f"{k} {100 * v:.3f}%" for k, v in s["reasons"].items())
+    return (f"{s['scenario']}: kept {100 * (s['kept_share'] or 0):.3f}% of {s['should_keep']} keep frames "
+            f"({s['sister_frames']} sister frames); lag p50 {lag.get('p50')} p99 {lag.get('p99')} p99.9 "
+            f"{lag.get('p999')} max {lag.get('max')} ms; {reasons}; kept without bit {s['kept_without_bit']}, "
+            f"wrong keep {s['wrong_keep']}, writer blocked {s['writer_blocked']}, write late max "
+            f"{s['write_late_ms_max']} ms; refused {s['refused']}; host CPU {s.get('host_cpu_percent_mean')}%")
 
 
 def main(argv=None) -> int:
@@ -528,26 +589,17 @@ def main(argv=None) -> int:
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--seconds", type=float, help="override each scenario's length")
     parser.add_argument("--host-config", help=argparse.SUPPRESS)
-    parser.add_argument("--reanalyse", action="store_true", help="recompute summary.json from a finished run's files")
     args = parser.parse_args(argv)
     if args.host_config:
         host_main(args.host_config)
         return 0
     known = scenarios()
     if args.list or not args.out:
-        for s in known.values():
-            print(f"{s.name:20s} {s.about}")
+        for x in known.values():
+            print(f"{x.name:20s} {x.about}")
         return 0
-    for name in args.names or list(known):
+    for name in args.names or [n for n in known if not n.endswith("soak")]:
         sc = known[name]
-        if args.reanalyse:
-            d = Path(args.out) / name
-            old = json.loads((d / "summary.json").read_text())
-            new = analyse(sc, d, old["params"], msg.FRAME_SECONDS / sc.speed, 0.0)
-            old.update(new)
-            (d / "summary.json").write_text(json.dumps(old, indent=1))
-            print(line(old), flush=True)
-            continue
         if args.seconds:
             sc.seconds = args.seconds
         print(line(run(sc, Path(args.out) / name)), flush=True)

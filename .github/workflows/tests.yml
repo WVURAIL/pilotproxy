@@ -12,7 +12,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install pytest
-      # the relay runs on the standard library; test_relay runs on loopback at the real frame rate, and
-      # test_bench on a simulated network and frame clock
+      # the relay runs on the standard library; test_receiver runs the release rules on a simulated clock, and
+      # test_node and test_rehearsal run pipelines on loopback at the real frame rate
       - run: python -m pytest relay -q -s
-      - run: python relay/broker.py --help > /dev/null && python relay/preflight.py --help > /dev/null
+      - run: python relay/preflight.py --help > /dev/null && cc -O2 -Wall -o /tmp/udp_latency bench/udp_latency.c

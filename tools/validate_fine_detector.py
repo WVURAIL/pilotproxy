@@ -43,7 +43,6 @@ from pilot_proxy.testbench.fine_validation_gpu import (
     FineValidationEngine,
     prepare_null_input,
 )
-from pilot_proxy.testbench.fine_validation_scores import construct_geometry
 from pilot_proxy.testbench.sensitivity_study import (
     STAGE_FIXED_FLOAT_DECISION,
     STAGE_FIXED_Q16_CPU,
@@ -51,7 +50,14 @@ from pilot_proxy.testbench.sensitivity_study import (
 
 FLOAT_STAGES = tuple(x for x in ALL_STAGES if x != STAGE_FIXED_FLOAT_DECISION)
 M_VALUES = [2**i for i in range(12)]
-SCHEMA = "literal-fine-validation-campaign-v1"
+SCHEMA = "literal-fine-validation-campaign-v2"
+# Trial identities are hashed under this name, so every campaign schema draws the same frames.
+SEED_NAMESPACE = "literal-fine-validation-campaign-v1"
+CALIBRATION_SCHEMA = "literal-fine-calibration-v2"
+GRID_SCHEMA = "literal-fine-evaluation-grid-v2"
+PRIMARY_PFA = [0.1]
+DIAGNOSTIC_PFA = [0.01, 0.05]
+CURVES_PER_CELL = 13
 SCIENCE_COUNTS = {
     "null_calibration": 4000,
     "null_validation": 10000,
@@ -101,7 +107,7 @@ def write_new(path, data):
 
 
 def seed_for(phase, index, streams=2048):
-    identity = f"{SCHEMA}:2026-09-09:{phase}:{streams}:{index}".encode()
+    identity = f"{SEED_NAMESPACE}:2026-09-09:{phase}:{streams}:{index}".encode()
     return int.from_bytes(hashlib.sha256(identity).digest()[:8], "big")
 
 
@@ -114,7 +120,7 @@ def payload_for(phase, index):
     # Each choice is fixed before the campaign by a hash of the phase and trial
     # index. The mixture is limited to these two fixed, qualified waveform
     # fixtures and does not cover other ATSC signals.
-    identity = f"{SCHEMA}:fixture-choice:{phase}:{index}".encode()
+    identity = f"{SEED_NAMESPACE}:fixture-choice:{phase}:{index}".encode()
     return 2 + (hashlib.sha256(identity).digest()[0] & 1)
 
 
@@ -481,8 +487,6 @@ def _calibration_thresholds(artifact, plan):
         or artifact.get("independent_null_validation") is not False
     ):
         raise ValueError("Calibration sample count or independence scope differs")
-    cache = json.loads((Path(plan["cache_path"]) / "plan.json").read_text())
-    profiles = {p["physical_channel"]: p for p in cache["profiles"]}
     channels = {f"ch{c}" for c in plan["channels"]}
     if set(artifact["fine"]) != channels or set(artifact["coarse"]) != channels:
         raise ValueError("Calibration omits channel thresholds")
@@ -513,22 +517,11 @@ def _calibration_thresholds(artifact, plan):
                 raise ValueError("Calibration threshold must be finite positive")
 
     for channel in plan["channels"]:
-        cases = profiles[channel]["cases"]
-        anchors = {int(c["calibrated_anchor_bin_inverted"]) for c in cases}
-        anchors.add(int(cases[0]["nominal_anchor_bin_inverted"]))
         table = artifact["fine"][f"ch{channel}"]
-        if set(table) != {str(a) for a in anchors}:
-            raise ValueError("Calibration anchor coverage differs")
-        for anchor in anchors:
-            ranks = {str(int(v)) for v in construct_geometry(anchor).ranks}
-            if set(table[str(anchor)]) != set(stages):
-                raise ValueError("Calibration stage coverage differs")
-            for stage in stages:
-                records = table[str(anchor)][stage]
-                if set(records) != ranks:
-                    raise ValueError("Calibration rank coverage differs")
-                for record in records.values():
-                    check(record, exact=stage == STAGE_FIXED_Q16_CPU)
+        if set(table) != set(stages):
+            raise ValueError("Calibration stage coverage differs")
+        for stage in stages:
+            check(table[stage], exact=stage == STAGE_FIXED_Q16_CPU)
         coarse = artifact["coarse"][f"ch{channel}"]
         if set(coarse) != set(stages[:-1]):
             raise ValueError("Calibration coarse-stage coverage differs")
@@ -540,7 +533,7 @@ def verify_calibration(out, plan):
     path = out / "calibration.json"
     verify_marker(path)
     artifact = json.loads(path.read_text())
-    if artifact["schema"] != "literal-fine-calibration-v1" or artifact[
+    if artifact["schema"] != CALIBRATION_SCHEMA or artifact[
         "plan_sha256"
     ] != sha(out / "plan.json"):
         raise ValueError("Calibration schema/plan binding differs")
@@ -569,14 +562,14 @@ def verify_evaluation_grid(out, plan):
     path = out / "evaluation-grid.json"
     verify_marker(path)
     artifact = json.loads(path.read_text())
-    if artifact["schema"] != "literal-fine-evaluation-grid-v1" or artifact[
+    if artifact["schema"] != GRID_SCHEMA or artifact[
         "plan_sha256"
     ] != sha(out / "plan.json"):
         raise ValueError("Evaluation grid schema/plan binding differs")
     _producer_contract(artifact, plan, "frozen")
     if (
         artifact.get("expected_cells") != 161
-        or artifact.get("curves_per_cell") != 26
+        or artifact.get("curves_per_cell") != CURVES_PER_CELL
         or artifact.get("evaluation_outcomes_used") is not False
     ):
         raise ValueError("Grid scope or evaluation separation differs")
@@ -897,7 +890,7 @@ def freeze(args):
         "window_samples": 128,
         "fine_bins": 256,
         "coordinate_system": COORDINATE_SYSTEM,
-        "coordinate_rule": "Immutable normalized caches are conjugated then reversed within each K128 row, preserving slow windows and streams. No additional phase/gain conversion. Use inverted anchors. Independently drawn circular Gaussian noise is added after this map; this is distributionally equivalent but not sample-identical to transforming a pre-adapter draw. Synthetic symmetric [-7,7] quantization commutes with this map; real -8-rail effects remain outside this conditional model.",
+        "coordinate_rule": "Immutable normalized caches are conjugated then reversed within each K128 row, preserving slow windows and streams. No additional phase/gain conversion. Independently drawn circular Gaussian noise is added after this map; this is distributionally equivalent but not sample-identical to transforming a pre-adapter draw. Synthetic symmetric [-7,7] quantization commutes with this map; real -8-rail effects remain outside this conditional model.",
         "float_stages": list(FLOAT_STAGES),
         "fixed_stage": STAGE_FIXED_FLOAT_DECISION,
         "cache_path": str(cache),
@@ -922,22 +915,23 @@ def freeze(args):
             "pilot_below_data_db": 11.3,
             "definition": "Requested model shelf SNR. amplitude^2=10^(SNR/10)*(6MHz/Fs)*(1+10^(-11.3/10))/input_IQ_mean_power. PFB signal normalized by frozen unit-IQ-noise response; independent unit noise is then added at coarse-PFB output. This is conditional digital input truth, not a measured physical shelf transfer.",
         },
-        "primary_pfa": [0.01, 0.05],
-        "diagnostic_pfa": [0.001],
-        "null_rule": "Separate empirical higher-quantile calibration for every stage/anchor/rank; strict comparison. Never report calibration trials as independent null validation. Empirical max over D includes the searched-bin effect; no second trials-factor correction.",
+        "primary_pfa": PRIMARY_PFA,
+        "diagnostic_pfa": DIAGNOSTIC_PFA,
+        "primary_rule": "IEEE 802.22 sensing point for television signals: detection probability 0.9 at false-alarm probability 0.1.",
+        "null_rule": "Separate empirical higher-quantile calibration for every channel/stage; strict comparison. Never report calibration trials as independent null validation. The empirical maximum over all 256 bins includes the searched-bin effect; no second trials-factor correction.",
         "geometry": {
-            "designated_half_width": 2,
-            "guard_native_bins": 1,
-            "guard_rule": "Guard the anchor only, then exclude the five designated padded bins; even-bin bulk has125 or126 entries.",
-            "rank_fractions": [0.25, 0.5, 0.75, 1.0],
-            "rank_rule": "ceil(fraction*n_bulk)-1, zero-based",
-            "primary_rank_fraction": 0.5,
-            "anchors": "Declared calibrated static anchor for each known CFO; separately replay fixed nominal anchor. No evaluation peak fitting and no unknown-offset acquisition claim.",
+            "decision": "fine_decision_v3",
+            "statistic": "n_peak/d_rho; n_peak = max over all 256 bins of 2*S_target; d_rho = S_lo+S_up of zero-based rank 63 over the 128 even bins, zeros included",
+            "searched_bins": 256,
+            "reference_bins": "even",
+            "reference_rank": 63,
+            "no_decision": "d_rho = 0",
+            "cases": "Seven declared carrier offsets per channel enter only the signal; the statistic has no anchor and no peak fitting.",
         },
         "false_alarm_gate": {
             "confidence": 0.95,
-            "family_tests": 1334,
-            "family": "23profiles*7calibrated anchors*4ranks*2primaryPfa +23coarse*2primaryPfa; duplicates retained in conservative family count.",
+            "family_tests": 46,
+            "family": "23profiles fine Q16 + 23 coarse, at the one primary Pfa.",
             "cap_multiple": 2.0,
             "pointwise_width_max_multiple_nominal": 1.0,
             "interpretation": "Simultaneous upper cap at twice nominal is an engineering tolerance, not a claim of exact nominal Pfa. Float stages and fixed-nominal stress have pointwise diagnostics outside this primary family.",
@@ -946,8 +940,7 @@ def freeze(args):
         "evaluation_grid_rule": {
             "source": "Only payload00 discovery and null-calibration outcomes; freeze grids before evaluation.",
             "target_probabilities": [0.5, 0.9],
-            "pfa": [0.01, 0.05],
-            "ranks": "primary median rank; four ranks subsequently reported on this same grid",
+            "pfa": PRIMARY_PFA,
             "curves": "all six stages and exact Q16 fine, and all six coarse paths",
             "algorithm": "Union every raw adjacent up/down/plateau discovery crossing bracket of target .5 or .9; add1.5dB on each side; sample at0.75dB, clipped to[-66,-21]. If any curve lacks a crossing, retain the entire discovery grid as additional evaluation points. No evaluation-dependent extension, smoothing or extrapolation.",
             "max_points": 61,

@@ -1,7 +1,7 @@
 """Score profiles for fine-score measurements.
 
 A score profile records the receiver, weights, producer, and fine
-geometry of a frozen fine decision. Capture replay writes and checks it.
+geometry of fine decision v3. Capture replay writes and checks it.
 
 Validation confirms that the declared identities and evidence are
 consistent with each other. Their physical accuracy is not covered here,
@@ -16,16 +16,9 @@ import json
 import re
 from pathlib import Path
 
-import numpy as np
+from pilot_proxy.fine_decision import FINE_DECISION_VERSION, V3_REFERENCE_BINS
 
-from pilot_proxy.fine_decision import (
-    FINE_DECISION_V3_VERSION,
-    FINE_DECISION_VERSIONS,
-    unpack_bulk_mask,
-    v3_geometry,
-)
-
-PROFILE_SCHEMA = "pilotproxy_fine_score_profile_v1"
+PROFILE_SCHEMA = "pilotproxy_fine_score_profile_v2"
 SCORE_ENCODING = "minimum_keeping_multiplier_q16_v1"
 SUPPORT_RULE = "positive_denominator_rank_v1"
 
@@ -97,18 +90,18 @@ def _bound_file(reference, base, bindings):
 
 
 def validate_score_profile(profile):
-    """Validate a score profile and return the size of its bulk reference mask.
+    """Validate a score profile and return the size of its reference set.
 
     The profile must match the submitted fine geometry (128 windows of 64 or
-    128 samples, 256 fine bins). The anchor, designated width and CFAR rank
-    are checked as declared and are not chosen here.
+    128 samples, 256 fine bins). Fine decision v3 has no anchor, search width,
+    bulk mask or rank: its reference is the median of the 128 even bins.
     """
     _require(
         profile.get("schema_version") == PROFILE_SCHEMA, "Unknown score profile schema"
     )
     _text(profile.get("profile_id"), "profile_id")
     _require(
-        profile.get("decision_version") in FINE_DECISION_VERSIONS,
+        profile.get("decision_version") == FINE_DECISION_VERSION,
         "Wrong decision version",
     )
     _require(profile.get("score_encoding") == SCORE_ENCODING, "Wrong score encoding")
@@ -142,44 +135,9 @@ def validate_score_profile(profile):
         type(profile.get("fine_bins")) is int and profile["fine_bins"] == 256,
         "Fine FFT must have 256 bins",
     )
-    v3 = profile.get("decision_version") == FINE_DECISION_V3_VERSION
-    if v3:
-        # v3 searches every bin, so it has no anchor or search width
-        _require("anchor_bin" not in profile and "designated_half_width" not in profile,
-                 "fine_decision_v3 has no anchor or search width")
-    else:
-        anchor = _integer(profile.get("anchor_bin"), "anchor_bin", 0, 255)
-        width = _integer(
-            profile.get("designated_half_width"), "designated_half_width", 0, 127
-        )
-    words = profile.get("bulk_mask_words_hex")
-    _require(
-        isinstance(words, list)
-        and len(words) == 4
-        and all(
-            isinstance(w, str) and re.fullmatch(r"0x[0-9a-fA-F]{1,16}", w)
-            for w in words
-        ),
-        "bulk_mask_words_hex must contain four uint64 hex words",
-    )
-    mask = unpack_bulk_mask([int(w, 16) for w in words])
-    population = int(mask.sum())
-    rank = _integer(profile.get("cfar_rank"), "cfar_rank", 0, 255)
-    _require(rank < population, "Rank has insufficient frozen reference support")
-    if v3:
-        # v3 takes the median of the even bins
-        even, v3_rank = v3_geometry()
-        _require(bool(np.array_equal(mask, even)) and rank == v3_rank,
-                 "fine_decision_v3 uses the 128 even bins at rank 63")
-        return population
-    guard = max(width, 2)
-    _require(
-        not any(
-            mask[(anchor + offset) % 256] for offset in range(-guard, guard + 1)
-        ),
-        "Runtime designated/guard bins cannot appear in the reference mask",
-    )
-    return population
+    for key in ("anchor_bin", "designated_half_width", "bulk_mask_words_hex", "cfar_rank"):
+        _require(key not in profile, f"{FINE_DECISION_VERSION} has no search geometry and takes no {key}")
+    return len(V3_REFERENCE_BINS)
 
 
 def _write_json(path, value):

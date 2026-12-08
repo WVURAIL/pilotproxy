@@ -1,8 +1,8 @@
 # coding=utf-8
 """GPU test of the fine decision v3 statistic against the Python reference.
 
-The fused datapath is the one of fine decision v1, so the fine powers must be
-those of the v1 call. The pair ``[n_peak, d_rho]`` must equal
+The fused datapath is the one of PilotProxy_Compute_FusedFine_U64, so the fine
+powers must be those of that call. The pair ``[n_peak, d_rho]`` must equal
 ``pilot_proxy.fine_decision.fine_stat_v3`` over the same exact powers: the largest
 target of all 256 bins and the median reference of the 128 even bins.
 """
@@ -12,19 +12,15 @@ import numpy as np
 import pytest
 
 from pilot_proxy.fine_decision import (
-    V3_RANK,
     fine_keep_word_v3,
     fine_keep_v3,
     fine_stat_v3,
-    pack_bulk_mask,
 )
 from gpu import cupy_or_skip
 from pilot_proxy.kernel import PilotProxyKernel
 from pilot_proxy.paths import DEFAULT_LIB_PATH
 
 TERMS, WINDOWS, FINE_BINS = 3, 128, 256
-ANCHOR, HALF_WIDTH = 141, 32
-EVEN = np.arange(FINE_BINS) % 2 == 0
 
 
 def _kernel_or_skip() -> PilotProxyKernel:
@@ -58,20 +54,17 @@ def _stat(cp, kernel, packed, weights, streams):
         kernel.destroy(handle)
 
 
-def _mask_v2(cp, kernel, packed, weights, streams, mult):
-    """The v2 kernel mask and fine powers, with the even bins as the background at rank 63."""
+def _fused(cp, kernel, packed, weights, streams):
+    """The fine powers of the fused-fine entry, with no decision epilogue."""
     batch = packed.shape[0]
     d_in = cp.asarray(packed)
     handle = kernel.create_raw_batch(streams * WINDOWS, batch, d_in.data.ptr)
     d_fine = cp.zeros((batch, TERMS, FINE_BINS), dtype=cp.uint64)
-    d_mask = cp.zeros(batch, dtype=cp.int32)
     try:
-        kernel.compute_fused_fine_mask_v2_u64(handle, weights.ctypes.data, ANCHOR, HALF_WIDTH,
-                                              pack_bulk_mask(EVEN), V3_RANK, mult,
-                                              int(d_fine.data.ptr), int(d_mask.data.ptr))
+        kernel.compute_fused_fine_u64(handle, weights.ctypes.data, int(d_fine.data.ptr))
         cp.cuda.Device().synchronize()
         assert kernel.last_error() == ""
-        return cp.asnumpy(d_fine), cp.asnumpy(d_mask)
+        return cp.asnumpy(d_fine)
     finally:
         kernel.destroy(handle)
 
@@ -83,8 +76,7 @@ def test_v3_stat_matches_reference():
     for streams, batch in ((8, 6), (4, 3), (16, 2)):
         packed, weights = _frames(rng, streams, batch)
         fine, stat = _stat(cp, kernel, packed, weights, streams)
-        fine1, _ = _mask_v2(cp, kernel, packed, weights, streams, 65536)
-        np.testing.assert_array_equal(fine, fine1)                       # same datapath
+        np.testing.assert_array_equal(fine, _fused(cp, kernel, packed, weights, streams))   # same datapath
         for b in range(batch):
             ref = fine_stat_v3(fine[b])
             assert (int(stat[b, 0]), int(stat[b, 1])) == (ref.n_peak, ref.d_rho), (streams, b)

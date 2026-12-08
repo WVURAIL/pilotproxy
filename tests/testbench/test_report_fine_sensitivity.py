@@ -139,9 +139,10 @@ def test_raw_grid_discretization_is_outer_difference_not_point_difference():
     assert 0 < bound["point_loss_db"] < 6
 
 
-# Even (bulk) target powers ramp 80..120, so the four ranks have distinct
-# reference values and thresholds. Tones and bin 1 are odd and untouched.
-BULK_RAMP = 80 + (40 * np.arange(128)) // 127
+# The H1 tone: its v3 response 2 * 155 / 200 = 1.55 before the stage scale.
+H1_TONE = 155
+# Odd target bins below the tone lift the frame power without changing n_peak.
+LIFT_BINS = slice(1, 101, 2)
 
 
 def engineering_cohort(tmp_path, *, coarse_members=None):
@@ -154,7 +155,7 @@ def engineering_cohort(tmp_path, *, coarse_members=None):
     ids = np.load(out / "trial-identities.npy", allow_pickle=False)
     extra = []
     for i in range(2):
-        identity = f"literal-fine-validation-campaign-v1:fixture-choice:evaluation:{i}".encode()
+        identity = f"{R.SEED_NAMESPACE}:fixture-choice:evaluation:{i}".encode()
         payload = 2 + (R.hashlib.sha256(identity).digest()[0] & 1)
         extra.append(("evaluation", 2048, i, 300 + i, 300 + i, payload))
     ids = np.concatenate([ids, np.array(extra, dtype=ids.dtype)])
@@ -168,8 +169,6 @@ def engineering_cohort(tmp_path, *, coarse_members=None):
         with np.load(path, allow_pickle=False) as data:
             arrays = {k: data[k] for k in data.files if k != "meta_json"}
             metadata = json.loads(str(data["meta_json"].item()))
-        for name in ("fixed_fine", "float_fine"):
-            arrays[name][..., 0, ::2] = BULK_RAMP
         metadata["plan_sha256"] = R.sha(out / "plan.json")
         np.savez(path, **arrays, meta_json=np.asarray(json.dumps(metadata)))
         receipt = R.read_json(path.with_suffix(".json"))
@@ -183,13 +182,11 @@ def engineering_cohort(tmp_path, *, coarse_members=None):
     for case in range(7):
         snrs = grid["grids"][f"ch14/case{case}"]
         fine = np.full((2, len(snrs), 3, 256), 100, dtype=np.uint64)
-        fine[..., 0, ::2] = BULK_RAMP
         coarse = np.full((2, len(snrs), 3), 100, dtype=np.uint64)
-        # Above -49.5 dB the designated tone is the anchor's null tone plus 2, and
-        # bin 1, in no bulk or designated set, lifts the frame power.
+        # Above -49.5 dB the case's tone is H1_TONE, and fifty odd bins at 120 lift the frame power.
         tone, high = helper.TONE_BINS[case], np.asarray(snrs) >= -49.5
-        fine[:, high, 0, tone] = helper.NULL_TONES[case] + 2
-        fine[:, high, 0, 1] = 700
+        fine[:, high, 0, LIFT_BINS] = 120
+        fine[:, high, 0, tone] = H1_TONE
         coarse[:, high, 0] = 150
         floating = np.repeat(fine[:, :, None], 5, axis=2).astype(float)
         for stage in range(5):
@@ -219,23 +216,20 @@ def test_complete_small_native_cohort_end_to_end(tmp_path):
     assert report["all_profile_equivalence"] == "not established"
     assert report["trials_per_cell_snr"] == 2
     assert not report["thresholds_changed"] and not report["physical_certification"]
-    # The H1 tone clears the thresholds of float stages 0-2 and the fixed
+    # The null thresholds are 1.5 (1 + 0.05 s) for float stage s and 1.5 for the fixed stages.
+    # The H1 response 1.55 (1 + 0.05 (4 - s)) clears those of float stages 0-2 and the fixed
     # stages, not those of float stages 3 and 4.
     detected = {*R.FLOAT_STAGES[:3], R.FLOAT_STAGES[5], R.Q16_STAGE}
     seeds = set()
     for cell in report["cells"]:
         saved = R.read_json(out / cell["report"])
-        assert len(saved["fine_curves"]) == 168 and len(saved["coarse_curves"]) == 18
-        for stage in R.STAGES:
-            ranked = {c["rank_index"]: c["threshold"] for c in saved["fine_curves"]
-                      if c["stage"] == stage and c["geometry"] == "calibrated" and c["pfa"] == .01}
-            assert len(set(ranked.values())) == 4
+        assert len(saved["fine_curves"]) == 7 * 3 and len(saved["coarse_curves"]) == 6 * 3
         snrs = saved["snr_db"]
         below = sum(v < -49.5 for v in snrs)
         assert below == 4
         step = [0] * below + [2] * (len(snrs) - below)
         for curve in saved["fine_curves"] + saved["coarse_curves"]:
-            hit = curve["kind"] == "coarse" or (curve["geometry"] == "calibrated" and curve["stage"] in detected)
+            hit = curve["kind"] == "coarse" or curve["stage"] in detected
             assert curve["counts"] == (step if hit else [0] * len(snrs))
             assert curve["invalid_trials"] == [0] * len(snrs)
             crossing = curve["crossings"]["0.5"]
@@ -243,7 +237,7 @@ def test_complete_small_native_cohort_end_to_end(tmp_path):
             if hit:
                 bracket = crossing["upward_brackets"][0]
                 assert bracket["snr_lo_db"] < -49.5 <= bracket["snr_hi_db"]
-        assert len(saved["paired_contrasts"]) == 32
+        assert len(saved["paired_contrasts"]) == 8 * 2
         seeds.add(saved["bootstrap_seed"])
         assert all(not item["equivalence_demonstrated"] for item in saved["paired_contrasts"])
     assert len(seeds) == 1

@@ -421,13 +421,13 @@ def test_integrity_damage_refuses_at_its_own_check(tmp_path, damage, stage, mess
 
 def test_undeployable_q16_null_threshold_is_refused(tmp_path):
     out = FIXTURES.fixture(tmp_path)
-    # Trial 1 has no fixed target power in the bulk, so every Q16 boundary is 2**64.
+    # Trial 1 has a fixed target power so large that its Q16 keep word is above 2**64 - 1.
     _rewrite_npz(out / "raw/null_calibration/000000.npz",
-                 lambda a: a["fixed_fine"][1, :, 0, ::2].fill(0))
+                 lambda a: a["fixed_fine"][1, :, 0, 37:38].fill(1 << 62))
     REDUCER.score_stage(out, "null_calibration")
     with pytest.raises(ValueError, match="Calibration refused"):
         REDUCER.calibrate(out)
     refusals = REDUCER.read_json(out / "calibration-refused.json")["refusals"]
     q16 = [r["reason"] for r in refusals if r["stage"] == REDUCER.Q16_STAGE]
-    assert len(q16) == 8 * 4 and set(q16) == {"Null threshold is not deployable"}
+    assert len(q16) == 1 and set(q16) == {"Null threshold is not deployable"}
     assert not (out / "calibration.json").exists()

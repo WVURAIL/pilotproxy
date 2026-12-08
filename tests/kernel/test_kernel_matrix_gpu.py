@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ctypes
 import os
 from pathlib import Path
 import shutil
@@ -11,7 +10,7 @@ import subprocess
 import numpy as np
 import pytest
 
-from pilot_proxy.fine_decision import fine_mask_decision, pack_bulk_mask
+from pilot_proxy.fine_decision import fine_stat_v3
 from pilot_proxy.fxfft import fine_power_fx
 from gpu import cuda_available
 from pilot_proxy.kernel import PilotProxyKernel
@@ -34,21 +33,6 @@ CONFIGURATIONS = [
     )
 ]
 
-COMPARE_SHIM = r"""
-__global__ void test_wide_compare_kernel(const unsigned long long* v,
-                                        int* out, int count) {
-    int i = blockIdx.x * blockDim.x + threadIdx.x;
-    if (i >= count) return;
-    const unsigned long long* p = v + 6 * i;
-    out[2 * i] = pilotproxy_frac_less(p[0], p[1], p[2], p[3]);
-    out[2 * i + 1] = pilotproxy_triple_greater(p[0], p[1], p[2], p[3], p[4], p[5]);
-}
-extern "C" void test_wide_compare(const unsigned long long* v, int* out, int count) {
-    test_wide_compare_kernel<<<(count + 127) / 128, 128>>>(v, out, count);
-}
-"""
-
-
 @pytest.fixture(scope="module", params=CONFIGURATIONS)
 def kernel_build(request, tmp_path_factory):
     cp = pytest.importorskip("cupy")
@@ -61,7 +45,7 @@ def kernel_build(request, tmp_path_factory):
     k, mode, threads, grid = request.param
     build = tmp_path_factory.mktemp(f"kernel-{k}-{mode}")
     source = build / "pilotproxy_detector.cu"
-    source.write_text((ROOT / "cuda/pilotproxy_detector.cu").read_text() + COMPARE_SHIM)
+    source.write_text((ROOT / "cuda/pilotproxy_detector.cu").read_text())
     library = build / "libpilotproxy.so"
     result = subprocess.run(
         [
@@ -95,7 +79,7 @@ def kernel_build(request, tmp_path_factory):
     assert kernel.features.use_dp4a == (mode != "scalar")
     assert kernel.features.block_threads == threads
     assert kernel.features.grid_max_blocks == grid
-    assert kernel.supports_fused_fine_mask()
+    assert kernel.supports_fine_stat_v3()
     assert kernel.version.as_tuple() >= (3, 0, 0)
     return cp, kernel, k
 
@@ -145,9 +129,7 @@ def test_all_exact_paths_and_reused_outputs(kernel_build, streams, batch, patter
     handle = kernel.create_raw_batch(rows, batch, device_input.data.ptr)
     tap = cp.full((batch, 3, rows, 2), -1, dtype=cp.int32)
     fine = cp.full((batch, 3, FINE_BINS), UNWRITTEN, dtype=cp.uint64)
-    mask = cp.full(batch, -1, dtype=cp.int32)
-    bulk = np.zeros(FINE_BINS, dtype=bool)
-    bulk[::2] = True
+    stat = cp.full((batch, 2), UNWRITTEN, dtype=cp.uint64)
     try:
         # In the staged path, the row projections are computed and the fine
         # stage is run over the same device buffer.
@@ -168,42 +150,23 @@ def test_all_exact_paths_and_reused_outputs(kernel_build, streams, batch, patter
         # Repeated calls must clear the counters and fine powers, even for zero
         # frames. A bound row-projection tap must carry the exact rows, and an
         # unbound tap must be left untouched.
-        for anchor, width, rank, multiplier in (
-            (0, 2, 0, 1),
-            (255, 127, 127, (1 << 64) - 1),
-            (63, 0, 255, 65536),
-        ):
-            expected_mask = [
-                fine_mask_decision(
-                    frame,
-                    anchor_bin=anchor,
-                    designated_half_width=width,
-                    bulk_mask=bulk,
-                    cfar_rank=rank,
-                    multiplier_q16=multiplier,
-                ).mask
-                for frame in expected_fine
-            ]
-            for taps in (True, False, False):
-                tap.fill(-1)
-                kernel.compute_fused_fine_mask_u64(
-                    handle,
-                    weights.ctypes.data,
-                    anchor,
-                    width,
-                    pack_bulk_mask(bulk),
-                    rank,
-                    multiplier,
-                    fine.data.ptr,
-                    mask.data.ptr,
-                    tap.data.ptr if taps else 0,
-                )
-                np.testing.assert_array_equal(cp.asnumpy(fine), expected_fine)
-                np.testing.assert_array_equal(cp.asnumpy(mask), expected_mask)
-                if taps:
-                    np.testing.assert_array_equal(cp.asnumpy(tap), expected_rows)
-                else:
-                    assert (cp.asnumpy(tap) == -1).all()
+        expected_stat = [[fine_stat_v3(frame).n_peak, fine_stat_v3(frame).d_rho] for frame in expected_fine]
+        for taps in (True, False, False):
+            tap.fill(-1)
+            stat.fill(UNWRITTEN)
+            kernel.compute_fine_stat_v3_u64(
+                handle,
+                weights.ctypes.data,
+                fine.data.ptr,
+                stat.data.ptr,
+                tap.data.ptr if taps else 0,
+            )
+            np.testing.assert_array_equal(cp.asnumpy(fine), expected_fine)
+            assert cp.asnumpy(stat).tolist() == expected_stat
+            if taps:
+                np.testing.assert_array_equal(cp.asnumpy(tap), expected_rows)
+            else:
+                assert (cp.asnumpy(tap) == -1).all()
         assert kernel.last_error() == ""
     finally:
         kernel.destroy(handle)
@@ -241,27 +204,6 @@ def test_weight_changes_across_live_handles(kernel_build):
     finally:
         for handle in handles:
             kernel.destroy(handle)
-
-
-def test_device_wide_integer_compares_against_python_bigints(kernel_build):
-    cp, kernel, _ = kernel_build
-    rng = np.random.default_rng(893)
-    values = rng.integers(0, 1 << 64, (10000, 6), dtype=np.uint64)
-    edges = [0, 1, (1 << 32) - 1, 1 << 32, (1 << 63) - 1, 1 << 63, (1 << 64) - 1]
-    values[: len(edges)] = np.array(edges, dtype=np.uint64)[:, None]
-    # Equal products exercise the strict inequality at all magnitudes.
-    values[100:200, 3:] = values[100:200, :3]
-    expected = []
-    for row in values:
-        a, b, c, d, e, f = map(int, row)
-        expected.append((a * d < c * b, a * b * c > d * e * f))
-    device_values = cp.asarray(values)
-    output = cp.empty((len(values), 2), dtype=cp.int32)
-    shim = kernel._lib.test_wide_compare
-    shim.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int]
-    shim.restype = None
-    shim(device_values.data.ptr, output.data.ptr, len(values))
-    np.testing.assert_array_equal(cp.asnumpy(output), expected)
 
 
 def test_native_error_does_not_poison_the_next_call(kernel_build):

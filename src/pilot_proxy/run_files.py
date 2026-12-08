@@ -239,7 +239,7 @@ def v3_words(bundle_dir: str | Path | None, *, mask_control: bool = False) -> di
     """
     import json
 
-    from pilot_proxy.fine_decision import FINE_DECISION_V3_VERSION, v3_word
+    from pilot_proxy.fine_decision import FINE_DECISION_VERSION, v3_word
 
     if not bundle_dir:
         return {}
@@ -247,7 +247,7 @@ def v3_words(bundle_dir: str | Path | None, *, mask_control: bool = False) -> di
     words = {}
     for row in bundle["profiles"]:
         calibration = row["fine_calibration"]
-        if calibration.get("decision_version") != FINE_DECISION_V3_VERSION:
+        if calibration.get("decision_version") != FINE_DECISION_VERSION:
             continue
         if calibration.get("status") == "calibrated" or (calibration.get("status") == "control" and mask_control):
             words[int(row["receiver_channel_id"])] = v3_word(calibration)

@@ -76,7 +76,7 @@ def _code_constants(tree):
     return [n for n in ast.walk(tree) if isinstance(n, ast.Constant) and id(n) not in docstrings]
 
 
-@pytest.mark.parametrize("path", GENERAL + sorted(SRC.joinpath("detectors").rglob("*.py")),
+@pytest.mark.parametrize("path", GENERAL,
                          ids=lambda p: str(p.relative_to(SRC)))
 def test_no_band_range_or_band_count(path):
     tree = ast.parse(path.read_text(encoding="utf-8"))

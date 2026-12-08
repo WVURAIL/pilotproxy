@@ -3,6 +3,7 @@
 
 #include <cuda_runtime.h>
 
+#include <algorithm>
 #include <cassert>
 #include <cstdio>
 #include <cstdlib>
@@ -15,7 +16,7 @@
 //   - row sums (PilotProxy_Compute_RowSums_I32) == pilotproxy_ref_row_sums_i32
 //   - fused fine powers (PilotProxy_Compute_FusedFine_U64) == the frozen
 //     fxfft256 v1 reference over the CPU row sums, and the same fine powers
-//     from the mask entries
+//     and the v3 statistic of them from PilotProxy_Compute_FineStatV3_U64
 
 namespace {
 
@@ -37,8 +38,8 @@ constexpr unsigned int BATCH_INPUT_SEED = 4001u;
 constexpr unsigned int BATCH_WEIGHT_SEED = 4002u;
 constexpr unsigned int STREAM_INPUT_SEED = 5001u;
 constexpr unsigned int STREAM_WEIGHT_SEED = 5002u;
-constexpr unsigned int MASK_INPUT_SEED = 6001u;
-constexpr unsigned int MASK_WEIGHT_SEED = 6002u;
+constexpr unsigned int STAT_INPUT_SEED = 6001u;
+constexpr unsigned int STAT_WEIGHT_SEED = 6002u;
 
 constexpr int TERMS = PILOTPROXY_NUM_WEIGHT_TERMS;
 constexpr int WINDOWS = PILOTPROXY_FINE_WINDOWS_PER_STREAM;
@@ -52,9 +53,8 @@ constexpr int ROW_COUNT_SMALL_GRID_STRESS = 257;
 constexpr int CACHE_REUSE_ROWS = WINDOWS;
 constexpr int BATCH_EQUIVALENCE_ROWS = 2 * WINDOWS;
 constexpr int BATCH_EQUIVALENCE_COUNT = 3;
-constexpr int MASK_ROWS = 2 * WINDOWS;
-constexpr int MASK_BATCH = 2;
-constexpr unsigned long long UNIT_MULTIPLIER_Q16 = 1ULL << 16;
+constexpr int STAT_ROWS = 2 * WINDOWS;
+constexpr int STAT_BATCH = 2;
 
 #define CUDA_CHECK(call)                                                        \
     do {                                                                        \
@@ -422,52 +422,54 @@ void test_batch_equivalence()
     }
 }
 
-// Both v1 mask entries write the same fine accumulator as
-// PilotProxy_Compute_FusedFine_U64, and a mask bit of 0 or 1.
-void test_mask_entries_share_the_fine_accumulator()
+// The v3 entry writes the same fine accumulator as
+// PilotProxy_Compute_FusedFine_U64, and for each batch entry the pair
+// [n_peak, d_rho] of those fine powers: the largest 2 S_target over all bins
+// and the median (rank PILOTPROXY_V3_RANK) of S_lo + S_up over the even bins.
+void test_v3_stat_shares_the_fine_accumulator()
 {
-    const int rows = MASK_ROWS;
-    const int batch = MASK_BATCH;
+    const int rows = STAT_ROWS;
+    const int batch = STAT_BATCH;
     std::vector<InputType> x(
         static_cast<std::size_t>(batch) * rows * PILOTPROXY_DETECTOR_WINDOW_SAMPLES);
     std::vector<InputType> w(TERMS * PILOTPROXY_DETECTOR_WINDOW_SAMPLES);
-    fill_random_packed(x, MASK_INPUT_SEED);
-    fill_random_packed(w, MASK_WEIGHT_SEED);
+    fill_random_packed(x, STAT_INPUT_SEED);
+    fill_random_packed(w, STAT_WEIGHT_SEED);
 
     DeviceBuffer<InputType> d_x(x.size());
     d_x.copy_from_host(x);
     void* handle = PilotProxy_Create_Batch(d_x.get(), rows, batch);
     assert(handle != 0);
+    assert(PilotProxy_Supports_FineStatV3() == 1);
 
     const FineResult fused = gpu_fused(handle, w, rows, batch, 0);
 
-    const unsigned long long bulk_words[4] = {~0ULL, ~0ULL, ~0ULL, ~0ULL};
     DeviceBuffer<unsigned long long> d_fine(
         static_cast<std::size_t>(batch) * TERMS * BINS);
-    DeviceBuffer<int> d_mask(batch);
-    DeviceBuffer<int> d_rank_valid(batch);
-    DeviceBuffer<int> d_n_bulk(batch);
+    DeviceBuffer<unsigned long long> d_stat(static_cast<std::size_t>(2) * batch);
+    d_fine.fill_bytes(0xAB);
+    PilotProxy_Compute_FineStatV3_U64(handle, w.data(), d_fine.get(), d_stat.get(), 0);
+    check_last_error_clear();
     std::vector<unsigned long long> fine;
-    std::vector<int> mask;
+    std::vector<unsigned long long> stat;
+    d_fine.copy_to_host(fine);
+    d_stat.copy_to_host(stat);
+    assert(fine == fused.fine);
 
-    for (int with_support = 0; with_support < 2; ++with_support) {
-        d_fine.fill_bytes(0xAB);
-        if (with_support) {
-            PilotProxy_Compute_FusedFineMaskWithSupport_U64(
-                handle, w.data(), 0, 0, bulk_words, 0, UNIT_MULTIPLIER_Q16,
-                d_fine.get(), d_mask.get(), d_rank_valid.get(), d_n_bulk.get(), 0);
-        } else {
-            PilotProxy_Compute_FusedFineMask_U64(
-                handle, w.data(), 0, 0, bulk_words, 0, UNIT_MULTIPLIER_Q16,
-                d_fine.get(), d_mask.get(), 0);
+    for (int b = 0; b < batch; ++b) {
+        const unsigned long long* s = &fine[static_cast<std::size_t>(b) * TERMS * BINS];
+        unsigned long long peak = 0ULL;
+        std::vector<unsigned long long> even;
+        for (int f = 0; f < BINS; ++f) {
+            const unsigned long long num = 2ULL * s[f];
+            peak = num > peak ? num : peak;
+            if (f % PILOTPROXY_FINE_PAD_FACTOR == 0) {
+                even.push_back(s[BINS + f] + s[2 * BINS + f]);
+            }
         }
-        check_last_error_clear();
-        d_fine.copy_to_host(fine);
-        d_mask.copy_to_host(mask);
-        assert(fine == fused.fine);
-        for (int b = 0; b < batch; ++b) {
-            assert(mask[b] == 0 || mask[b] == 1);
-        }
+        std::sort(even.begin(), even.end());
+        assert(stat[2 * b] == peak);
+        assert(stat[2 * b + 1] == even[PILOTPROXY_V3_RANK]);
     }
 
     PilotProxy_Destroy(handle);
@@ -586,7 +588,7 @@ int main()
     test_weight_cache_reuse_and_change();
     test_set_stream_matches_default();
     test_batch_equivalence();
-    test_mask_entries_share_the_fine_accumulator();
+    test_v3_stat_shares_the_fine_accumulator();
 
     std::printf("test_pilotproxy_cuda: kernel core %d.%d.%d, all checks passed\n",
                 major, minor, patch);

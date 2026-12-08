@@ -20,12 +20,9 @@ from pilot_proxy.fine_decision import (
     V3_RANK,
     V3_REFERENCE_BINS,
     fine_keep_word_v3,
-    fine_mask_decision_v2,
     fine_keep_v3,
     fine_stat_v3,
 )
-
-ANCHOR, HALF = 141, 32
 
 
 def frame(rng, *, scale=10**9):
@@ -98,16 +95,13 @@ def test_keep_word_is_the_change_point(n, d):
 
 
 @pytest.mark.parametrize("seed", range(4))
-def test_decision_equals_v2_over_the_even_bins(seed):
+def test_decision_matches_the_fraction_oracle(seed):
     powers = frame(np.random.default_rng(100 + seed))
-    powers[0, 0] = 0          # v2 searches at most 255 bins (anchor 128, half-width 127), which leave out bin 0
-    stat = fine_stat_v3(powers)
-    word = fine_keep_word_v3(stat.n_peak, stat.d_rho)
-    even = np.arange(FINE_BINS) % 2 == 0
+    n, d = oracle(powers)
+    word = fine_keep_word_v3(n, d)
     for mult in (word - 1, word, word + 1, 1, 3 * MULTIPLIER_ONE):
-        v2 = fine_mask_decision_v2(powers, anchor_bin=128, designated_half_width=127,
-                                   bulk_mask=even, cfar_rank=V3_RANK, multiplier_q16=mult)
-        assert fine_keep_v3(stat.n_peak, stat.d_rho, mult) == 1 - v2.mask   # 1 keeps, as in the RFI mask
+        keep = Fraction(n, d) <= Fraction(mult, MULTIPLIER_ONE)
+        assert fine_keep_v3(n, d, mult) == int(keep)   # 1 keeps, as in the RFI mask
 
 
 def test_rejects_bad_word():

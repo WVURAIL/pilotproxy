@@ -35,7 +35,7 @@ def test_export_runtime_weight_bundle_writes_compact_profiles(tmp_path) -> None:
 
     outputs = export_runtime_weight_bundle(
         receiver_profile_path=(
-            CONFIGS_DIR / "receiver_profiles" / "reference_800mhz_pfb.json"
+            CONFIGS_DIR / "receiver_profiles" / "chime_dtv_fengine.json"
         ),
         detector_core_profile_path=(
             CONFIGS_DIR / "detector_core" / "pilotproxy_cuda_local_reference_power_ratio.json"
@@ -43,8 +43,6 @@ def test_export_runtime_weight_bundle_writes_compact_profiles(tmp_path) -> None:
         physical_channels=[14, 21],
         weight_coordinate_system=WEIGHT_COORDINATE_POST_NYQUIST_ZONE,
         output_dir=output_dir,
-        # the reference profile has no receiver channel ids, which a v3 profile needs
-        decision_version="fine_decision_v2",
     )
 
     for path in outputs.values():
@@ -65,7 +63,7 @@ def test_export_runtime_weight_bundle_writes_compact_profiles(tmp_path) -> None:
         contract["input_preprocessing"][
             "time_reverse_detector_windows_before_kernel"
         ]
-        is False
+        is True
     )
     assert profiles["schema_version"] == "pilotproxy_runtime_pilot_profiles_v1"
     assert manifest["schema_version"] == "pilotproxy_runtime_weights_manifest_v1"
@@ -263,21 +261,17 @@ def test_validate_runtime_weight_bundle_reports_input_coordinate_mismatch(
     assert "pilot_profiles.input_coordinate_system" in checks
 
 
-def _export_reference_bundle(tmp_path, decision_version="fine_decision_v2"):
-    # the reference profile has no receiver channel ids, so its pending profiles are v2: Kotekan maps v3 words by
-    # receiver channel id
+def _export_reference_bundle(tmp_path, receiver_profile="chime_dtv_fengine.json"):
+    # Kotekan maps the words by receiver channel id, so the bundle comes from a profile that has them
     output_dir = tmp_path / "bundle"
     outputs = export_runtime_weight_bundle(
-        receiver_profile_path=(
-            CONFIGS_DIR / "receiver_profiles" / "reference_800mhz_pfb.json"
-        ),
+        receiver_profile_path=CONFIGS_DIR / "receiver_profiles" / receiver_profile,
         detector_core_profile_path=(
             CONFIGS_DIR / "detector_core" / "pilotproxy_cuda_local_reference_power_ratio.json"
         ),
         physical_channels=[14, 21],
         weight_coordinate_system=WEIGHT_COORDINATE_POST_NYQUIST_ZONE,
         output_dir=output_dir,
-        decision_version=decision_version,
     )
     return output_dir, outputs
 
@@ -303,33 +297,20 @@ def _refresh_sha256sum(outputs, key: str) -> None:
     )
 
 
-def _calibrated_fine_block(anchor: int = 62, version: str = "fine_decision_v1") -> tuple[dict, object]:
-    from pilot_proxy.fine_decision import pack_bulk_mask
-    from pilot_proxy.fine_reduction import independent_bin_mask
-
-    half_width = 2
-    designated_window = [
-        (anchor + offset) % 256 for offset in range(-half_width, half_width + 1)
-    ]
-    bulk = independent_bin_mask(256, designated_bins=designated_window)
-    words = pack_bulk_mask(bulk)
-    return (
-        {
-            "status": "calibrated",
-            "decision_version": version,
-            "anchor_bin": anchor,
-            "designated_half_width": half_width,
-            "bulk_mask_words_hex": [f"0x{word:016x}" for word in words],
-            "cfar_rank": int(sum(bulk) // 2),
-            "cfar_multiplier_q16": int(1.5 * 65536),
-            "provenance": {
-                "epochs": ["2026Q1"],
-                "null_quantile": 0.999,
-                "source_product_sha256": ["d" * 64],
-            },
+def _calibrated_fine_block(**changes) -> dict:
+    block = {
+        "status": "calibrated",
+        "decision_version": "fine_decision_v3",
+        "cfar_multiplier_q16": int(1.5 * 65536),
+        "power_limit_multiplier_q16": int(1.2 * 65536),
+        "provenance": {
+            "epochs": ["2026Q1"],
+            "null_quantile": 0.999,
+            "source_product_sha256": ["d" * 64],
         },
-        bulk,
-    )
+    }
+    block.update(changes)
+    return block
 
 
 @pytest.mark.parametrize("document", ["pilot_profiles", "weights_manifest"])
@@ -348,58 +329,20 @@ def test_bundle_requires_boolean_preprocessing_metadata(tmp_path, document, valu
                and "boolean" in error["message"] for error in report["errors"])
 
 
-@pytest.mark.parametrize("encoding", ["bare", "leading_space", "trailing_space", "plus", "underscore", "wide"])
-def test_bundle_rejects_mask_word_encodings_the_runtime_cannot_read(tmp_path, encoding):
-    output_dir, outputs = _export_reference_bundle(tmp_path)
-    profiles = json.loads(outputs["pilot_profiles"].read_text("utf-8"))
-    block, _bulk = _calibrated_fine_block()
-    word = block["bulk_mask_words_hex"][0]
-    block["bulk_mask_words_hex"][0] = {
-        "bare": word[2:], "leading_space": " " + word, "trailing_space": word + " ",
-        "plus": "+" + word, "underscore": "0x_" + word[2:], "wide": "0x0" + word[2:],
-    }[encoding]
-    profiles["profiles"][0]["fine_calibration"] = block
-    _rewrite_profiles(outputs, profiles)
-    _refresh_sha256sum(outputs, "pilot_profiles")
-
-    report = validate_runtime_weight_bundle(bundle_dir=output_dir)
-
-    assert not report["valid"]
-    assert any(error["check"] == "pilot_profiles.fine_calibration[0].bulk_mask_words_hex"
-               for error in report["errors"])
-
-
-@pytest.mark.parametrize("uppercase", [False, True])
-def test_bundle_accepts_runtime_hex_case_and_short_words(tmp_path, uppercase):
-    output_dir, outputs = _export_reference_bundle(tmp_path)
-    profiles = json.loads(outputs["pilot_profiles"].read_text("utf-8"))
-    block, _bulk = _calibrated_fine_block()
-    block["bulk_mask_words_hex"][3] = "0x1"
-    block["bulk_mask_words_hex"] = [hex(int(word, 16)) for word in block["bulk_mask_words_hex"]]
-    if uppercase:
-        block["bulk_mask_words_hex"] = [word.upper() for word in block["bulk_mask_words_hex"]]
-    profiles["profiles"][0]["fine_calibration"] = block
-    _rewrite_profiles(outputs, profiles)
-    _refresh_sha256sum(outputs, "pilot_profiles")
-
-    assert validate_runtime_weight_bundle(bundle_dir=output_dir)["valid"]
-
-
 @pytest.mark.parametrize("version", ["fine_decision_v1", "fine_decision_v2"])
-def test_exported_bundle_carries_pending_fine_calibration(tmp_path, version) -> None:
-    output_dir, outputs = _export_reference_bundle(tmp_path, version)
+def test_bundle_of_an_older_decision_version_is_refused(tmp_path, version) -> None:
+    output_dir, outputs = _export_reference_bundle(tmp_path)
     profiles = json.loads(outputs["pilot_profiles"].read_text("utf-8"))
-    for row in profiles["profiles"]:
-        block = row["fine_calibration"]
-        assert block["status"] == "pending_campaign"
-        assert block["decision_version"] == version
-        assert block["anchor_bin"] is None
-        assert block["designated_half_width"] == 2
-        assert block["cfar_rank"] is None
-        assert block["bulk_mask_words_hex"] is None
-        assert block["cfar_multiplier_q16"] is None
+    profiles["profiles"][0]["fine_calibration"]["decision_version"] = version
+    _rewrite_profiles(outputs, profiles)
+    _refresh_sha256sum(outputs, "pilot_profiles")
     report = validate_runtime_weight_bundle(bundle_dir=output_dir)
-    assert report["valid"] is True
+    assert not report["valid"]
+    assert any(
+        error["check"] == "pilot_profiles.fine_calibration[0].decision_version"
+        and "reads only fine_decision_v3" in error["message"]
+        for error in report["errors"]
+    ), report["errors"]
 
 
 @pytest.mark.parametrize("profile, namespace", [("chime_dtv_fengine.json", "chime_freq_id"),
@@ -429,15 +372,10 @@ def test_exported_bundle_is_pending_v3_by_default(tmp_path, profile, namespace) 
 
 def test_v3_export_of_a_profile_without_channel_ids_is_refused(tmp_path) -> None:
     # Kotekan refuses a v3 row without a receiver namespace, and so does the validator
-    output_dir, _ = _export_reference_bundle(tmp_path, "fine_decision_v3")
+    output_dir, _ = _export_reference_bundle(tmp_path, "reference_800mhz_pfb.json")
     report = validate_runtime_weight_bundle(bundle_dir=output_dir)
     assert not report["valid"]
     assert [e["check"] for e in report["errors"]] == ["pilot_profiles.receiver_channel_id_namespace"]
-
-
-def test_export_refuses_an_unknown_decision_version(tmp_path) -> None:
-    with pytest.raises(ValueError, match="decision_version"):
-        _export_reference_bundle(tmp_path, "fine_decision_v9")
 
 
 def test_current_bundle_rejects_missing_norm_and_fine_fields(tmp_path) -> None:
@@ -613,105 +551,37 @@ def test_bundle_reports_nonfinite_manifest_profile_size_without_crashing(
     assert "weights_manifest.weight_profile_nbytes" in checks
 
 
-@pytest.mark.parametrize("version", ["fine_decision_v1", "fine_decision_v2"])
-@pytest.mark.parametrize("anchor", [62, 63])
-def test_calibrated_fine_block_validates_when_consistent(tmp_path, anchor, version) -> None:
+def test_calibrated_fine_block_validates_when_consistent(tmp_path) -> None:
     output_dir, outputs = _export_reference_bundle(tmp_path)
     profiles = json.loads(outputs["pilot_profiles"].read_text("utf-8"))
-    block, _bulk = _calibrated_fine_block(anchor, version)
-    profiles["profiles"][0]["fine_calibration"] = block
-    _rewrite_profiles(outputs, profiles)
-    report = validate_runtime_weight_bundle(bundle_dir=output_dir)
-    # the profiles were rewritten in place, so only the sha256sums entry fails
-    # and the fine_calibration block adds no errors
-    checks = {e["check"] for e in report["errors"]}
-    assert not any("fine_calibration" in c for c in checks), checks
-
-
-@pytest.mark.parametrize("anchor,population", [(62, 125), (63, 126)])
-def test_calibrated_fine_block_accepts_characterization_bulk(
-    tmp_path, anchor, population
-) -> None:
-    from pilot_proxy.detectors.narrowband_marker.anchors import bulk_mask
-    from pilot_proxy.fine_decision import pack_bulk_mask
-
-    output_dir, outputs = _export_reference_bundle(tmp_path)
-    profiles = json.loads(outputs["pilot_profiles"].read_text("utf-8"))
-    block, _bulk = _calibrated_fine_block(anchor)
-    bulk = bulk_mask(anchor, pad_factor=2, guard_fine_bins=1)
-    assert int(bulk.sum()) == population
-    block["bulk_mask_words_hex"] = [f"0x{w:016x}" for w in pack_bulk_mask(bulk)]
-    block["cfar_rank"] = 63
-    profiles["profiles"][0]["fine_calibration"] = block
-    _rewrite_profiles(outputs, profiles)
-    report = validate_runtime_weight_bundle(bundle_dir=output_dir)
-    checks = {e["check"] for e in report["errors"]}
-    assert not any("fine_calibration" in c for c in checks), checks
-
-
-@pytest.mark.parametrize("rank", [0, 61, 62, 63, 122])
-def test_calibrated_fine_block_accepts_configured_supported_rank(tmp_path, rank) -> None:
-    output_dir, outputs = _export_reference_bundle(tmp_path)
-    profiles = json.loads(outputs["pilot_profiles"].read_text("utf-8"))
-    block, bulk = _calibrated_fine_block()
-    assert int(sum(bulk)) == 123
-    assert block["cfar_rank"] == 61
-    block["cfar_rank"] = rank
-    profiles["profiles"][0]["fine_calibration"] = block
+    profiles["profiles"][0]["fine_calibration"] = _calibrated_fine_block()
     _rewrite_profiles(outputs, profiles)
     _refresh_sha256sum(outputs, "pilot_profiles")
     report = validate_runtime_weight_bundle(bundle_dir=output_dir)
     assert report["valid"], report["errors"]
 
 
-@pytest.mark.parametrize("rank", [123, 255])
-def test_calibrated_fine_block_rejects_insufficient_reference_population(tmp_path, rank) -> None:
-    output_dir, outputs = _export_reference_bundle(tmp_path)
-    profiles = json.loads(outputs["pilot_profiles"].read_text("utf-8"))
-    block, bulk = _calibrated_fine_block()
-    assert int(sum(bulk)) == 123
-    block["cfar_rank"] = rank
-    profiles["profiles"][0]["fine_calibration"] = block
-    _rewrite_profiles(outputs, profiles)
-    _refresh_sha256sum(outputs, "pilot_profiles")
-    report = validate_runtime_weight_bundle(bundle_dir=output_dir)
-    assert not report["valid"]
-    assert any("cfar_rank" in error["check"] for error in report["errors"])
-
-
 def test_calibrated_fine_block_rejects_inconsistencies(tmp_path) -> None:
-    from pilot_proxy.fine_decision import pack_bulk_mask
-    from pilot_proxy.fine_reduction import independent_bin_mask
-
     output_dir, outputs = _export_reference_bundle(tmp_path)
     profiles = json.loads(outputs["pilot_profiles"].read_text("utf-8"))
-    bulk = independent_bin_mask(256, designated_bins=[200])
-    words = pack_bulk_mask(bulk)
-    base = {
-        "status": "calibrated",
-        "decision_version": "fine_decision_v1",
-        "anchor_bin": 62,  # the anchor is in the bulk mask, since only bin 200 was designated
-        "designated_half_width": 2,
-        "bulk_mask_words_hex": [f"0x{w:016x}" for w in words],
-        "cfar_rank": 5000,  # deeper than the bulk population
-        "cfar_multiplier_q16": 0,  # not positive
-        "provenance": {},
-    }
-    profiles["profiles"][0]["fine_calibration"] = dict(base)
-    profiles["profiles"][1]["fine_calibration"] = {
-        "status": "unheard_of",
-        "decision_version": "fine_decision_v9",
-    }
+    profiles["profiles"][0]["fine_calibration"] = _calibrated_fine_block(
+        cfar_multiplier_q16=0,  # not positive
+        provenance={},
+    )
+    profiles["profiles"][1]["fine_calibration"] = _calibrated_fine_block(status="unheard_of")
     _rewrite_profiles(outputs, profiles)
     report = validate_runtime_weight_bundle(bundle_dir=output_dir)
     assert report["valid"] is False
     checks = {e["check"] for e in report["errors"]}
-    assert any("cfar_rank" in c for c in checks)
-    assert any("cfar_multiplier_q16" in c for c in checks)
-    assert any("bulk_mask_words_hex" in c for c in checks)
-    assert any("provenance" in c for c in checks)
-    assert any("status" in c for c in checks)
-    assert any("decision_version" in c for c in checks)
+    assert "pilot_profiles.fine_calibration[0].cfar_multiplier_q16" in checks
+    assert "pilot_profiles.fine_calibration[0].provenance.required_fields" in checks
+    assert "pilot_profiles.fine_calibration[1].status" in checks
+
+
+@pytest.mark.parametrize("version", ["fine_decision_v9", None, 3])
+def test_calibrated_fine_block_refuses_another_decision_version(tmp_path, version) -> None:
+    checks = _fine_checks(tmp_path, _calibrated_fine_block(decision_version=version))
+    assert checks == {"pilot_profiles.fine_calibration[0].decision_version"}
 
 
 @pytest.mark.parametrize("multiplier_q16", (-1, 0, 1 << 64))
@@ -720,9 +590,9 @@ def test_calibrated_fine_block_rejects_multiplier_outside_uint64(
 ) -> None:
     output_dir, outputs = _export_reference_bundle(tmp_path)
     profiles = json.loads(outputs["pilot_profiles"].read_text("utf-8"))
-    block, _bulk = _calibrated_fine_block()
-    block["cfar_multiplier_q16"] = multiplier_q16
-    profiles["profiles"][0]["fine_calibration"] = block
+    profiles["profiles"][0]["fine_calibration"] = _calibrated_fine_block(
+        cfar_multiplier_q16=multiplier_q16
+    )
     _rewrite_profiles(outputs, profiles)
 
     report = validate_runtime_weight_bundle(bundle_dir=output_dir)
@@ -736,34 +606,10 @@ def test_calibrated_fine_block_rejects_multiplier_outside_uint64(
     )
 
 
-@pytest.mark.parametrize("invalid_word", ("-0x1", "0x10000000000000000"))
-def test_calibrated_fine_block_rejects_mask_word_outside_uint64(
-    tmp_path, invalid_word
-) -> None:
-    output_dir, outputs = _export_reference_bundle(tmp_path)
-    profiles = json.loads(outputs["pilot_profiles"].read_text("utf-8"))
-    block, _bulk = _calibrated_fine_block()
-    block["bulk_mask_words_hex"][0] = invalid_word
-    profiles["profiles"][0]["fine_calibration"] = block
-    _rewrite_profiles(outputs, profiles)
-
-    report = validate_runtime_weight_bundle(bundle_dir=output_dir)
-
-    assert report["valid"] is False
-    assert any(
-        error["check"]
-        == "pilot_profiles.fine_calibration[0].bulk_mask_words_hex"
-        and "uint64" in error["message"]
-        for error in report["errors"]
-    )
-
-
 def test_calibrated_fine_block_requires_complete_provenance(tmp_path) -> None:
     output_dir, outputs = _export_reference_bundle(tmp_path)
     profiles = json.loads(outputs["pilot_profiles"].read_text("utf-8"))
-    block, _bulk = _calibrated_fine_block()
-    block["provenance"] = {}
-    profiles["profiles"][0]["fine_calibration"] = block
+    profiles["profiles"][0]["fine_calibration"] = _calibrated_fine_block(provenance={})
     _rewrite_profiles(outputs, profiles)
 
     report = validate_runtime_weight_bundle(bundle_dir=output_dir)
@@ -772,51 +618,16 @@ def test_calibrated_fine_block_requires_complete_provenance(tmp_path) -> None:
     assert "pilot_profiles.fine_calibration[0].provenance.required_fields" in checks
 
 
-@pytest.mark.parametrize("anchor", [0, 62, 255])
-@pytest.mark.parametrize("side", [-1, 1])
-@pytest.mark.parametrize("half_width", [0, 2, 3])
-def test_calibrated_fine_block_excludes_guard_bins_from_bulk(
-    tmp_path, anchor, side, half_width
-) -> None:
-    output_dir, outputs = _export_reference_bundle(tmp_path)
-    profiles = json.loads(outputs["pilot_profiles"].read_text("utf-8"))
-    block, _bulk = _calibrated_fine_block(anchor)
-    block["designated_half_width"] = half_width
-    guard_bin = (anchor + side * max(half_width, 2)) % 256
-    words = [int(word, 16) for word in block["bulk_mask_words_hex"]]
-    words[guard_bin >> 6] |= 1 << (guard_bin & 63)
-    block["bulk_mask_words_hex"] = [f"0x{word:016x}" for word in words]
-    profiles["profiles"][0]["fine_calibration"] = block
-    _rewrite_profiles(outputs, profiles)
-
-    report = validate_runtime_weight_bundle(bundle_dir=output_dir)
-
-    errors = [
-        error
-        for error in report["errors"]
-        if error["check"]
-        == "pilot_profiles.fine_calibration[0].bulk_mask_words_hex"
-    ]
-    assert any("designated/guard bin" in error["message"] for error in errors)
-
-
-@pytest.mark.parametrize(
-    ("field_name", "invalid_value"),
-    (
-        ("anchor_bin", True),
-        ("designated_half_width", 2.0),
-        ("cfar_rank", "100"),
-        ("cfar_multiplier_q16", float("inf")),
-    ),
-)
+@pytest.mark.parametrize("field_name", ["cfar_multiplier_q16", "power_limit_multiplier_q16"])
+@pytest.mark.parametrize("invalid_value", [True, 2.0, "100", float("inf")])
 def test_calibrated_fine_block_rejects_non_integer_fields_without_crashing(
     tmp_path, field_name, invalid_value
 ) -> None:
     output_dir, outputs = _export_reference_bundle(tmp_path)
     profiles = json.loads(outputs["pilot_profiles"].read_text("utf-8"))
-    block, _bulk = _calibrated_fine_block()
-    block[field_name] = invalid_value
-    profiles["profiles"][0]["fine_calibration"] = block
+    profiles["profiles"][0]["fine_calibration"] = _calibrated_fine_block(
+        **{field_name: invalid_value}
+    )
     _rewrite_profiles(outputs, profiles)
 
     report = validate_runtime_weight_bundle(bundle_dir=output_dir)
@@ -829,38 +640,11 @@ def test_calibrated_fine_block_rejects_non_integer_fields_without_crashing(
     )
 
 
-@pytest.mark.parametrize(
-    "invalid_words",
-    (
-        "0000",
-        [0, 0, 0, 0],
-    ),
-)
-def test_calibrated_fine_block_requires_a_list_of_hex_strings(
-    tmp_path, invalid_words
-) -> None:
-    output_dir, outputs = _export_reference_bundle(tmp_path)
-    profiles = json.loads(outputs["pilot_profiles"].read_text("utf-8"))
-    block, _bulk = _calibrated_fine_block()
-    block["bulk_mask_words_hex"] = invalid_words
-    profiles["profiles"][0]["fine_calibration"] = block
-    _rewrite_profiles(outputs, profiles)
-
-    report = validate_runtime_weight_bundle(bundle_dir=output_dir)
-
-    assert report["valid"] is False
-    assert any(
-        error["check"]
-        == "pilot_profiles.fine_calibration[0].bulk_mask_words_hex"
-        for error in report["errors"]
-    )
-
-
 def _export_bundle_with_control(tmp_path):
     output_dir = tmp_path / "bundle"
     outputs = export_runtime_weight_bundle(
         receiver_profile_path=(
-            CONFIGS_DIR / "receiver_profiles" / "reference_800mhz_pfb.json"
+            CONFIGS_DIR / "receiver_profiles" / "chime_dtv_fengine.json"
         ),
         detector_core_profile_path=(
             CONFIGS_DIR / "detector_core" / "pilotproxy_cuda_local_reference_power_ratio.json"
@@ -868,7 +652,6 @@ def _export_bundle_with_control(tmp_path):
         physical_channels=[14, 37],
         weight_coordinate_system=WEIGHT_COORDINATE_POST_NYQUIST_ZONE,
         output_dir=output_dir,
-        decision_version="fine_decision_v2",  # as _export_reference_bundle
     )
     return output_dir, outputs
 
@@ -892,9 +675,7 @@ def test_only_channel_37_is_the_control(tmp_path, statuses, valid) -> None:
     assert [row["physical_channel"] for row in profiles["profiles"]] == [14, 37]
     for row, status in zip(profiles["profiles"], statuses):
         if status != "pending_campaign":
-            block, _bulk = _calibrated_fine_block()
-            block["status"] = status
-            row["fine_calibration"] = block
+            row["fine_calibration"] = _calibrated_fine_block(status=status)
     _rewrite_profiles(outputs, profiles)
     _refresh_sha256sum(outputs, "pilot_profiles")
     report = validate_runtime_weight_bundle(bundle_dir=output_dir)
@@ -906,55 +687,14 @@ def test_only_channel_37_is_the_control(tmp_path, statuses, valid) -> None:
 def test_control_block_is_validated_like_a_calibrated_one(tmp_path) -> None:
     output_dir, outputs = _export_bundle_with_control(tmp_path)
     profiles = json.loads(outputs["pilot_profiles"].read_text("utf-8"))
-    block, _bulk = _calibrated_fine_block()
-    block.update(status="control", cfar_rank=255)
+    block = _calibrated_fine_block(status="control", cfar_multiplier_q16=0)
     del block["provenance"]["null_quantile"]
     profiles["profiles"][1]["fine_calibration"] = block
     _rewrite_profiles(outputs, profiles)
     _refresh_sha256sum(outputs, "pilot_profiles")
     checks = {e["check"] for e in _fine_errors(validate_runtime_weight_bundle(bundle_dir=output_dir))}
-    assert "pilot_profiles.fine_calibration[1].cfar_rank" in checks
+    assert "pilot_profiles.fine_calibration[1].cfar_multiplier_q16" in checks
     assert "pilot_profiles.fine_calibration[1].provenance.required_fields" in checks
-
-
-@pytest.mark.parametrize("guard", [0, 3, 5])
-@pytest.mark.parametrize("offset", [3, 4, 5, 6, 7])
-def test_marker_guard_bins_keep_the_guard_band_out_of_the_bulk(tmp_path, guard, offset) -> None:
-    output_dir, outputs = _export_reference_bundle(tmp_path)
-    profiles = json.loads(outputs["pilot_profiles"].read_text("utf-8"))
-    block, _bulk = _calibrated_fine_block(62)
-    block["marker_guard_bins"] = guard
-    line = 62 + offset
-    words = [int(word, 16) for word in block["bulk_mask_words_hex"]]
-    words[line >> 6] |= 1 << (line & 63)
-    block["bulk_mask_words_hex"] = [f"0x{word:016x}" for word in words]
-    profiles["profiles"][0]["fine_calibration"] = block
-    _rewrite_profiles(outputs, profiles)
-    _refresh_sha256sum(outputs, "pilot_profiles")
-    report = validate_runtime_weight_bundle(bundle_dir=output_dir)
-    inside = offset <= 2 + guard
-    assert report["valid"] is not inside, report["errors"]
-
-
-@pytest.mark.parametrize("guard", [-1, 126, 1.5, True])
-def test_marker_guard_bins_must_be_an_integer_in_range(tmp_path, guard) -> None:
-    output_dir, outputs = _export_reference_bundle(tmp_path)
-    profiles = json.loads(outputs["pilot_profiles"].read_text("utf-8"))
-    block, _bulk = _calibrated_fine_block(62)
-    block["marker_guard_bins"] = guard
-    profiles["profiles"][0]["fine_calibration"] = block
-    _rewrite_profiles(outputs, profiles)
-    _refresh_sha256sum(outputs, "pilot_profiles")
-    checks = {e["check"] for e in _fine_errors(validate_runtime_weight_bundle(bundle_dir=output_dir))}
-    assert "pilot_profiles.fine_calibration[0].marker_guard_bins" in checks
-
-
-def _v3_block(**changes) -> dict:
-    block, _ = _calibrated_fine_block(62, "fine_decision_v3")
-    del block["bulk_mask_words_hex"], block["cfar_rank"], block["anchor_bin"], block["designated_half_width"]
-    block.update(power_limit_multiplier_q16=int(1.2 * 65536))
-    block.update(changes)
-    return block
 
 
 def _fine_checks(tmp_path, block) -> set[str]:
@@ -967,8 +707,8 @@ def _fine_checks(tmp_path, block) -> set[str]:
 
 
 def test_v3_block_validates_without_reference_bins(tmp_path) -> None:
-    assert _fine_checks(tmp_path, _v3_block()) == set()
-    block = _v3_block()
+    assert _fine_checks(tmp_path, _calibrated_fine_block()) == set()
+    block = _calibrated_fine_block()
     del block["power_limit_multiplier_q16"]          # the power-limit word is optional
     assert _fine_checks(tmp_path, block) == set()
 
@@ -977,13 +717,13 @@ def test_v3_block_validates_without_reference_bins(tmp_path) -> None:
                                         ("marker_guard_bins", 1), ("anchor_bin", 141),
                                         ("designated_half_width", 32)])
 def test_v3_block_refuses_reference_bins(tmp_path, key, value) -> None:
-    checks = _fine_checks(tmp_path, _v3_block(**{key: value}))
+    checks = _fine_checks(tmp_path, _calibrated_fine_block(**{key: value}))
     assert any(key in c for c in checks), checks
 
 
 @pytest.mark.parametrize("key", ["cfar_multiplier_q16", "power_limit_multiplier_q16"])
 def test_v3_words_must_be_uint64(tmp_path, key) -> None:
-    checks = _fine_checks(tmp_path, _v3_block(**{key: 0}))
+    checks = _fine_checks(tmp_path, _calibrated_fine_block(**{key: 0}))
     assert any(key in c for c in checks), checks
 
 

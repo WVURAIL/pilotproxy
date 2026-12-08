@@ -1,16 +1,15 @@
 # coding=utf-8
 """Tests that the scan keeps the exact fine-power terms.
 
-The v1 product stored only ``fine_power_ratio``, one float32 per bin formed
-with a floating-point FFT. Two pieces of information were lost at write time
-and cannot be recovered. First, the three uint64 terms of each bin were reduced
-to their ratio. Second, the ratio was computed with ``numpy.fft`` instead of
-the frozen fixed-point fxfft256 deployed in the kernel, so it is a different
-number.
+A product that stores only ``fine_power_ratio``, one float32 per bin formed
+with a floating-point FFT, loses two pieces of information at write time.
+First, the three uint64 terms of each bin are reduced to their ratio. Second,
+the ratio is computed with ``numpy.fft`` instead of the frozen fixed-point
+fxfft256 deployed in the kernel, so it is a different number.
 
-The frozen fine decision v1, ``fine_mask_decision``, requires
+The statistic of fine decision v3, ``fine_stat_v3``, requires
 ``uint64 [3, 256]`` input. A product that stores only the ratio therefore
-cannot replay the deployed decision at any threshold. Since a rebuild of the
+cannot replay the deployed decision at any word. Since a rebuild of the
 archive takes weeks, these properties are checked by the tests below.
 """
 from __future__ import annotations
@@ -18,7 +17,7 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from pilot_proxy.fine_decision import FINE_BINS, fine_mask_decision
+from pilot_proxy.fine_decision import FINE_BINS, fine_keep_v3, fine_stat_v3
 from pilot_proxy.fine_reduction import fine_reduce
 from pilot_proxy.fxfft import fine_power_fx
 
@@ -48,16 +47,9 @@ def test_exact_fine_powers_are_uint64_with_the_decision_shape() -> None:
 def test_frozen_decision_accepts_the_retained_terms() -> None:
     """The retained array is exactly what the deployed decision consumes."""
     S = _exact(_row_projections())
-    decision = fine_mask_decision(
-        S,
-        anchor_bin=0,
-        designated_half_width=1,
-        bulk_mask=[True] * FINE_BINS,
-        cfar_rank=128,
-        multiplier_q16=1 << 16,
-    )
-    assert decision.mask in (0, 1)
-    assert decision.n_bulk > 0
+    stat = fine_stat_v3(S)
+    assert stat.d_rho > 0
+    assert fine_keep_v3(stat.n_peak, stat.d_rho, 1 << 16) in (0, 1)
 
 
 def test_float_ratio_cannot_drive_the_frozen_decision() -> None:
@@ -72,14 +64,7 @@ def test_float_ratio_cannot_drive_the_frozen_decision() -> None:
     assert ratio.shape == (FINE_BINS,)
     # Even broadcast to the right shape, the dtype contract rejects it.
     with pytest.raises(TypeError):
-        fine_mask_decision(
-            np.broadcast_to(ratio, (TERMS, FINE_BINS)),
-            anchor_bin=0,
-            designated_half_width=1,
-            bulk_mask=[True] * FINE_BINS,
-            cfar_rank=128,
-            multiplier_q16=1 << 16,
-        )
+        fine_stat_v3(np.broadcast_to(ratio, (TERMS, FINE_BINS)))
 
 
 def test_float_reduction_is_not_the_deployed_statistic() -> None:
@@ -114,30 +99,12 @@ def test_retained_terms_survive_the_product_round_trip(tmp_path) -> None:
 
     # The decision must also replay from the restored bytes.
     for i in range(frames):
-        fine_mask_decision(
-            np.ascontiguousarray(restored[i]),
-            anchor_bin=0,
-            designated_half_width=1,
-            bulk_mask=[True] * FINE_BINS,
-            cfar_rank=128,
-            multiplier_q16=1 << 16,
-        )
+        assert fine_stat_v3(np.ascontiguousarray(restored[i])) == fine_stat_v3(stack[i])
 
 
 def test_decision_is_threshold_replayable_from_retained_terms() -> None:
     """Check that eta can be swept from the kept terms, without the raw data."""
-    S = _exact(_row_projections())
-    outcomes = {
-        q: fine_mask_decision(
-            S,
-            anchor_bin=0,
-            designated_half_width=1,
-            bulk_mask=[True] * FINE_BINS,
-            cfar_rank=128,
-            multiplier_q16=q,
-        ).mask
-        for q in (1 << 14, 1 << 16, 1 << 18, 1 << 20)
-    }
-    # The family is monotone, since a larger multiplier can only make firing harder.
-    masks = [outcomes[q] for q in sorted(outcomes)]
-    assert masks == sorted(masks, reverse=True)
+    stat = fine_stat_v3(_exact(_row_projections()))
+    keeps = [fine_keep_v3(stat.n_peak, stat.d_rho, q) for q in (1 << 14, 1 << 16, 1 << 18, 1 << 20)]
+    # The family is monotone, since a larger word can only keep more.
+    assert keeps == sorted(keeps)

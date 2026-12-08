@@ -38,8 +38,8 @@ def fixture_plan():
         frozen_utc="2020-01-01T00:00:00+00:00",
         physical_certification=False,
         discovery_snr_db=list(range(-66, -20, 3)),
-        primary_pfa=[0.01, 0.05],
-        diagnostic_pfa=[0.001],
+        primary_pfa=[0.1],
+        diagnostic_pfa=[0.01, 0.05],
     )
     rows = []
     for phase, count in counts.items():
@@ -93,7 +93,7 @@ def save_json(path, value):
 def test_exact_seed_recipe_and_distinct_phases():
     expected = int.from_bytes(
         hashlib.sha256(
-            (d.SCHEMA + ":2026-09-09:null_calibration:2048:17").encode()
+            (d.SEED_NAMESPACE + ":2026-09-09:null_calibration:2048:17").encode()
         ).digest()[:8],
         "big",
     )
@@ -420,7 +420,7 @@ def minimal_calibration(tmp_path, monkeypatch):
         str(p.relative_to(tmp_path)): d.sha(p) for p in [raw, raw.with_suffix(".json")]
     }
     artifact = dict(
-        schema="literal-fine-calibration-v1",
+        schema=d.CALIBRATION_SCHEMA,
         plan_sha256=d.sha(tmp_path / "plan.json"),
         frozen_utc=d.utc(),
         calibration_inputs_sha256=bindings,
@@ -498,12 +498,12 @@ def test_grid_invalid_before_discovery_reads(tmp_path, monkeypatch, damage, mess
         f"ch{c}/case{k}": [-66.0, -63.0] for c in plan["channels"] for k in range(7)
     }
     artifact = dict(
-        schema="literal-fine-evaluation-grid-v1",
+        schema=d.GRID_SCHEMA,
         plan_sha256=d.sha(tmp_path / "plan.json"),
         frozen_utc=d.utc(),
         grids=grids,
         expected_cells=161,
-        curves_per_cell=26,
+        curves_per_cell=d.CURVES_PER_CELL,
         evaluation_outcomes_used=False,
         calibration_inputs_sha256={
             p: d.sha(tmp_path / p)
@@ -563,22 +563,10 @@ def test_producer_contract_refuses_false_scope(tmp_path, field, value):
 
 @pytest.mark.parametrize(
     "damage",
-    [None, "missing_rank", "bad_q16", "bad_pfa", "zero_float", "count", "wrong_anchor"],
+    [None, "missing_stage", "extra_level", "bad_q16", "bad_pfa", "zero_float", "count", "missing_channel"],
 )
-def test_calibration_full_threshold_geometry(tmp_path, damage):
+def test_calibration_full_threshold_table(damage):
     plan, _ = fixture_plan()
-    plan["cache_path"] = str(tmp_path)
-    profiles = [
-        dict(
-            physical_channel=c,
-            cases=[
-                dict(calibrated_anchor_bin_inverted=0, nominal_anchor_bin_inverted=0)
-            ]
-            * 7,
-        )
-        for c in plan["channels"]
-    ]
-    (tmp_path / "plan.json").write_text(json.dumps({"profiles": profiles}))
     stages = (*d.FLOAT_STAGES, d.STAGE_FIXED_FLOAT_DECISION, d.STAGE_FIXED_Q16_CPU)
 
     def records(exact):
@@ -590,32 +578,33 @@ def test_calibration_full_threshold_geometry(tmp_path, damage):
                 independent_validation=False,
                 threshold=(1 << 64) - 1 if exact else 1.0,
             )
-            for p in [0.001, 0.01, 0.05]
+            for p in [0.01, 0.05, 0.1]
         }
 
-    ranks = [str(int(r)) for r in d.construct_geometry(0).ranks]
-    table = {s: {r: records(s == d.STAGE_FIXED_Q16_CPU) for r in ranks} for s in stages}
+    table = {s: records(s == d.STAGE_FIXED_Q16_CPU) for s in stages}
     artifact = dict(
         null_trials=2,
         independent_null_validation=False,
-        fine={f"ch{c}": {"0": deepcopy(table)} for c in plan["channels"]},
+        fine={f"ch{c}": deepcopy(table) for c in plan["channels"]},
         coarse={
             f"ch{c}": {s: records(False) for s in stages[:-1]} for c in plan["channels"]
         },
     )
-    target = artifact["fine"]["ch14"]["0"]
-    if damage == "missing_rank":
-        target[stages[0]].pop(ranks[0])
+    target = artifact["fine"]["ch14"]
+    if damage == "missing_stage":
+        target.pop(stages[0])
+    elif damage == "extra_level":
+        target[stages[0]]["63"] = target[stages[0]]
     elif damage == "bad_q16":
-        target[stages[-1]][ranks[0]]["0.01"]["threshold"] = 1 << 64
+        target[stages[-1]]["0.1"]["threshold"] = 1 << 64
     elif damage == "bad_pfa":
-        target[stages[0]][ranks[0]].pop("0.01")
+        target[stages[0]].pop("0.01")
     elif damage == "zero_float":
-        target[stages[0]][ranks[0]]["0.01"]["threshold"] = 0.0
+        target[stages[0]]["0.1"]["threshold"] = 0.0
     elif damage == "count":
         artifact["null_trials"] = 1
-    elif damage == "wrong_anchor":
-        artifact["fine"]["ch14"]["1"] = artifact["fine"]["ch14"].pop("0")
+    elif damage == "missing_channel":
+        artifact["fine"].pop("ch14")
     if damage is None:
         d._calibration_thresholds(artifact, plan)
     else:

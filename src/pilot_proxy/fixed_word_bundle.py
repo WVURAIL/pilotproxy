@@ -27,7 +27,7 @@ import shutil
 from pathlib import Path
 from typing import Any
 
-from pilot_proxy.fine_decision import FINE_DECISION_V3_VERSION
+from pilot_proxy.fine_decision import FINE_DECISION_VERSION
 from pilot_proxy.fixed_word import (
     BUDGET_YEARS,
     ROW_FIELDS,
@@ -139,9 +139,9 @@ def bind_fixed_words(*, bundle_dir: Path, words: Path, reviewer: str, epoch: str
         calibration = row["fine_calibration"]
         if calibration["status"] != "pending_campaign":
             raise ValueError(f"channel {channel} has status {calibration['status']}; bind into an exported bundle")
-        if calibration["decision_version"] != FINE_DECISION_V3_VERSION:
+        if calibration["decision_version"] != FINE_DECISION_VERSION:
             raise ValueError(f"channel {channel} is {calibration['decision_version']}; a fixed word is a "
-                             f"{FINE_DECISION_V3_VERSION} word")
+                             f"{FINE_DECISION_VERSION} word")
         if channel == CONTROL_CHANNEL:
             word, status, control = control_word_q16, "control", control_word_q16
         else:
@@ -173,7 +173,7 @@ def bind_fixed_words(*, bundle_dir: Path, words: Path, reviewer: str, epoch: str
                           fixed_word=record)
         if status == "calibrated" and report_digest is not None:
             provenance["mask_qualification"] = dict(test_report_sha256=report_digest, reviewer=reviewer.strip())
-        row["fine_calibration"] = dict(status=status, decision_version=FINE_DECISION_V3_VERSION,
+        row["fine_calibration"] = dict(status=status, decision_version=FINE_DECISION_VERSION,
                                        cfar_multiplier_q16=word, provenance=provenance)
     if not bound:
         raise ValueError(f"{bundle_dir} has no channel to bind besides the control")

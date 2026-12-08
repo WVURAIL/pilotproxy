@@ -92,7 +92,7 @@ def test_failed_report_removes_only_its_output_and_can_be_retried(tmp_path, monk
     assert _input_hashes(out) == before
     result = REPORT.run(out)
     assert result["trials_per_policy"] == 2
-    assert result["primary_policy_rows"] == 58
+    assert result["primary_policy_rows"] == 2
     assert (target / "report.sha256").read_text() == REPORT.sha(target / "report.json") + "\n"
 
 

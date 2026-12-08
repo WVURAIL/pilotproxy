@@ -36,8 +36,8 @@ def test_public_replay_and_validation_preserve_invalid_support_and_source(tmp_pa
             report["score_rows"], report["invalid_rows"]) == (2, 2, 2, 1)
     rows = _read(output / "scores_CH14.json")["scores"]
     assert [r["valid"] for r in rows] == [True, False]
-    assert [r["required_multiplier_q16"] for r in rows] == ["82009", None]
-    assert [r["n_bulk"] for r in rows] == [123, 0]
+    assert [r["required_multiplier_q16"] for r in rows] == ["303262", None]
+    assert [r["n_bulk"] for r in rows] == [128, 128]
     manifest = _read(output / "manifest.json")
     assert manifest["plan_path"] == str(plan.resolve())
     assert manifest["output_files_sha256"] == {
@@ -74,7 +74,7 @@ def test_public_replay_mismatch_returns_failure_and_retains_diagnostics(tmp_path
 
 
 def test_public_v3_replay_returns_failure_on_a_stat_mismatch(tmp_path, capsys):
-    plan = make_plan(tmp_path, decision_version="fine_decision_v3")
+    plan = make_plan(tmp_path)
     assert cli.main(["replay-fine-capture", "--plan", str(plan), "--output-dir", str(tmp_path / "good")]) == 0
     assert "invalid_support; 1 invalid rows retained" in capsys.readouterr().out
     offset = 4 + CHORD_METADATA_SIZE

@@ -24,10 +24,8 @@ from pilot_proxy.capture_reference import (
     validate_frames,
 )
 from pilot_proxy.fine_decision import (
-    ALWAYS_MASKED_Q16,
-    decision_functions,
     fine_keep_word_v3,
-    fine_required_multiplier_q16_v3,
+    fine_required_multiplier_q16,
     fine_stat_v3,
 )
 from pilot_proxy.fxfft import fine_power_fx, fxfft256_scalar
@@ -235,25 +233,20 @@ def test_whole_blocks_and_complete_counts_required(tmp_path, geometry):
         validate_frames(*frames, True, geometry=geometry)
 
 
-def bundle(k, *, reverse=False, rank=1, version="fine_decision_v1"):
+def bundle(k, *, reverse=False, **words):
     return {
         "input_preprocessing": {"time_reverse_detector_windows_before_kernel": reverse},
         "profiles": [{
             "chord_channel_id": 2408, "weight_bank_offset_bytes": 0, "weight_bank_nbytes": 3 * k,
-            "fine_calibration": {
-                "status": "calibrated", "decision_version": version,
-                "anchor_bin": 255, "designated_half_width": 1,
-                "bulk_mask_words_hex": ["000000000000001c", "0", "0", "0"],
-                "cfar_rank": rank, "cfar_multiplier_q16": 65536,
-            },
+            "fine_calibration": {"status": "calibrated", "decision_version": "fine_decision_v3",
+                                 **({"cfar_multiplier_q16": 65536} | words)},
         }],
     }
 
 
-@pytest.mark.parametrize("version", ["fine_decision_v1", "fine_decision_v2"])
 @pytest.mark.parametrize("k", [64, 128])
 @pytest.mark.parametrize("reverse", [False, True])
-def test_exact_reference_matches_scalar_projection_and_fft(k, reverse, version):
+def test_exact_reference_matches_scalar_projection_and_fft(k, reverse):
     g = CaptureGeometry(k * 128, k, (2408, 1600), 1)
     rng = np.random.default_rng(504)
     raw = rng.integers(0, 256, g.block_samples * g.num_freq * g.num_streams, dtype=np.uint8)
@@ -283,14 +276,13 @@ def test_exact_reference_matches_scalar_projection_and_fft(k, reverse, version):
         for stream in range(2):
             transformed = fxfft256_scalar(oracle[term, stream * 128:(stream + 1) * 128])
             fine[term] += np.array([r * r + i * i for r, i in transformed], dtype=np.uint64)
-    result = expected_products(raw, bundle(k, reverse=reverse, version=version), weights, geometry=g)
-    args = dict(anchor_bin=255, designated_half_width=1, bulk_mask=[28, 0, 0, 0], cfar_rank=1)
-    decide, boundary = decision_functions(version)
-    assert result.decisions[0] == boundary(fine, **args)
-    assert result.masks[0] == decide(fine, multiplier_q16=65536, **args).mask
+    result = expected_products(raw, bundle(k, reverse=reverse), weights, geometry=g)
+    stat = fine_stat_v3(fine)
+    assert result.decisions[0] == fine_required_multiplier_q16(fine)
     assert result.decisions[0].valid
-    assert result.stats[0].tolist() == [0, 2**64 - 1]
-    assert result.decisions[1] is None and result.masks[1] == 0
+    assert result.stats[0].tolist() == [stat.n_peak, stat.d_rho]
+    assert result.masks.tolist() == [0, 0]
+    assert result.decisions[1] is None
     assert result.stats[1].tolist() == [0, 2**64 - 1]
 
 
@@ -310,7 +302,7 @@ def test_v3_reference_is_the_stat_and_the_decision_at_the_applied_word(geometry)
     keep = fine_keep_word_v3(stat.n_peak, stat.d_rho)
     result = expected_products(raw, v3_bundle(64, cfar_multiplier_q16=keep), weights, geometry=geometry)
     assert result.stats.tolist() == [[stat.n_peak, stat.d_rho], [0, 2**64 - 1]]
-    assert result.decisions[0] == fine_required_multiplier_q16_v3(fine)
+    assert result.decisions[0] == fine_required_multiplier_q16(fine)
     # the detector does not decide a v3 row, so its mask stays 0, kept or flagged
     assert result.masks.tolist() == [0, 0]
     assert result.stat_decisions == (0, None)
@@ -339,50 +331,28 @@ def test_invalid_rows_are_retained_distinct_from_unbound(geometry):
     raw = np.full(geometry.block_samples * geometry.num_freq * geometry.num_streams, 0x88, dtype=np.uint8)
     result = expected_products(raw, bundle(64), bytes([0x10]) * 192, geometry=geometry)
     invalid = result.decisions[0]
-    assert not invalid.valid and invalid.n_bulk == 0 and invalid.multiplier_q16 is None
+    assert not invalid.valid and invalid.n_bulk == 128 and invalid.multiplier_q16 is None
     assert result.decisions[1] is None
     assert result.masks.tolist() == [0, 0]
-
-
-def test_valid_always_masked_score_is_distinct_from_invalid():
-    g = CaptureGeometry(8192, 64, (2408,), 1)
-    raw = np.full((8192, 1, 2, 1), 0x88, dtype=np.uint8)
-    rng = np.random.default_rng(18)
-    for stream in range(2):
-        for window in range(128):
-            value = int(rng.integers(-2, 3))
-            raw[window * 64, 0, stream, 0] = ((9 + value) << 4) | 8
-            raw[window * 64 + 1, 0, stream, 0] = ((9 - value) << 4) | 8
-    weights = np.zeros((3, 64), dtype=np.uint8)
-    weights[0, :2] = 0x10
-    weights[1:, 0] = 0x10
-    config = bundle(64, rank=0)
-    config["profiles"][0]["fine_calibration"].update(anchor_bin=0, designated_half_width=0, bulk_mask_words_hex=["4", "0", "0", "0"])
-    result = expected_products(raw.ravel(), config, weights.tobytes(), geometry=g)
-    assert result.decisions[0].valid
-    assert result.decisions[0].n_bulk == 1
-    assert result.decisions[0].multiplier_q16 == ALWAYS_MASKED_Q16
-    assert result.masks.tolist() == [1]
 
 
 def test_exact_threshold_equality_is_kept(geometry):
     rng = np.random.default_rng(301)
     raw = rng.integers(0, 256, geometry.block_samples * geometry.num_freq * geometry.num_streams, dtype=np.uint8)
     term = rng.integers(0, 256, geometry.k, dtype=np.uint8).tobytes()
-    config = bundle(64)
-    equal = expected_products(raw, config, term * 3, geometry=geometry)
-    assert equal.decisions[0].valid and equal.decisions[0].multiplier_q16 == 65536
-    assert equal.masks[0] == 0
-    config["profiles"][0]["fine_calibration"]["cfar_multiplier_q16"] = 65535
-    below = expected_products(raw, config, term * 3, geometry=geometry)
-    assert below.masks[0] == 1
+    first = expected_products(raw, bundle(64), term * 3, geometry=geometry)
+    word = fine_keep_word_v3(*first.stats[0].tolist())
+    equal = expected_products(raw, bundle(64, cfar_multiplier_q16=word), term * 3, geometry=geometry)
+    assert equal.decisions[0].valid and equal.decisions[0].multiplier_q16 == word
+    assert equal.stat_decisions[0] == 0
+    below = expected_products(raw, bundle(64, cfar_multiplier_q16=word - 1), term * 3, geometry=geometry)
+    assert below.stat_decisions[0] == 1
     assert below.decisions[0] == equal.decisions[0]
 
 
 @pytest.mark.parametrize("field,value", [
-    ("status", "pending"), ("decision_version", "other"), ("cfar_rank", True),
-    ("cfar_rank", 256), ("anchor_bin", -1), ("cfar_multiplier_q16", 0),
-    ("designated_half_width", 128), ("bulk_mask_words_hex", ["0"]),
+    ("status", "pending"), ("decision_version", "other"), ("decision_version", "fine_decision_v1"),
+    ("decision_version", "fine_decision_v2"), ("cfar_multiplier_q16", 0),
 ])
 def test_bound_calibration_configuration_refused(geometry, field, value):
     config = bundle(64)

@@ -1,84 +1,33 @@
-"""Full-power score reduction for frozen fine-detector validation studies.
+"""Full-power score reduction for fine-detector validation studies.
 
-No thresholds are fitted here, and every input frame is kept in the output.
-Each exact fixed decision uses one rational sort per frame in
-arbitrary-precision integers. The conversion of the resulting powers to float
-is a different ablation and is never used for the Q16 decision. The fine
-ratio of the designated maximum to the bulk rank cancels a common weight-norm
+The fine statistic is that of fine decision v3. For each frame, ``n_peak`` is
+the largest ``2 S_target[b]`` over all 256 bins, and ``d_rho`` the reference
+power ``S_lo[b] + S_up[b]`` of rank ``V3_RANK`` (63) over the 128 even bins,
+zeros included. The response is ``n_peak / d_rho``, and a frame with
+``d_rho = 0`` has no decision. No thresholds are fitted here, and every input
+frame is kept in the output. The exact keep word of the fixed stage is formed
+in arbitrary-precision integers (``fine_decision.fine_keep_word_v3``). The
+conversion of the fixed powers to float is a separate ablation and is never
+used for the Q16 decision. The fine ratio cancels a common weight-norm
 correction. Coarse ratios require an explicit positive ``mu0`` from the
 caller.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
-from functools import cmp_to_key
-from numbers import Integral, Real
+from numbers import Real
 
 import numpy as np
 
-from pilot_proxy.detectors.narrowband_marker.scores import candidate_rho_values
-from pilot_proxy.fine_reduction import independent_bin_mask
+from pilot_proxy.fine_decision import (
+    ALWAYS_MASKED_Q16,
+    FINE_BINS,
+    V3_RANK,
+    V3_REFERENCE_BINS,
+    fine_keep_word_v3,
+    fine_stat_v3,
+)
 
-FINE_BINS = 256
-Q16_ONE = 1 << 16
-MAX_Q16 = (1 << 64) - 1
-ALWAYS_MASKED_Q16 = 1 << 64
-
-
-def _integer(value, name, low, high):
-    if isinstance(value, (bool, np.bool_)) or not isinstance(value, Integral):
-        raise TypeError(f"{name} must be an integer")
-    value = int(value)
-    if not low <= value <= high:
-        raise ValueError(f"{name} must be in [{low}, {high}]")
-    return value
-
-
-@dataclass(frozen=True)
-class FineScoreGeometry:
-    anchor_bin: int
-    designated_bins: np.ndarray
-    bulk_mask: np.ndarray
-    ranks: np.ndarray
-    n_bulk: int
-    rank_fractions: tuple[float, ...] = (0.25, 0.5, 0.75, 1.0)
-
-
-def construct_geometry(anchor):
-    """Return the anchor +/-2 padded bins and a bulk with only the anchor guarded by one native bin.
-
-    The independent grid is the even padded bins. An even anchor leaves 125
-    bulk bins and an odd anchor leaves 126. The ranks are fixed by this
-    intended bulk size and are never recalculated from the
-    positive-denominator subset of each frame.
-    """
-    anchor = _integer(anchor, "anchor", 0, FINE_BINS - 1)
-    designated = (anchor + np.arange(-2, 3, dtype=np.int64)) % FINE_BINS
-    bulk = independent_bin_mask(
-        FINE_BINS, pad_factor=2, designated_bins=[anchor], guard_fine_bins=1
-    )
-    bulk[designated] = False
-    n = int(np.count_nonzero(bulk))
-    ranks = np.array([(q * n + 3) // 4 - 1 for q in (1, 2, 3, 4)], dtype=np.int64)
-    ranks[1] = candidate_rho_values(n)[0] - 1
-    for values in (designated, bulk, ranks):
-        values.setflags(write=False)
-    return FineScoreGeometry(anchor, designated, bulk, ranks, n)
-
-
-def _geometry(geometry):
-    if not isinstance(geometry, FineScoreGeometry):
-        raise TypeError("geometry must come from construct_geometry")
-    expected = construct_geometry(geometry.anchor_bin)
-    if (
-        geometry.n_bulk != expected.n_bulk
-        or geometry.rank_fractions != expected.rank_fractions
-        or not np.array_equal(geometry.designated_bins, expected.designated_bins)
-        or not np.array_equal(geometry.bulk_mask, expected.bulk_mask)
-        or not np.array_equal(geometry.ranks, expected.ranks)
-    ):
-        raise ValueError("geometry differs from the declared anchor-only guard contract")
-    return geometry
+EVEN_BINS = np.asarray(V3_REFERENCE_BINS, dtype=np.int64)
 
 
 def _powers(values, *, fixed):
@@ -138,117 +87,77 @@ def _coarse(values, n, mu0, *, fixed):
     return {"coarse_ratio": ratio[:, 0] / mu0, "coarse_valid": valid[:, 0], "mu0": mu0}
 
 
-def float_scores(powers, geometry, *, coarse_powers=None, mu0=1.0):
-    """Return floating fine responses [frames,4] and explicit validity.
+def float_scores(powers, *, coarse_powers=None, mu0=1.0):
+    """Return the floating v3 responses [frames] and explicit validity.
 
-    The usable bulk bins are defined only by a positive reference
-    denominator, as in the frozen decision. An invalid rank has a NaN
-    response. A valid rank whose bulk ratio is zero returns infinity when any
-    usable designated power is positive, and zero otherwise, since the strict
-    comparison never fires. These states are kept. Floating ties for
-    ``rank_bin`` are broken by stable ascending bin order.
+    The three powers of a frame are scaled together by their largest value,
+    so ``2 S_target`` and ``S_lo + S_up`` cannot overflow. A frame with
+    ``d_rho = 0`` is invalid and has a NaN response. ``peak_bin`` is the
+    lowest bin holding ``n_peak`` and ``rank_bin`` the lowest even bin holding
+    ``d_rho``.
     """
-    geometry = _geometry(geometry)
     powers = _powers(powers, fixed=False)
-    ratios, positive = _float_ratios(powers)
     n = len(powers)
-    bulk_bins = np.flatnonzero(geometry.bulk_mask)
-    usable = positive[:, bulk_bins]
-    bulk = np.where(usable, ratios[:, bulk_bins], np.inf)
-    # Invalid bins sort after usable bins even when a valid floating ratio
-    # overflows to infinity. No invalid reference can occupy a usable rank.
-    order = np.lexsort((bulk, ~usable), axis=1)
-    n_bulk = np.count_nonzero(usable, axis=1)
-    valid = geometry.ranks[None, :] < n_bulk[:, None]
-    selected = order[:, geometry.ranks]
-    rank_values = np.take_along_axis(bulk, selected, axis=1)
-    rank_bins = bulk_bins[selected]
-    rank_bins = np.where(valid, rank_bins, -1)
-    designated = ratios[:, geometry.designated_bins]
-    designated_max = np.max(designated, axis=1)
-    response = np.full((n, len(geometry.ranks)), np.nan)
-    with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
-        np.divide(designated_max[:, None], rank_values, out=response, where=valid)
-    zero_rank = valid & (rank_values == 0)
-    response[zero_rank & (designated_max[:, None] == 0)] = 0.0
+    values = powers.astype(np.float64)
+    scale = values.max(axis=(1, 2), initial=0.0)
+    scale = np.where(scale > 0, scale, 1.0)[:, None]
+    num = 2.0 * (values[:, 0] / scale)
+    den = values[:, 1] / scale + values[:, 2] / scale
+    n_peak = num.max(axis=1, initial=0.0)
+    peak_bin = np.argmax(num, axis=1) if n else np.zeros(0, dtype=np.int64)
+    even = den[:, EVEN_BINS]
+    d_rho = np.sort(even, axis=1)[:, V3_RANK] if n else np.zeros(0)
+    rank_bin = EVEN_BINS[np.argmax(even == d_rho[:, None], axis=1)] if n else np.zeros(0, dtype=np.int64)
+    valid = d_rho > 0
+    response = np.full(n, np.nan)
+    np.divide(n_peak, d_rho, out=response, where=valid)
     return {
         "response": response,
         "valid": valid,
-        "n_bulk": n_bulk,
-        "rank_bin": rank_bins,
-        "zero_reference_bins": np.count_nonzero(~positive, axis=1),
-        "designated_max": designated_max,
-        "rank_value": np.where(valid, rank_values, np.nan),
+        "peak_bin": peak_bin.astype(np.int64),
+        "rank_bin": np.where(valid, rank_bin, -1).astype(np.int64),
+        "zero_reference_bins": np.count_nonzero(den == 0, axis=1),
         **_coarse(coarse_powers, n, mu0, fixed=False),
     }
 
 
-def fixed_scores(powers, geometry, *, coarse_powers=None, mu0=1.0):
-    """Reduce exact uint64 powers to all four minimal deployable Q16 bounds.
+def fixed_scores(powers, *, coarse_powers=None, mu0=1.0):
+    """Reduce exact uint64 powers to the smallest Q16 word that keeps each frame.
 
-    ``required_q16`` [frames,4] stores 1..2**64-1 for a finite valid boundary.
-    Zero encodes either an invalid rank (valid=False, always_masked=False) or
-    logical 2**64 (valid=True, always_masked=True), so the flags must be kept
-    with it. ``fixed_float_response`` is a float ablation of the same powers
-    and is reported on its own. In the exact branch, each usable rational
-    bulk is sorted only once in Python arbitrary-precision integers, which
-    also hold reference sums above the uint64 range.
+    ``required_q16`` [frames] stores 1..2**64-1 for a finite keep word. Zero
+    encodes either no decision (valid=False, always_masked=False) or logical
+    2**64 (valid=True, always_masked=True), so the flags must be kept with it.
+    ``fixed_float_response`` is a float ablation of the same powers and is
+    reported on its own.
     """
-    geometry = _geometry(geometry)
     powers = _powers(powers, fixed=True)
     n = len(powers)
-    shape = (n, len(geometry.ranks))
-    required = np.zeros(shape, dtype=np.uint64)
-    always = np.zeros(shape, dtype=bool)
-    valid = np.zeros(shape, dtype=bool)
-    rank_bins = np.full(shape, -1, dtype=np.int64)
-    n_bulk = np.zeros(n, dtype=np.int64)
-    zero_reference = np.zeros(n, dtype=np.int64)
-    bulk_bins = np.flatnonzero(geometry.bulk_mask).tolist()
-    designated_bins = geometry.designated_bins.tolist()
+    required = np.zeros(n, dtype=np.uint64)
+    always = np.zeros(n, dtype=bool)
+    valid = np.zeros(n, dtype=bool)
+    rank_bins = np.full(n, -1, dtype=np.int64)
+    peak_bins = np.zeros(n, dtype=np.int64)
+    zero_reference = np.count_nonzero((powers[:, 1] == 0) & (powers[:, 2] == 0), axis=1)
     for row_index, row in enumerate(powers):
-        num = [2 * int(v) for v in row[0]]
-        den = [int(a) + int(b) for a, b in zip(row[1], row[2])]
-        usable = [b for b in bulk_bins if den[b] > 0]
-        n_bulk[row_index] = len(usable)
-        zero_reference[row_index] = den.count(0)
-
-        def compare(i, j):
-            difference = num[i] * den[j] - num[j] * den[i]
-            return (difference > 0) - (difference < 0)
-
-        ordered = sorted(usable, key=cmp_to_key(compare))
-        designated = [b for b in designated_bins if den[b] > 0 and num[b] > 0]
-        if designated:
-            limiting = max(designated, key=cmp_to_key(compare))
+        stat = fine_stat_v3(row)
+        peak_bins[row_index] = stat.peak_bin
+        word = fine_keep_word_v3(stat.n_peak, stat.d_rho)
+        if word is None:
+            continue
+        valid[row_index] = True
+        rank_bins[row_index] = stat.rank_bin
+        if word == ALWAYS_MASKED_Q16:
+            always[row_index] = True
         else:
-            limiting = None
-        for column, rank in enumerate(geometry.ranks):
-            if rank >= len(ordered):
-                continue
-            rank_bin = ordered[rank]
-            valid[row_index, column] = True
-            rank_bins[row_index, column] = rank_bin
-            boundary = 1
-            if limiting is not None:
-                if num[rank_bin] == 0:
-                    boundary = ALWAYS_MASKED_Q16
-                else:
-                    numerator = num[limiting] * Q16_ONE * den[rank_bin]
-                    denominator = den[limiting] * num[rank_bin]
-                    boundary = max(1, (numerator + denominator - 1) // denominator)
-            if boundary > MAX_Q16:
-                always[row_index, column] = True
-            else:
-                required[row_index, column] = boundary
-    floating = float_scores(powers, geometry)
+            required[row_index] = word
+    floating = float_scores(powers)
     if not np.array_equal(valid, floating["valid"]):
-        raise AssertionError("float and exact positive-denominator validity differ")
+        raise AssertionError("float and exact reference validity differ")
     return {
         "required_q16": required,
         "always_masked": always,
         "valid": valid,
-        "n_bulk": n_bulk,
+        "peak_bin": peak_bins,
         "rank_bin": rank_bins,
         "zero_reference_bins": zero_reference,
         "fixed_float_response": floating["response"],
@@ -269,7 +178,7 @@ def decode_requirements(required_q16, always_masked, valid):
     if encoded.shape != always.shape or encoded.shape != usable.shape:
         raise ValueError("requirement arrays must have matching shapes")
     if not usable.all():
-        raise ValueError("invalid fine ranks must be reported before calibration; no rows are dropped")
+        raise ValueError("frames without a decision must be reported before calibration; no rows are dropped")
     if np.any((encoded == 0) != always):
         raise ValueError("sentinel flag must correspond exactly to encoded zero")
     result = encoded.astype(object)

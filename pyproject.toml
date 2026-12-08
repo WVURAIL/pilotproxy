@@ -107,4 +107,3 @@ combine-as-imports = true
 "scripts/**" = ["E", "W", "I"]
 "setup.py" = ["E", "W", "I"]
 # Keep backend selection immediately after the matplotlib import.
-"src/pilot_proxy/figure_style.py" = ["I"]

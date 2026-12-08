@@ -5,6 +5,10 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- Removed code nothing uses: the testbench CFAR and rank references (`cfar_reference`, `rank_reference`,
+  `rank_quadrature`, `binomial`, `docs/IDEAL_RANK_REFERENCES.md`), `figure_style` and `plot_style`, the GNU Radio
+  and SDR reference tools, `measure_fine_gain.py` and `extract_baseband_channels.py`, with their tests. Listed in
+  `tests/data/removed_paths.txt`.
 - Fixed-word policy values of the dissertation proposal (4df11bc): budget `BUDGET_YEARS = 5` (also the `B` of
   the bound, so `kappa >= 1/5`), widening `WIDTH_FACTOR = 1.15` and coupling level `COUPLING_LEVEL = Phi(3)`.
   The phase call is pass/fail only (`s <= floor / 0.886`): the mixed and coherent classes, the 0.7 boundary and

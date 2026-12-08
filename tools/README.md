@@ -6,10 +6,7 @@ Run each command with --help. Store new outputs separately from existing data.
   model pilot passband and null level) from the records of the archive study.
 - Detector validation: prepare_fine_validation_waveforms.py,
   run_fine_validation_campaign.py, reduce_fine_validation.py.
-- Estimator checks: validate_fine_detector.py, measure_fine_gain.py,
-  generate_settled_atsc.py.
-
-- Bundle workflow: extract_baseband_channels.py.
+- Estimator checks: validate_fine_detector.py, generate_settled_atsc.py.
 - Pathfinder runs: pathfinder_dtv_switch.py (mask and recording switches over REST),
   check_pathfinder_dtv_run.py (per-channel windows, gaps, missing blocks and masked percent, by hour too, from the recv files),
   combine_pathfinder_dtv_run.py (an acquisition's per-window recv files as one file per half and product, mask and stat by default),
@@ -26,7 +23,6 @@ Run each command with --help. Store new outputs separately from existing data.
   framing_audit.py (baseband framing of the weight ROM).
 - Fixed-point FFT: emit_fxfft_tables.py (twiddles as C literals), generate_fxfft_goldens.py (golden vectors),
   fxfft_report.py (quantization error against float64).
-- GNU Radio: generate_gnuradio_reference.py, plot_gnuradio_sdr_references.py, analyze_noise_signal_references.py.
 - Repository and examples: generate_doc_specs.py (TeX macros for the formal documents), make_code_only_cut.py (the
   tree without the CHIME-derived files), make_capture_replay_example.py (synthetic fixtures for
   rehearsals).

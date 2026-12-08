@@ -5,6 +5,17 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- Fine decision v3 only. Kernel core 6.0.0 removes `PilotProxy_Compute_FusedFineMask_U64`,
+  `PilotProxy_Compute_FusedFineMaskWithSupport_U64`, `PilotProxy_Compute_FusedFineMaskV2_U64`,
+  `PilotProxy_Compute_FusedFineMaskV2WithSupport_U64` and their `PilotProxy_Supports_FusedFineMask*` queries;
+  `FineStatV3`, `FusedFine`, `FinePowers`, `RowSums` and `pilotproxy_decision.h` are unchanged. The v1 and v2
+  decisions, `rank_scores.py`, `detectors/narrowband_marker/` and the bulk-mask helpers are removed.
+  `validate-runtime-weight-bundle`, the capture replay and score profiles refuse another `decision_version`;
+  `export-runtime-weight-bundle` and `make_capture_replay_example.py` have no decision-version option. Score
+  profile schema v2 has no search geometry. The synthetic validation campaign scores the v3 statistic, with the
+  802.22 point (Pfa 0.1, Pd 0.9) as its primary rule; its campaign, score, calibration, grid and report
+  schemas move to v2.
+
 - Removed code nothing uses: the testbench CFAR and rank references (`cfar_reference`, `rank_reference`,
   `rank_quadrature`, `binomial`, `docs/IDEAL_RANK_REFERENCES.md`), `figure_style` and `plot_style`, the GNU Radio
   and SDR reference tools, `measure_fine_gain.py` and `extract_baseband_channels.py`, with their tests. Listed in

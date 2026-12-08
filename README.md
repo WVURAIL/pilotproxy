@@ -60,7 +60,7 @@ print(kernel.specs.as_descriptive_dict())
 print(kernel.version.as_string())
 ```
 
-`PilotProxyKernel` binds the `PilotProxy_*` C API of detector core 4 in
+`PilotProxyKernel` binds the `PilotProxy_*` C API of detector core 6 in
 `libpilotproxy.so`. The library and its callers must be rebuilt together. The names
 of earlier cores are mapped in
 [the terminology reference](docs/TERMINOLOGY.md#native-names-before-core-4).
@@ -86,8 +86,8 @@ design document into `docs/out`; the committed copies are in `docs/pdf`.
 
 ## Scientific and compatibility boundaries
 
-Every decision reads the exact fixed-point fine spectrum. Kernel core 5.0.0
-removed the frame powers and the coarse ratio, which no decision used. The CHIME archive scans of record were made with an earlier
+The decision reads the exact fixed-point fine spectrum. The kernel forms no
+frame powers or coarse ratio. The CHIME archive scans of record were made with an earlier
 release; the tag `pre-purge-2026-11-23` holds the survey, scan and combine code.
 
 Each channel's word is fixed by the residual power the forecast tolerates, the

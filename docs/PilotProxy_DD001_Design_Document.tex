@@ -168,8 +168,8 @@ procedures for running the detector are in the PilotProxy-UG001 User Guide
         implemented and tested.
   \item No channel is qualified for masking. Every bundle in Kotekan is a
         detect-only commissioning bundle.
-  \item The design is fine decision v3 (core 5.0.0). Kotekan \code{develop}
-        runs v1, v2 and, since kotekan\#1924, v3 bundles. New bundles are v3.
+  \item The decision is fine decision v3 (core 6.0.0). Kotekan \code{develop}
+        runs v3 bundles since kotekan\#1924.
   \item Each DTV channel's word is fixed, computed from the instrument and
         the forecast, never from measured data. Calibrating words on
         data is future work.
@@ -187,7 +187,7 @@ procedures for running the detector are in the PilotProxy-UG001 User Guide
 \multicolumn{2}{|c|}{\bfseries Versions}\\ \hline
 Package & \ppPackageVersion \\ \hline
 Detector core & \ppKernelCoreVersion \\ \hline
-Fine decision & \code{fine_decision_v3}; v2 and v1 accepted for older bundles and Kotekan \code{develop} \\ \hline
+Fine decision & \code{fine_decision_v3} \\ \hline
 Product schema & per-pilot product v6 \\ \hline
 Detector contract & revision 2 \\ \hline
 \multicolumn{2}{|c|}{\bfseries Geometry}\\ \hline
@@ -255,12 +255,12 @@ the forecast alone (Section~\ref{ssec:fixed_word}).
 \hline
 \textbf{Component} & \textbf{Location} & \textbf{Role}\\ \hline
 \endhead
-CUDA core & \code{cuda/} in PilotProxy, vendored to \code{external/pilotproxy/} in Kotekan & Fixed-point matched filter, fine transform, and the fine statistic (v3) or mask (v1, v2). Compiled for one \(K\) per build. \\ \hline
+CUDA core & \code{cuda/} in PilotProxy, vendored to \code{external/pilotproxy/} in Kotekan & Fixed-point matched filter, fine transform, and the fine statistic. Compiled for one \(K\) per build. \\ \hline
 C API & \code{cuda/pilotproxy_detector.h}, \code{cuda/pilotproxy_decision.h} & The only interface to the core. Entry points are listed in Section~\ref{ssec:capi}. The header-only \code{pilotproxy_decision.h} holds the v3 keep test that consumers apply. \\ \hline
 CPU reference & \code{cuda/pilotproxy_reference.cpp}, \code{cuda/fxfft256_ref.c} & Integer CPU model of the kernel, used by the C tests. \\ \hline
 Python package & \code{src/pilot_proxy/} & Weight generation, bundle export and validation, the fixed words and their binding, the Python reference of the decision, archive processing, the synthetic testbench and the CLI \code{pilot-proxy}. \\ \hline
 Kotekan detector & \pathcode{lib/cuda/cudaPilotProxyDetector.cpp}, \pathcode{lib/cuda/cudaPilotProxyPacker.cu} & Loads the bundle, binds channels at the first frame, packs each block and calls the core. \\ \hline
-Kotekan mask stage & \code{lib/stages/DtvRfiMask.cpp} & Applies each v3 channel's word to the pair \([n_\text{peak},d_\rho]\) (kotekan\#1924), and folds the result, the v1 and v2 detector mask, invalid rank support and the permanent mask into the RFImask frame. \\ \hline
+Kotekan mask stage & \code{lib/stages/DtvRfiMask.cpp} & Applies each channel's word to the pair \([n_\text{peak},d_\rho]\) (kotekan\#1924), and folds the result and the permanent mask into the RFImask frame. \\ \hline
 Kotekan configs & \code{config/chord/dtv.j2}, \code{config/chime/dtv.j2} & Buffers, stages and output writers for each telescope. \\ \hline
 Runtime bundles & \code{config/chime/dtv_bundles/}, \code{config/chord/dtv_bundles/} in Kotekan & Immutable directories that hold the weights and the per-channel decision constants. \\ \hline
 \end{longtable}
@@ -274,8 +274,7 @@ edits. A change to the core is made in PilotProxy first and then re-vendored.
 \centering
 \input{figures/system_context.tikz}
 \caption{Mask path in Kotekan. The detector reads the voltage ring and writes
-the pair \([n_\text{peak},d_\rho]\) for each block (a
-rejection byte and rank support under v1 and v2). \code{DtvRfiMask} applies
+the pair \([n_\text{peak},d_\rho]\) for each block. \code{DtvRfiMask} applies
 the word to the pair and merges the result with the existing RFImask, and the visibility
 correlator and the sample-count consumer read the same combined mask. On the
 CHIME upgrade there is no \code{DtvRfiMask}, and the detector runs detect
@@ -492,10 +491,7 @@ fine powers is set by the integer weight norms:
 stored as \field{null_power_ratio}. Int4 rounding makes the norms unequal, and
 \(\mu_0\) ranges from \ppMuZeroMin\ to \ppMuZeroMax\ over the
 \ppWeightChannelCount\ channels of the shipped bank. A fixed word is set
-relative to the channel's own \(\mu_0\). Kernel cores before 5.0.0 also formed
-the frame powers \(P_n=\sum_b S[n,b]\), and the archive products masked with
-\(2P_t/(P_l+P_u)>\mu_0\). No deployed decision used them, and core 5.0.0
-removed them.
+relative to the channel's own \(\mu_0\).
 
 \subsection{Fine decision v3}
 \label{ssec:fine_decision}
@@ -508,7 +504,7 @@ frame and channel, the kernel publishes the pair
 \end{equation}
 where \(D_{(63)}\) is the value of zero-based rank 63 in the ascending values
 of \(D\) over the 128 even bins, zeros included. The rank is selected by
-counting, as in v1 and v2, so ties give a unique value. The kernel makes no
+counting, so ties give a unique value. The kernel makes no
 decision. The consumer keeps the frame when
 \begin{equation}
   n_\text{peak}\cdot2^{16}\le c\,d_\rho
@@ -521,13 +517,12 @@ to keep and 0 to flag, as Kotekan's RFI mask does, and \(-1\) when
 decision, and consumers reject the frame. A row the detector did not evaluate
 is \((0,2^{64}-1)\), which every word keeps.
 
-The peak takes all 256 fine bins, with no anchor, half-width or search
-window, so a line is found wherever it falls in the fine span, and the padded
+The peak takes all 256 fine bins, with no search window, so a line is found wherever it falls in the fine span, and the padded
 odd bins catch a pilot that falls between two independent bins. The median
 takes the even bins only. Under pad 2 the odd bins are interpolations of the
 even ones, so the even bins are the independent samples. The median ignores
 lines and pilot leakage into the references while fewer than half of the even
-bins carry them, so no bin is excluded and a v3 bundle holds no geometry,
+bins carry them, so no bin is excluded and a bundle holds no geometry,
 only words.
 
 The GPU entry is \code{PilotProxy_Compute_FineStatV3_U64}. The Python
@@ -542,25 +537,6 @@ Its value is derived from the instrument and the forecast
 (Section~\ref{ssec:fixed_word}). The
 threshold belongs to the consumer, because the backends tolerate different
 residuals (Section~\ref{sec:choices}).
-
-\subsubsection*{Fine decisions v1 and v2}
-
-Bundles of \code{fine_decision_v1} and \code{fine_decision_v2} stay valid,
-and Kotekan \code{develop} runs them (v2 since kotekan\#1914). Their bundle
-supplies, per channel, an anchor bin \(a\), a designated half-width \(h\), a
-256-bit bulk mask, a zero-based rank \(r\) and the word \(c\). The bulk is the
-set of bins in the bulk mask with \(D[b]>0\). If the bulk has \(r\) or fewer
-bins, the frame is invalid, and its mask is 0. Otherwise the kernel forms a
-mask bit in its epilogue. It is 1 if some designated bin
-\(b\in\{(a+k)\bmod256:|k|\le h\}\) has, under v1,
-\(F_2[b]=N[b]/D[b] > (c/2^{16})\,F_{2,r}\) with \(D[b]>0\), where \(F_{2,r}\)
-is the value of rank \(r\) in the ascending bulk \(F_2\) values, or, under
-v2, \(N[b]\cdot2^{16}>c\,D_r\), where \(D_r\) is the reference power of rank
-\(r\) over the bulk. Every comparison is a 128-bit or 192-bit integer cross
-product, and a frame at equality is kept. The bulk mask holds the independent
-bins. It excludes census-marked bins, the designated set, and a guard of
-\(\max(h,2)\) padded bins around the anchor, which the bundle validator
-enforces.
 
 \subsection{Null distribution}
 
@@ -640,11 +616,6 @@ frames, and it assumes the pilot traces the shelf. How many frames a channel
 keeps at its word, and at what observing cost, is measured on data, not
 derived here. Calibrating words on data is future work.
 
-The v1 and v2 bundles in Kotekan, and the CHORD Pathfinder's qualified
-bundle, were set by the calibration tools of earlier releases. This release
-cannot make them again. The validator still checks them, including the
-\code{null_quantile} of their provenance.
-
 %=====================================================================
 \section{Design Choices}
 \label{sec:choices}
@@ -680,7 +651,7 @@ implemented. It would need its own fixed-point bound, weight bank, contract and
 validation. \(K=512\) is not a candidate.}
 
 \subsection{The frame powers were removed}
-\choice{Kernel core 5.0.0 computes only the fine powers, and every decision
+\choice{The kernel core computes only the fine powers, and every decision
 reads them. The frame powers \(P_n=\sum_bS[n,b]\) of cores 3.0.0 to 4.2.1,
 the coarse ratio \(2P_t/(P_l+P_u)\) and its norm-corrected flag
 \(2P_t/(P_l+P_u)>\mu_0\) are gone. Detector contract revision~3 drops their
@@ -692,16 +663,13 @@ norm-corrected flag. The fine-validation testbench still sums the fine powers
 on the host to compare the fine statistic with the coarse ratio.}
 
 \subsection{The fine decision is the deployed decision}
-\choice{The deployed decision is the fine decision, and its design is v3 (Section~\ref{ssec:fine_decision}). The bundles shipped in Kotekan run v1. Kotekan \code{develop} runs v2 since kotekan\#1914, and v3 since kotekan\#1924. New bundles are v3.}
+\choice{The deployed decision is fine decision v3 (Section~\ref{ssec:fine_decision}). Kotekan \code{develop} runs it since kotekan\#1924.}
 {The receiver operating characteristic was measured on the archive. The
 coarse null bulk and the weak-signal bulk overlap almost completely, so each
 coarse operating point either discards about half the clean time or misses
 most weak-channel detections (Table~\ref{tab:roc}). The coherent window sum
 recovers up to \ppCoherentGainDb\,dB of deflection over the coarse reduction
-(\(10\log_{10}\sqrt{W}\) for \(W=128\)). On the same frames, the v1 fine
-decision reached \(P_d\approx0.99\) on all three channels at a measured
-\(P_\text{fa}\) of 0.091, with a \(\pm2\)-bin designated set and an
-uncalibrated multiplier.}
+(\(10\log_{10}\sqrt{W}\) for \(W=128\)).}
 {The null in Table~\ref{tab:roc} is a transmitter-off epoch inferred from the
 archive (the ch35 off state, \(n=66\)), not a verified signal-free population.
 A deployment false-alarm limit must come from a verified null of the band
@@ -727,54 +695,41 @@ revision at a survey epoch boundary.}
 \end{table}
 
 \subsection{A rank, not a location and scale}
-\choice{The reference is an order statistic: the median of the 128 even bins
-under v3, and a rank of the bulk under v1 and v2.}
+\choice{The reference is an order statistic: the median of the 128 even bins.}
 {It is exact and reproducible on every platform. Order statistics reject the
 measured 0.29\% bulk tail by construction, so no contamination fallback mode
 is needed. It can be rescored offline from the stored \code{fine_power_u64}
 terms.}
 {The reference rule sets the effective null law, so a word belongs to its
 decision version and weights. A word moved from another record must come with
-them, and under v1 and v2 also with its anchor, search and reference bins. The
-archive characterization used rank 62 (\(\rho=63\); 60 on channel 20 and 53 on
-channel 34) with its 125- or 126-bin bulk. That pair is an experimental
-profile of its own and is not a requirement of a runtime bundle
-(\code{docs/OPERATOR_HANDOFF.md}).}
+them.}
 
 \subsection{The peak over all bins and the median of the even bins}
-\choice{Under v3, \(n_\text{peak}\) takes all 256 fine bins, with no anchor,
-half-width or search window, and \(d_\rho\) is the median (zero-based rank 63)
-of the reference powers over the 128 even bins, zeros included. A v3 bundle
-carries no geometry, and the validator refuses \code{anchor_bin},
-\code{designated_half_width}, \code{cfar_rank}, \code{bulk_mask_words_hex} and
-\code{marker_guard_bins} on a v3 block.}
-{The anchored search of v1 and v2 had to be placed on the pilot and sized
-after the fact. On the reserved captures, a copy of the channel-32 pilot lay
-238\,Hz from nominal, outside the five-bin search of the archive
-characterization (\(h=2\)), and the frames that search kept carried the excess
-of the whole capture. The 65-bin search (\(h=32\)) that followed was adopted
-after those captures were inspected. A peak over every bin finds a line
+\choice{\(n_\text{peak}\) takes all 256 fine bins, with no search window, and
+\(d_\rho\) is the median (zero-based rank 63) of the reference powers over the
+128 even bins, zeros included. A bundle carries no geometry, only words.}
+{A search window would have to be placed on the pilot and sized for each
+channel. On the reserved captures, a copy of the channel-32 pilot lay
+238\,Hz from nominal. A peak over every bin finds a line
 wherever it falls in the fine span and needs no parameter set for each channel
 (dissertation, \code{chapters/detection.tex}). It takes the odd bins of the
 padded transform as well, so a pilot between two independent bins loses at most
-0.9\,dB, not the 3.9\,dB of the even bins alone; the padding gives this, in every
-version. The even bins are the independent samples of the
+0.9\,dB, not the 3.9\,dB of the even bins alone. The even bins are the independent samples of the
 padded transform, so their median is an order-statistic CFAR reference in the
 standard sense. It ignores lines, pilot leakage and stray bins while fewer
-than half of the even bins carry them, so no bulk mask, guard, census list or
+than half of the even bins carry them, so no bin list or
 bundle rank is needed.}
 {No independent data have tested the all-bin peak. The null score is a
 maximum over every bin, so the null word is higher than that of a narrow
 search. A frame whose median is zero, from lost packets or every input
-flagged, has no decision. The archive results of record used the anchored
-65-bin search, and the dissertation reruns them under v3.}
+flagged, has no decision.}
 
 \subsection{The detector publishes the pair, and the consumer applies the word}
-\choice{The v3 kernel writes \([n_\text{peak},d_\rho]\) per frame and channel
+\choice{The kernel writes \([n_\text{peak},d_\rho]\) per frame and channel
 and makes no decision. Each consumer applies its own Q16 word with
-\code{pilotproxy_v3_keep}. A v3 bundle carries one word per channel,
+\code{pilotproxy_v3_keep}. A bundle carries one word per channel,
 \code{cfar_multiplier_q16}, which Kotekan's \code{DtvRfiMask} applies
-(kotekan\#1924). A v3 bundle calibrated by an earlier release may also carry
+(kotekan\#1924). A bundle may also carry
 \code{power_limit_multiplier_q16}, which \code{DtvRfiMask} then applies in its
 place. The DTV relay
 (\code{WVURAIL/dtv-relay}) carries the pair to other backends, and its
@@ -809,22 +764,16 @@ fixed word. Calibrating words on data is future work.}
 \subsection{One fused kernel}
 \choice{\code{PilotProxy_Compute_FineStatV3_U64} goes from packed samples to
 the pair \([n_\text{peak},d_\rho]\) of each block in one launch, with one CUDA
-block per stream, and \code{PilotProxy_Compute_FusedFineMask_U64} and its v2
-forms go to one mask bit per block. The row sums stay in shared memory, and
-the fine transform runs in place. A last-block epilogue forms the pair or the
-decision. Its completion counter is folded into the mask element under v1 and
-v2 (fence, then atomic), and is a separate counter allocated at
-\code{PilotProxy_Create} under v3.}
+block per stream. The row sums stay in shared memory, and
+the fine transform runs in place. A last-block epilogue forms the pair. Its
+completion counter is allocated at \code{PilotProxy_Create}.}
 {The row sums never touch global memory in production. The butterflies of
 one stage write disjoint pairs, and every sum is an exact integer, so the
 result does not depend on the thread schedule. The governing rule is bit
 identity with the frozen reference and the golden vectors.}
 {The row sums are exposed only through an optional debug tap. On an A100 with
-core 2.3.0, the fused form took 0.769\,ms per 2048-stream block and the mask
-form 0.895\,ms, of which the epilogue was 0.127\,ms, against the 41.94\,ms
-cadence. On a laptop RTX 5000 Ada at 2048 inputs, the v3 entry takes 7\%
-less time than the v2 mask for one channel and 0.5\% less for 16 channels in
-one call. With core 4.2.0 on the same GPU, under WSL2 and with no correlator
+core 2.3.0, the fused form took 0.769\,ms per 2048-stream block against the
+41.94\,ms cadence. With core 4.2.0 on a laptop RTX 5000 Ada at 2048 inputs, under WSL2 and with no correlator
 load, the median time of the v3 entry was 0.40\,ms for one channel, 5.99\,ms
 for 16 channels called in sequence (the stage path) and 4.29\,ms for 16 in one
 batch call. Called in sequence once per frame for 30\,s, the 16 channels took
@@ -878,9 +827,7 @@ bundle, at a restart.}
 {A threshold that followed the data would rise with a stronger pilot and stop
 masking it, and the kept data would have no fixed definition.}
 {A change of the array that moves the null, such as a different set of
-summed inputs, needs new words and a restart. Under v1 and v2, so does a
-pilot that moves out of the designated bins or a new line in the reference
-bins.}
+summed inputs, needs new words and a restart.}
 
 \subsection{Channel 37 is the control}
 \choice{Channel 37 can be bound with \code{fine_calibration.status: control}.
@@ -1007,23 +954,16 @@ and a \code{fine_calibration} block:
 \textbf{Field} & \textbf{Meaning}\\ \hline
 \endhead
 \code{status} & \code{pending_campaign}, \code{calibrated}, or \code{control} (channel 37 only).\\ \hline
-\code{decision_version} & \code{fine_decision_v3}, which export writes. \code{fine_decision_v2} and \code{fine_decision_v1}, in earlier bundles, stay valid.\\ \hline
+\code{decision_version} & \code{fine_decision_v3}. The validator refuses any other version.\\ \hline
 \code{cfar_multiplier_q16} & The word, in \([1,2^{64}-1]\). For a bound fixed word, the word of the word table.\\ \hline
-\code{power_limit_multiplier_q16} & v3 only, optional, in bundles calibrated by an earlier release. A second word in \([1,2^{64}-1]\), which \code{DtvRfiMask} applies in place of \code{cfar_multiplier_q16}. Refused beside a \code{fixed_word} record.\\ \hline
-\code{provenance} & \code{epochs}, \code{source_product_sha256}, \code{null_quantile}, optional \code{note}, \code{summed_inputs}, \code{fixed_word} and \code{mask_qualification}. A pending block has empty lists and a null quantile. A fixed word has \code{null_quantile} \code{null}; a block calibrated by an earlier release has a quantile in \((0,1)\). \code{fixed_word} holds \code{schema} (\code{pilotproxy-fixed-word-binding-v3}), \code{words_sha256}, \code{table_sha256}, \code{word_q16}, which must equal \code{cfar_multiplier_q16}, \code{worst_case} and \code{over_budget_allowed}; a \code{-v2} record of the first three is still read. \code{mask_qualification} holds \code{test_report_sha256} and \code{reviewer}, and only a \code{calibrated} block may carry it. \code{bind-fixed-words --qualify} writes the SHA-256 of the detect-only run's report there.\\ \hline
-\multicolumn{2}{|l|}{\textit{v1 and v2 only. The validator refuses these fields on a v3 block.}}\\ \hline
-\code{anchor_bin} & Fine bin of the pilot, 0 to 255.\\ \hline
-\code{designated_half_width} & \(h\). Designated bins are \(a\pm h\) modulo 256.\\ \hline
-\code{bulk_mask_words_hex} & Four \code{0x}-prefixed uint64 words. Bin \(b\) is bit \(b\bmod64\) of word \(\lfloor b/64\rfloor\).\\ \hline
-\code{cfar_rank} & Zero-based rank, below the bulk population.\\ \hline
-\code{marker_guard_bins} & Optional extra guard around the designated set.\\ \hline
+\code{power_limit_multiplier_q16} & Optional. A second word in \([1,2^{64}-1]\), which \code{DtvRfiMask} applies in place of \code{cfar_multiplier_q16}. Refused beside a \code{fixed_word} record.\\ \hline
+\code{provenance} & \code{epochs}, \code{source_product_sha256}, \code{null_quantile}, optional \code{note}, \code{summed_inputs}, \code{fixed_word} and \code{mask_qualification}. A pending block has empty lists and a null quantile. A fixed word has \code{null_quantile} \code{null}; any other calibrated block has a quantile in \((0,1)\). \code{fixed_word} holds \code{schema} (\code{pilotproxy-fixed-word-binding-v3}), \code{words_sha256}, \code{table_sha256}, \code{word_q16}, which must equal \code{cfar_multiplier_q16}, \code{worst_case} and \code{over_budget_allowed}; a \code{-v2} record of the first three is still read. \code{mask_qualification} holds \code{test_report_sha256} and \code{reviewer}, and only a \code{calibrated} block may carry it. \code{bind-fixed-words --qualify} writes the SHA-256 of the detect-only run's report there.\\ \hline
 \end{longtable}
 
 The validator (\code{validate_runtime_weight_bundle} in
 \code{src/pilot_proxy/runtime_bundle.py}) checks the digests, the bindings and
-the ranges. On a v3 block it checks the words and refuses every geometry
-field. On a v1 or v2 block it checks that no designated or guard bin is set in
-the bulk mask. The Kotekan command repeats the digest, range and status checks
+the ranges. It checks the words and refuses a block of another decision
+version and any search-geometry field. The Kotekan command repeats the digest, range and status checks
 at startup.
 
 \notebox{The \code{fine_calibration} blocks of the installed bundles say \code{calibrated}
@@ -1031,9 +971,11 @@ at startup.
 means the values are filled in, so that Kotekan will bind the channel. It does
 not mean the channel is qualified for masking, which is the
 \code{mask_qualification} record, and no installed bundle has one. The provenance
-note of every row ends ``Detect-only, not a calibration.'' All four are
-\code{fine_decision_v1} bundles, made by the calibration tools of earlier
-releases, which this release no longer has. The Pathfinder words come from a
+note of every row ends ``Detect-only, not a calibration.'' The words were set
+by calibration tools that this release does not have. The two CHIME bundles and
+the two \code{pathfinder-commissioning} bundles are \code{fine_decision_v1}
+bundles, so the validator refuses them. \code{pathfinder-run1-day1-ef14658c}
+is a \code{fine_decision_v3} bundle and validates. The commissioning words come from a
 control channel on five spaced files of 2026-10-29. The
 \code{chime-hello-world} words were set by hand from the archive. The
 \code{chime-first} words are the white-noise word.}
@@ -1045,9 +987,10 @@ control channel on five spaced files of 2026-10-29. The
 \hline
 \textbf{Bundle} & \textbf{Channels} & \textbf{Use}\\ \hline
 \code{chime-hello-world-d1ed7815} & 29, 35 & First detect-only CHIME run.\\ \hline
-\code{chime-first-56005bb7} & 14--36, control 37 & Parameters only, for the first detect-only recording. Word 72260 (\(\eta\approx1.103\)) on every channel, the white-noise word over 2048 inputs, \(h=32\), rank 47. Added by kotekan\#1880.\\ \hline
+\code{chime-first-56005bb7} & 14--36, control 37 & Parameters only, for the first detect-only recording. Word 72260 (\(\eta\approx1.103\)) on every channel, the white-noise word over 2048 inputs. Added by kotekan\#1880.\\ \hline
 \code{pathfinder-commissioning-b8026807} & 18, 24, 29 & Pathfinder detect-only runs (kotekan\#1862).\\ \hline
 \code{pathfinder-commissioning-e2e90219} & 18, 24, 29, control 37 & The same words, and records channel 37 (kotekan\#1877). Named in \code{config/chord/dtv.j2} (kotekan\#1895, \#1919).\\ \hline
+\code{pathfinder-run1-day1-ef14658c} & 18, 24, 29, control 37 & \code{fine_decision_v3} words set from the night frames of the channel-37 control (kotekan\#1932).\\ \hline
 \end{tabularx}
 \caption{Bundles in Kotekan, from \code{config/chime/dtv_bundles/README.md}
 and \code{config/chord/dtv_bundles/README.md}. None qualifies a channel for
@@ -1065,15 +1008,13 @@ per block:
 \textbf{Output} & \textbf{Type and shape} & \textbf{Content}\\ \hline
 \endhead
 \code{dtv_stat} & uint64 \([1,F,2]\), always on (kotekan\#1924) & The v3 pair \([n_\text{peak},d_\rho]\). \((0,2^{64}-1)\) not evaluated, which every word keeps.\\ \hline
-\code{dtv_mask} & int8 \([1,F]\) & v1 and v2: 1 = reject. Zero on unbound frequencies, on the control and on v3 channels.\\ \hline
-\code{dtv_fine_support} & int32 \([1,F,2]\), optional & v1 and v2: \((\text{rank\_valid},n_\text{bulk})\): \((-1,-1)\) not evaluated, \((0,n)\) too few bulk bins, \((1,n)\) valid. \((-1,-1)\) on v3 channels.\\ \hline
+\code{dtv_mask} & int8 \([1,F]\) & Zero on every channel bound with a \code{fine_decision_v3} block. \code{DtvRfiMask} decides those channels from \code{dtv_stat}.\\ \hline
 \code{dtv_fine_powers} & uint64 \([1,R,3,256]\), optional & Fine powers of bound channel \(i\) in row \(i\). \code{coarse_freq} names the row, \(-1\) when unused.\\ \hline
 \end{longtable}
 
-The shipped templates wire \code{dtv_stat}, \code{dtv_mask} and, on CHORD,
-\code{dtv_fine_support} for \code{DtvRfiMask}. They no longer wire
-\code{dtv_fine_powers}, and no PilotProxy tool reads it. The detector has no
-\code{dtv_powers} output since core 5.0.0.
+The shipped templates wire \code{dtv_stat} and \code{dtv_mask} for
+\code{DtvRfiMask}. They do not wire \code{dtv_fine_powers}, and no PilotProxy
+tool reads it.
 With fixed words the live checks need only the pair and the visibilities.
 Capture replay runs recorded baseband through the kernel and the CPU reference
 and checks them bit for bit.
@@ -1085,17 +1026,14 @@ Its main config keys are \code{detector_window_samples},
 reference is \code{docs/sphinx/user/modules/pilotproxy.rst} in Kotekan.
 
 \code{DtvRfiMask} reads an RFImask frame (\code{uint1x8}
-\([\text{num\_times}/1024,F,128]\), 1 = keep), the detector mask and,
-optionally, the support rows. For each frequency it clears every time bit when
-the detector rejects, when rank support is invalid (v1 and v2), or when the frequency is
-in \code{permanent_mask_freq_ids}. With kotekan\#1924 it also reads
-\code{dtv_stat}, which a bundle with v3 channels requires. A v3 channel is
-rejected unless \code{pilotproxy_v3_keep} keeps it at the channel's
+\([\text{num\_times}/1024,F,128]\), 1 = keep) and \code{dtv_stat}
+(kotekan\#1924). For each frequency it clears every time bit when the channel
+is rejected or when the frequency is in \code{permanent_mask_freq_ids}. A
+channel is rejected unless \code{pilotproxy_v3_keep} keeps it at the channel's
 \code{power_limit_multiplier_q16}, or \code{cfar_multiplier_q16} when there is
-none, and a row with \(d_\rho=0\) is rejected. Its \code{dtv_mask} byte and
-support are not read. \code{require_fine_freq_ids} names
+none, and a row with \(d_\rho=0\) is rejected. \code{require_fine_freq_ids} names
 frequencies that must carry an evaluated decision. Any mismatch of time,
-frequency, upchannelization or support identity stops the run. It accepts
+frequency or upchannelization identity stops the run. It accepts
 8192- and 16384-sample blocks. It reads \code{pilot_profiles_path} for the
 qualification check above.
 
@@ -1107,7 +1045,7 @@ qualification check above.
 \endhead
 Archive products of record & Schema v5, detector contract v1: \code{chime_pilots_rebuild_20260829} (core 2.3.0) and the channel 37 control \code{ch37_control_491_20260924}. Never edited. Their readers were removed with threshold calibration (commit 9e4fe2e holds them).\\ \hline
 Detect-only run, CHIME & Raw files \code{dtv_mask}, and with kotekan\#1924 \code{dtv_stat}, 1024 frames per file.\\ \hline
-Detect-only run, Pathfinder & Files on the recv node under \code{/mnt/cs00/data/dtv/acq_<start time>/}, one per NUMA half and window of about 43\,s. A v3 run also records \code{dtv_stat}. Runs recorded before the templates dropped calibration mode, such as the 24-hour run of 24--25 November 2026, also hold \code{dtv_powers}, \code{dtv_fine_support} and \code{dtv_fine_powers}.\\ \hline
+Detect-only run, Pathfinder & Files on the recv node under \code{/mnt/cs00/data/dtv/acq_<start time>/}, one per NUMA half and window of about 43\,s. A run also records \code{dtv_stat}.\\ \hline
 Word table & JSON from \code{fixed-words}, schema \code{pilotproxy-fixed-word-v7}: per channel the word, \(\eta\), both tolerated shelves, the reference shelf, the mean and mean-square bounds and the bound that set the word, the detection probability at the tolerated shelf, the binding test and the policy values, with \code{inputs}, \code{worst_case} and the SHA-256 of each input file.\\ \hline
 \end{longtable}
 
@@ -1148,11 +1086,8 @@ transform stays in \code{int32}. With \(R=128K\), each fine power obeys
 \apicode{PilotProxy_Compute_RowSums_I32} & Exact int32 row sums, term-major, stream-major rows.\\ \hline
 \apicode{PilotProxy_Compute_FinePowers_U64} & Fine powers from a row-sum buffer. Handle-free.\\ \hline
 \apicode{PilotProxy_Compute_FusedFine_U64} & Packed samples to fine powers in one fused launch.\\ \hline
-\apicode{PilotProxy_Compute_FusedFineMask_U64} & Fused launch plus the fine decision v1 epilogue. One mask per block.\\ \hline
-\apicode{PilotProxy_Compute_FusedFineMaskWithSupport_U64} & As above, plus \code{rank_valid} and \code{n_bulk}. Used by Kotekan when the support buffer is bound.\\ \hline
-\apicode{PilotProxy_Compute_FusedFineMaskV2_U64}, \apicode{PilotProxy_Compute_FusedFineMaskV2WithSupport_U64} & The same launches with the fine decision v2 epilogue.\\ \hline
-\apicode{PilotProxy_Compute_FineStatV3_U64} & Fused launch plus the v3 epilogue: the pair \([n_\text{peak},d_\rho]\) per block in \code{d_stat_out}, no mask. It takes the arguments of \code{PilotProxy_Compute_FusedFine_U64}, with \code{d_stat_out} after \code{d_fine_power_out}.\\ \hline
-\apicode{pilotproxy_v3_keep} (\code{pilotproxy_decision.h}) & Header-only v3 keep test of the consumer: 1 keep, 0 flag, \(-1\) when \(d_\rho=0\).\\ \hline
+\apicode{PilotProxy_Compute_FineStatV3_U64} & Fused launch plus the epilogue: the pair \([n_\text{peak},d_\rho]\) per block in \code{d_stat_out}, no mask. It takes the arguments of \code{PilotProxy_Compute_FusedFine_U64}, with \code{d_stat_out} after \code{d_fine_power_out}.\\ \hline
+\apicode{pilotproxy_v3_keep} (\code{pilotproxy_decision.h}) & Header-only keep test of the consumer: 1 keep, 0 flag, \(-1\) when \(d_\rho=0\).\\ \hline
 \apicode{PilotProxy_Supports_*} & Run-time probes for each compute entry.\\ \hline
 \end{longtable}
 \normalsize
@@ -1178,12 +1113,13 @@ must match exactly.
 \textbf{Layer} & \textbf{Check}\\ \hline
 \endhead
 Fine transform & \code{src/pilot_proxy/fxfft.py} and golden vectors; C, Python and device parity (\code{tests/core/test_fxfft*.py}, \code{tests/kernel/test_fxfft256_gpu.py}).\\ \hline
-Decision arithmetic & \code{tests/core/test_fine_decision.py} against a \code{fractions.Fraction} oracle; 128- and 192-bit products fuzzed over 2 million trials against Python integers; 10000 boundary and random cases per GPU build (\code{tests/kernel/test_kernel_matrix_gpu.py}). v3: equality of the GPU pair with \code{fine_stat_v3} and agreement of \code{pilotproxy_v3_keep} with \code{fine_keep_v3} at every keep boundary (\code{tests/kernel/test_fine_stat_gpu.py}).\\ \hline
-Fused kernel & Threaded CPU emulation of the device code, one pthread per CUDA thread, bit-identical for noise, an injected pilot, a wrapped anchor, a degenerate bulk and an unbound tap. On the GPU: \code{tests/kernel/test_fused_fine_gpu.py} and \code{tests/kernel/test_fused_mask_gpu.py}, including last-block determinism over 20 repeats.\\ \hline
+Decision arithmetic & \code{tests/core/test_fine_decision_even_median.py} against a \code{fractions.Fraction} oracle. Equality of the GPU pair with \code{fine_stat_v3} and agreement of \code{pilotproxy_v3_keep} with \code{fine_keep_v3} at every keep boundary (\code{tests/kernel/test_fine_stat_gpu.py}).\\ \hline
+Fused kernel & Bit identity of the fused fine powers and the pair with the CPU reference (\code{make -C cuda test}). On the GPU: \code{tests/kernel/test_fused_fine_gpu.py} and \code{tests/kernel/test_fine_stat_gpu.py}.\\ \hline
 Kernel matrix & \(K\) = 64 and 128, scalar and DP4A, weight placements, 32/64/128 threads, restricted grids (\code{tests/kernel/test_kernel_matrix_gpu.py}).\\ \hline
 C ABI & \code{cuda/tests/} with the CPU reference (\code{make -C cuda test}).\\ \hline
 Bundles & \code{tests/core/test_runtime_bundle.py}, \code{tests/core/test_runtime_cli_workflows.py}; \code{validate-runtime-weight-bundle}.\\ \hline
 Fixed words & \code{tests/core/test_fixed_word.py}, \code{tests/core/test_fixed_word_bundle.py}: the word arithmetic and the binding.\\ \hline
+Synthetic validation & \code{tools/validate_fine_detector.py} on the testbench (\code{src/pilot_proxy/testbench/}). The response is \(n_\text{peak}/d_\rho\), and the fixed stage keeps a frame by the exact Q16 word of \code{fine_keep_word_v3}. The null is calibrated separately for each channel, stage and \(P_\text{fa}\). The primary point is the IEEE 802.22 sensing point for television signals, \(P_d=0.9\) at \(P_\text{fa}=0.1\), with detection targets 0.5 and 0.9 and diagnostics at \(P_\text{fa}\) 0.01 and 0.05. Each curve is compared with the coarse power ratio of the same frames, an energy detector over the frame. The false-alarm gate is one family of 46 tests (23 fine Q16, 23 coarse) with an upper cap at twice nominal.\\ \hline
 Placement & Synthesized pilot and reference tones over channels 14--36, Nyquist zone, edge and DC (\code{tests/core/test_chord_tone_injection.py}, \code{tests/core/test_atsc_channels.py}).\\ \hline
 Kotekan & \code{tests/test_pilotproxy_integration.py} against integer CPU references; \code{tests/test_dtv_rfi_mask.py} for visibilities and counts across ring wrap; \code{tests/boost/test_DtvRfiMask.cpp}; \code{tests/ci-scripts/pilotproxy/run_pilotproxy_tests.sh}; the production-geometry soak with 2048 inputs (\code{docs/sphinx/dev/dev_pilotproxy_chime.rst}).\\ \hline
 \end{longtable}
@@ -1253,7 +1189,7 @@ them (\code{CHIME_DERIVED.md}).
 \code{cuda/pilotproxy_reference.*}, \code{cuda/fxfft256_ref.c} & CPU reference.\\ \hline
 \code{src/pilot_proxy/kernel.py} & ctypes wrapper \code{PilotProxyKernel}.\\ \hline
 \code{src/pilot_proxy/fxfft.py} & Frozen fixed-point transform.\\ \hline
-\code{src/pilot_proxy/fine_decision.py} & Python reference of fine decisions v1, v2 and v3.\\ \hline
+\code{src/pilot_proxy/fine_decision.py} & Python reference of fine decision v3.\\ \hline
 \code{src/pilot_proxy/fine_reduction.py} & Float prototype of the fine reduction and the fine-bin geometry.\\ \hline
 \code{src/pilot_proxy/detector_weights.py}, \code{integration/weight_generation.py} & Weight banks and reference placement.\\ \hline
 \code{src/pilot_proxy/detector_contract.py} & Detector contract, \(\mu_0\), contract digest.\\ \hline
@@ -1262,7 +1198,6 @@ them (\code{CHIME_DERIVED.md}).
 \code{src/pilot_proxy/fixed_word_bundle.py} & \code{bind-fixed-words}.\\ \hline
 \code{src/pilot_proxy/run_files.py} & Readers of recorded run files, and their combination.\\ \hline
 \code{src/pilot_proxy/capture_replay.py} & \code{replay-fine-capture}.\\ \hline
-\pathcode{src/pilot_proxy/detectors/narrowband_marker/} & Archive anchors, scores and rescoring.\\ \hline
 \code{src/pilot_proxy/characterization/data/} & The packaged channel table that gives each channel's power scale.\\ \hline
 \code{src/pilot_proxy/chime/} & CHIME run-directory products, validation and plots; the archive scan of record is at the tag \code{pre-purge-2026-11-23}.\\ \hline
 \code{src/pilot_proxy/testbench/} & GNU Radio ATSC bench and synthetic validation.\\ \hline
@@ -1322,8 +1257,8 @@ only then the mask switched on.}
   \item \textbf{Drift of the faint DTV level.} A fixed word does not absorb a
         rise of the faint population. A guard against it is open.
   \item \textbf{Pathfinder.} No forecast applies, and its channels have no
-        fixed word. It keeps its existing qualified bundle, which this release
-        cannot make again.
+        fixed word. Its qualified bundle is not a \code{fine_decision_v3}
+        bundle, and the validator refuses it.
   \item \textbf{Independent test of the v3 search over all 256 bins} on a
         reserved campaign.
   \item \textbf{Response measurement.} The fixed word uses an assumed
@@ -1358,7 +1293,7 @@ kotekan\#1878, \#1895 & Merged. Pathfinder products on the recv node; installed 
 kotekan\#1880 & Merged. CHIME fine powers, bad feeds, calibration mode and the first CHIME bundle.\\ \hline
 kotekan\#1894, \#1896 & Merged. Only the mask sent outside calibration mode; per-run acquisition directory.\\ \hline
 kotekan\#1905, \#1906 & Merged through \#1914. Re-vendor of the core at \code{54ae410}; masking refused with a detect-only bundle; summed-input warning.\\ \hline
-kotekan\#1914 & Merged 2026-11-20. Fine decision v2 where the bundle names it; core vendored at \code{d34ae7d}.\\ \hline
+kotekan\#1914 & Merged 2026-11-20. Core vendored at \code{d34ae7d}.\\ \hline
 kotekan\#1915 & Merged 2026-11-20. \code{mask_control}: the control channel masked like a pilot. \#1919 removed its Pathfinder render variable \code{dtv_mask_control}, and \#1924 restores it for the detector and \code{DtvRfiMask}.\\ \hline
 kotekan\#1919 & Merged 2026-11-23. Pathfinder DTV values in \code{telescope.j2}; \code{dtv_enabled}; both switches off at start; the bundle path fixed in \code{dtv.j2}. Removes the Pathfinder render variables \code{dtv_runtime_bundle_dir}, \code{dtv_apply_mask}, \code{dtv_write_enabled} and \code{dtv_mask_control}; \#1924 restores the first and the last.\\ \hline
 kotekan\#1924 & Merged 2026-11-23. Fine decision v3: core 4.2.1, \code{dtv_stat} always written, and \code{DtvRfiMask} applying the words.\\ \hline

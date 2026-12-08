@@ -88,7 +88,7 @@
  * The locked detector uses two reference bins, one lower and one upper. With
  * three weight terms, each fine bin compares 2 * S_target[f] with
  * S_ref1[f] + S_ref2[f], where S_r[f] is the exact uint64 fxfft256 power
- * spectrum of term r. Kernel core 5.0.0 removed the frame powers.
+ * spectrum of term r. The kernel forms no frame powers.
  *
  * @section execution Execution Policy
  * Handles are device-affine. All device work for a handle (uploads, memsets,

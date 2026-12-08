@@ -8,13 +8,12 @@ to the equations below, and serialized names that differ are listed.
 | Fine power `S_r[f]` | Fixed-point FFT power summed over inputs | `fine_power_u64` |
 | Flat-noise normalization `mu_0` | Target/reference integer weight-norm ratio | `null_power_ratio_from_weight_norms` |
 | Fine ratio `T[f]` | `2 S_0[f] / (S_1[f] + S_2[f])` | Reconstructed from exact fine powers |
-| Detection score `w` | Maximum marker ratio divided by bulk order statistic | `scores.required_eta_q16_by_rank` and `fine_decision` |
-| Rank `rho` | One-based bulk order statistic (v1, v2) | `rho`; C ABI `cfar_rank` is zero-based |
-| Peak target `n_peak` | Largest `2 S_0[f]` over all 256 fine bins (v3) | `dtv_stat[..., 0]`, `FineStat.n_peak` |
-| Median reference `d_rho` | Median of `S_1[f] + S_2[f]` over the 128 even bins, rank 63 (v3) | `dtv_stat[..., 1]`, `FineStat.d_rho` |
+| Detection score `w` | `n_peak / d_rho`, the peak target over the median reference | `fine_keep_word_v3`, `fine_required_multiplier_q16` |
+| Peak target `n_peak` | Largest `2 S_0[f]` over all 256 fine bins | `dtv_stat[..., 0]`, `FineStat.n_peak` |
+| Median reference `d_rho` | Median of `S_1[f] + S_2[f]` over the 128 even bins, rank 63 | `dtv_stat[..., 1]`, `FineStat.d_rho` |
 | Threshold `eta` | Dimensionless limit on `w` | `eta_q16 / 65536` |
-| Fixed word | Word of a channel from the tolerance, the coupling and the detector geometry (v3) | `cfar_multiplier_q16`, `fixed_word.py` |
-| Power-limit word | Word of the removed power-limit test, read where an older v3 bundle carries it | `power_limit_multiplier_q16` |
+| Fixed word | Word of a channel from the tolerance, the coupling and the detector geometry | `cfar_multiplier_q16`, `fixed_word.py` |
+| Power-limit word | Second word a bundle may carry; where present, consumers apply it in place of `cfar_multiplier_q16` | `power_limit_multiplier_q16` |
 | Bias ratio `r` | `a abs(R_DV)` | `bias_over_sigma` |
 
 ## Power ratios and the F distribution
@@ -74,9 +73,9 @@ certified.
 | `deployed*` decision fields | Assigned conditional thresholds; not installed hardware |
 | `fine_score_z63` | Rank-63 fine score for the declared export geometry |
 
-Kernel core 5.0.0 removed the frame power `P_r = sum_f S_r[f]`, the frame
-ratio `F = 2 P_0 / (P_1 + P_2)`, its normalization `Q = F / mu_0` and the
-pilot excess `e = Q - 1`. Frozen records that carry them keep their schemas
+The kernel forms no frame power `P_r = sum_f S_r[f]`, frame ratio
+`F = 2 P_0 / (P_1 + P_2)`, normalization `Q = F / mu_0` or pilot excess
+`e = Q - 1`. Frozen records that carry them keep their schemas
 and meanings.
 
 In RFIsher, the fitted damping variance is denoted `s_NL`, and `sigma_nl`

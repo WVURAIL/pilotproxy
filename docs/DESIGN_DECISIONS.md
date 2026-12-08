@@ -18,12 +18,9 @@ reference norms unequal. By independent recomputation from the shipped
 manifest for ATSC channels 14 to 36, we find that `mu_0` ranges from
 0.9853298815 to 1.0111111111 instead of being exactly 1.
 
-Earlier releases also formed the frame powers `P_r = sum_f S_r[f]` and masked
-frames with a norm-corrected positive-excess rule on their ratio,
-`2 P_target / (P_ref_lower + P_ref_upper) > mu_0`. No deployed decision used
-them, and kernel core 5.0.0 removed the frame powers, the coarse ratio and that
-rule. Bundles exported before it still carry the rule's strings in a revision-2
-detector contract and are still read.
+The kernel forms no frame powers and no coarse ratio. The validator accepts a
+revision-2 detector contract, which carries the strings of a coarse ratio
+rule, and reads only its revision-3 fields.
 
 ## `K = 128` for CHIME and `K = 64` for CHORD
 
@@ -100,19 +97,15 @@ The `cudaPilotProxyDetector` stage of Kotekan (pull request 1677, in its
 code. A valid bundle shows only that the bundle is well formed, and
 commissioning follows [OPERATOR_HANDOFF.md](OPERATOR_HANDOFF.md).
 
-## The deployed decision is the fine designated-set CFAR in the kernel
-
-The archive products were made with the fine decision inactive. A band applies
-it only through a runtime bundle whose channels carry their words.
+## The decision is fine decision v3, formed in the kernel
 
 The fine front end replaces the logic after the dot product. Instead of
 squaring the dot product of each window and summing incoherently over all rows,
 the windows are integrated coherently by the padded window-axis FFT of each
 feed, and only the feed sum remains incoherent. For W = 128 windows, this
 recovers up to 10 log10(sqrt(W)) ~ 10.5 dB of deflection sensitivity over the
-coarse reduction, less a scalloping loss bounded at 3.92 dB at the fine-span
-edge. The any-bin CFAR test then turns the refined spectrum into a decision at
-the channel's word.
+coarse reduction. The test over every fine bin then turns the refined spectrum
+into a decision at the channel's word.
 
 The fine path was chosen on the measured receiver operating characteristic
 (ROC) curves. On the archive, the coarse null bulk and the weak-signal bulk
@@ -134,138 +127,77 @@ Here, the null is a transmitter-off epoch inferred from the archive (the ch35
 off state), and it is not a verified signal-free population. A false-alarm
 limit for deployment is not set from it.
 
-On the same frames, the fine designated set reaches Pd ~ 0.99 on all three
-channels at a measured Pfa of 0.091, with the crude +/-2-bin set and an
-uncalibrated CFAR multiplier. We find that the fine axis is the only one that is
-both more complete than any calibrated coarse point and cheaper in clean time
-than null_power_ratio.
+The statistic is formed as one solid kernel. `PilotProxy_Compute_FineStatV3_U64`
+takes the packed samples and the packed weights. One block is launched per
+stream. The exact int32 row sums of the stream are computed in shared memory
+and are never written to global memory. The frozen fxfft256 is then run in
+place with cooperative butterflies, whose writes in each stage are disjoint so
+that the bits do not depend on scheduling, and the exact fine powers of the
+feed sum are accumulated. A last-block epilogue forms the statistic over the
+finalized sums, with a completion counter per batch entry (threadfence, then
+atomic). The row sums are exposed only through an optional debug tap.
+`PilotProxy_Compute_FusedFine_U64` is the same launch without the statistic,
+and `PilotProxy_Compute_FinePowers_U64` is the staged fine-power entry. The
+epilogue is deterministic because it reads order-independent exact integer
+sums. The governing rule is bit identity with the frozen reference and the
+golden vectors.
 
-Thus, the mask is formed in the kernel, as one solid kernel.
-`PilotProxy_Compute_FusedFineMask_U64` takes the packed samples, the packed
-weights, and the per-channel bundle constants, and it emits one mask bit per
-aligned frame (1 = reject, and a zero reference forces 0). One block is
-launched per stream. The exact int32 row sums of the stream are computed in
-shared memory and are never written to global memory. The frozen fxfft256 is
-then run in place with cooperative butterflies, whose writes in each stage are
-disjoint so that the bits do not depend on scheduling, and the exact fine
-powers of the feed sum are accumulated. A last-block epilogue forms the
-designated-set decision over the finalized sums, with the completion counter
-folded into the mask element (threadfence, then atomic). The row sums are
-exposed only through an optional debug tap.
-`PilotProxy_Compute_FusedFine_U64` is the same launch without the decision, and
-`PilotProxy_Compute_FinePowers_U64` is the staged fine-power entry. The epilogue
-is deterministic because it reads order-independent exact integer sums. The
-governing rule is bit identity with the frozen reference and the golden
-vectors.
+With `num[b] = 2 S_t[b]` and `den[b] = S_l[b] + S_u[b]`, the statistic is the
+pair
 
-The decision arithmetic is frozen as fine decision v1. Its reference is
-`src/pilot_proxy/fine_decision.py`, gated by `tests/core/test_fine_decision.py`
-against a `fractions.Fraction` oracle. The decision is defined as follows:
+- `n_peak`, the largest `num[b]` over all 256 fine bins, and
+- `d_rho`, the `den[b]` of zero-based rank 63 over the 128 even fine bins,
+  zeros included.
 
-- `F2[b] = 2 S_t[b] / (S_l[b] + S_u[b])` is held as an exact rational.
-- The null bulk is the 256-bit mask of the bundle, built from the
-  pre-registered `independent_bin_mask` (independent bins with the guard and
-  census bins excluded), intersected with the live denominators.
-- The CFAR estimate is the bundle-specified rank of the ascending bulk F2
-  values (an order-statistic CFAR). The rank is selected by counting, so the
-  selected value is unique under ties, and any representative yields the same
-  decision.
-- The mask fires if and only if some designated bin (anchor +/- width, modulo
-  256, the window convention of the survey) exceeds `multiplier_q16 / 2^16`
-  times the rank value.
+Zero padding makes the odd bins interpolations of the even ones, so the even
+bins are the independent samples, and their median is an order-statistic CFAR
+reference in the standard sense. The median ignores lines, pilot leakage into
+the references and stray bins while fewer than half of the bins carry them, so
+no bin is excluded. There is no anchor or search width, so a line is found
+wherever it falls in the channel, and the padded bins cut the worst scalloping
+from 3.9 dB to 0.9 dB. A bundle block carries only its words.
 
-Comparisons are exact 128-bit and 192-bit integer cross products, fuzz-gated
-over 2 million trials against Python big integers. Degenerate denominators
-never fire, and a bulk no deeper than the rank forces mask 0.
-
-The CFAR uses a rank instead of a location and scale estimate, for the same
-reason that the FFT is fixed-point. Float medians and interpolated quantiles
-cannot be made bit-exact across numpy, nvcc, and compiler versions. The rank
-statistic, however, is exact and needs no contamination fallback mode, since
-order statistics reject the measured 0.29% bulk tail by construction. It can
-also be rescored offline from the exact `fine_power_u64` terms of the survey
-products (the target, lower-reference, and upper-reference uint64 per fine
-bin), because `F2[b] = 2 S_t[b] / (S_l[b] + S_u[b])` is reproduced from them
-exactly.
-
-The archive fixes the rank at the median of the intended bulk (`rho = 63`,
-zero-based `cfar_rank = 62`, and 60 and 53 on channels 20 and 34).
-The operating point (anchor, width, bulk mask, rank, and multiplier) is
-runtime-bundle data with provenance, held in the `fine_calibration` block. That
-block is exported as `pending_campaign`, and `bind-fixed-words` marks a bound
-channel `calibrated`. The bundle validator checks the block in both states. The arithmetic is code.
-
-The kernel is verified in two ways. First, a threaded CPU emulation of the
-extracted device code is run, with one pthread per CUDA thread and a real
-barrier for `__syncthreads`. Its mask, fine, and tap outputs are bit-identical
-to the Python reference chain for noise, an injected pilot, a wrapped anchor, a
-degenerate bulk, and an unbound tap, and they are stable over repeated
-concurrent runs. Second, the on-GPU gates `tests/kernel/test_fused_fine_gpu.py`
-and `tests/kernel/test_fused_mask_gpu.py` test reference bit-equality per
-frame, injection firing, the device-side degenerate rules, the production form
-with no tap, and last-block determinism over 20 repeats, and they report the
-cost of the epilogue.
-
-On an A100 with the core 2.3.0 build, the fused production form takes 0.769 ms
-per 2048-stream frame, a margin of 55 times against the 41.9 ms cadence. The
-mask form takes 0.895 ms, a margin of 47 times or about 2% of the frame
-cadence, and the decision epilogue adds 0.127 ms of this.
-
-## Fine decision v3 publishes the statistic, and each consumer decides
-
-Fine decision v3 (core 4.1, 4.2) keeps the arithmetic of v2 and changes three things.
-
-The reference `d_rho` is the median of the reference powers `S_l[b] + S_u[b]`
-over the 128 even fine bins, rank 63, with no bulk mask, guard, census list or
-bundle rank. Zero padding makes the odd bins interpolations of the even ones,
-so the even bins are the independent samples, and their median is an
-order-statistic CFAR reference in the standard sense. The median ignores lines,
-pilot leakage into the references and stray bins while fewer than half of the
-bins carry them, so no bin is excluded. Zero reference powers count, and a
-frame whose median is zero (lost packets or every input flagged) has no
-decision.
-
-The peak `n_peak` is the largest `2 S_t[b]` of all 256 fine bins (core 4.2).
-v3 has no anchor or search width, so a line is found wherever it falls in the
-channel, and the padded bins cut the worst scalloping from 3.9 dB to 0.9 dB. A
-v3 bundle block carries only its words.
-
-The kernel writes the pair `[n_peak, d_rho]` in place of a mask. Each consumer applies its own Q16
+The kernel writes the pair `[n_peak, d_rho]`. Each consumer applies its own Q16
 word with `pilotproxy_v3_keep` in `cuda/pilotproxy_decision.h`: it keeps when
 `n_peak * 2^16 <= word * d_rho`, formed exactly in 128 bits, and returns 1 to
-keep and 0 to flag, as Kotekan's RFI mask does. `fine_keep_v3` is its Python
-counterpart. The GPU pair and this test agree with the Python reference at
-every keep boundary (`tests/kernel/test_fine_stat_gpu.py`).
+keep and 0 to flag, as Kotekan's RFI mask does. A frame with `d_rho = 0` (lost
+packets or every input flagged) has no decision. `fine_keep_v3` in
+`src/pilot_proxy/fine_decision.py` is the Python counterpart, checked against a
+`fractions.Fraction` oracle (`tests/core/test_fine_decision_even_median.py`).
+The GPU pair agrees with the Python reference at every keep boundary
+(`tests/kernel/test_fine_stat_gpu.py`).
+
+The statistic uses ranks and exact integers instead of a location and scale
+estimate, for the same reason that the FFT is fixed-point. Float medians and
+interpolated quantiles cannot be made bit-exact across numpy, nvcc, and
+compiler versions. The rank statistic is exact and needs no contamination
+fallback mode.
 
 The threshold belongs to the consumer because the backends tolerate different
 residuals. N2 needs the strict word that the BAO forecast sets, and the FRB and
-baseband backends would lose good data at it. A v3 bundle carries the word
-`cfar_multiplier_q16`. Kotekan's `DtvRfiMask` applies it, or
-`power_limit_multiplier_q16` where an older bundle carries one. A backend can
-set its own word from its own residual analysis.
+baseband backends would lose good data at it. A bundle carries the word
+`cfar_multiplier_q16`, and may also carry `power_limit_multiplier_q16`.
+Kotekan's `DtvRfiMask` applies `power_limit_multiplier_q16` where a row carries
+it, and `cfar_multiplier_q16` otherwise. A backend can set its own word from
+its own residual analysis. A bundle row must carry `decision_version`
+`fine_decision_v3`, and the bundle validator refuses any other version.
 
-On an RTX 5000 Ada at 2048 inputs, the v3 entry, searching every bin, takes 7%
-less time than the v2 mask for one channel and 0.5% less for 16 channels in one
-call. With core 4.2.0 on that laptop GPU (WSL2, no correlator load), the v3 entry took
-0.40 ms for one channel, 5.99 ms for 16 in sequence and 4.29 ms for 16 in one call,
-against the 41.94 ms frame (`docs/evidence/v3_timing_laptop_2026-11-21`). The
-deployment GPUs are not yet timed under v3. Core 4.2.1 drops the single-channel row-sum
-kernel, so one channel runs the batched kernel at batch 1. Its output is unchanged, and
-on the same GPU its times are within the run-to-run spread of 4.2.0: over four idle runs
-of each, 0.41 against 0.40 ms for one channel, 6.11 against 6.04 ms for 16 in sequence
-and 4.58 against 4.48 ms for 16 in one call, a path this change does not touch.
+With core 4.2.0 on an RTX 5000 Ada laptop GPU at 2048 inputs (WSL2, no
+correlator load), the entry took 0.40 ms for one channel, 5.99 ms for 16 in
+sequence and 4.29 ms for 16 in one call, against the 41.94 ms frame
+(`docs/evidence/v3_timing_laptop_2026-11-21`). One channel runs the batched
+kernel at batch 1. Over four idle runs on the same GPU, a build with this path
+took 0.41 ms for one channel, 6.11 ms for 16 in sequence and 4.58 ms for 16 in
+one call. The deployment GPUs are not yet timed.
 
 ## The word is fixed from the instrument and the forecast
 
 Each channel's word is computed from the checked power limit of the BAO
 forecast, the coupling, the pilot passband factor of the channelizer model,
 the null level of the weights and the detector geometry (`fixed_word.py`,
-[FIXED_WORD.md](FIXED_WORD.md)). No word is set from measured data or captures. `bind-fixed-words` binds the words into a bundle. This replaces the
-earlier words calibrated on recorded data and the earlier control-scaled
-thresholds. Setting a word from data recorded on the telescope is future work.
+[FIXED_WORD.md](FIXED_WORD.md)). No word is set from measured data or captures. `bind-fixed-words` binds the words into a bundle. Setting a word from data recorded on the telescope is future work.
 
-The outcome at these words was read on the CHIME archive by a check that has
-since been removed (pilotproxy 63e2e27). On the whole era 8 channels passed
+The outcome at these words was read on the CHIME archive (pilotproxy 63e2e27). On the whole era 8 channels passed
 within a 10-year budget, and 6 (16, 19, 21, 23, 25 and 32) at the 84% coupling
 bound. None passed on the last 12 months, because the faint DTV level rose. A
 fixed word bounds the pilot of each kept frame, not the mean of the kept
@@ -285,46 +217,20 @@ the hash at each candidate checkout.
 
 ## The stored fine surface is the exact integer terms
 
-Products record the fine axis as `fine_power_u64`, a uint64 array of shape
-`(N, 3, fine_num_bins)` with the target, lower-reference, and upper-reference
-terms per fine bin, together with the fine-decision contract scalars
-(`fine_status`, `fine_num_bins`, `fine_pad_factor`, `fine_guard_fine_bins`,
-`fine_p_fa`, `fine_designated_bins`, `fine_census_excluded_bins`,
-`decision_contract_json`). Every quantity derived from those terms is
+Archive products record the fine axis as `fine_power_u64`, a uint64 array of
+shape `(N, 3, fine_num_bins)` with the target, lower-reference, and
+upper-reference terms per fine bin. Every quantity derived from those terms is
 recomputed in post-processing and is never written. These are the float ratio,
 the CFAR location, scale, threshold, and mode, the null-bulk exceedance
 fraction, and the ragged exceedance list. Products that violate the public
 contract are unsupported and must be regenerated from authoritative inputs.
 
-## The frame powers were removed
+## No frame powers
 
-Kernel cores 3.0.0 to 4.2.1 formed each frame power as `P_r = sum_f S_r[f]`,
-the all-bin sum of the fine spectrum, and wrote them beside every decision.
-Only the coarse ratio and the archive products read them, and no deployed
-decision did. Kernel core 5.0.0 removed them from every entry point, and
-Kotekan no longer allocates or records `dtv_powers`. Capture replay compares
-the recorded masks and `dtv_stat` instead. The fine-validation testbench still
-sums the fine powers on the host to compare the fine statistic with the coarse
-ratio.
-
-## The v1 and v2 search is 65 bins
-
-The fine decision v1 and v2 bundles installed in Kotekan carry a designated
-half-width of 32, which gives 65 designated bins (±381 Hz about the anchor).
-On 2026-11-22 all installed bundles are v1. PilotProxy no longer writes v1 or
-v2 words. Fine
-decision v3 searches all 256 fine bins (see "Fine decision v3
-publishes the statistic, and each consumer decides" above). The ±2-bin set
-quoted above, and `FINE_CALIBRATION_DEFAULT_HALF_WIDTH = 2` in
-`runtime_bundle.py`, belong to the archive characterization and to the
-placeholder block of an uncalibrated export.
-
-On the reserved captures of 19 September 2026, a copy of the channel 32 pilot
-lay 238 Hz from nominal, outside the five-bin search, and the frames that search
-kept carried the excess of the whole capture. The 65-bin search was adopted
-after those captures were inspected, so no independent data have tested it.
-Each added designated bin raises the largest ratio under noise, so the wider
-search costs some detection. The dissertation gives the cost per channel.
+The kernel writes no frame power `P_r = sum_f S_r[f]`, and Kotekan records no
+`dtv_powers`. Capture replay compares the recorded masks and `dtv_stat`. The
+fine-validation testbench sums the fine powers on the host to compare the fine
+statistic with the coarse ratio.
 
 ## Deferred work
 

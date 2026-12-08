@@ -19,8 +19,8 @@
  *      to 256 bins)
  *   3. Fine powers:          S_r[f] = sum_s |X_{s,r}[f]|^2          (exact uint64)
  *
- * Every decision reads only S_r[f]. Kernel core 5.0.0 removed the frame
- * powers P_r = sum_f S_r[f], which no decision used.
+ * The decision reads only S_r[f]. The kernel forms no frame powers
+ * P_r = sum_f S_r[f].
  *
  * @section optimization Optimization Strategy
  *

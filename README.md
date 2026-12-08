@@ -12,6 +12,7 @@ Design and prototype of the relay that carries the DTV pilot statistic of each f
 | `relay/preflight.py` | Check of the bundle, the frequency lists and the parameters before a run |
 | `relay/test_relay.py` | Four pipelines and the brokers on loopback UDP at the real frame rate |
 | `relay/test_bench.py` | The same pipelines and broker on a simulated network and frame clock, one test per guide rule and Section 7 case |
+| `relay/rehearsal.py` | Brokers and pipelines in separate processes at the real frame rate, with injected faults; `python3 -m relay.rehearsal --list` |
 
 The tests need only pytest, and the relay itself the standard library:
 

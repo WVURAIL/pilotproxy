@@ -50,6 +50,53 @@ def test_load_n2_reads_both_layouts(tmp_path):
         assert n2[freqs[0]]["power"].tolist() == [2.0, 3.0]
 
 
+def chime_counts(seed=9, F=3, T=6):
+    """Random counts on CHIME's 240-frame bins, fractions both sides of 1/2; frame 2 of freq 1 not added."""
+    rng = np.random.default_rng(seed)
+    length = 240 * N_CH
+    valid = rng.integers(0, length + 1, (F, T))
+    valid[0, :2] = [length, 0]
+    rfi = rng.integers(0, length - valid + 1)
+    added = np.ones((F, T), bool)
+    added[1, 2] = False
+    start = SEQ0 // N_PF * N_CH + length * np.arange(T)
+    return [614, 613, 491], start, length, valid, rfi, 1 + rng.random((F, T)), added
+
+
+@pytest.mark.parametrize("fmt", ["archive", "archive-stacked", "raw"])
+def test_load_n2_reads_chime_s_archive_and_raw_files(tmp_path, fmt):
+    freqs, start, length, valid, rfi, power, added = chime_counts()
+    if fmt == "raw":
+        syn.write_chime_raw(tmp_path / "vis", freqs, start, length, valid, rfi, power, added)
+        paths = [str(tmp_path / "vis.*")]
+    else:
+        syn.write_chime_archive(tmp_path / "a.h5", freqs, start[:4], length, valid[:, :4], rfi[:, :4], power[:, :4],
+                                added[:, :4], stack=fmt.endswith("stacked"))
+        syn.write_chime_archive(tmp_path / "b.h5", freqs, start[4:], length, valid[:, 4:], rfi[:, 4:], power[:, 4:],
+                                added[:, 4:], stack=fmt.endswith("stacked"))
+        paths = [str(tmp_path / "*.h5")]
+    assert {rec.n2_format(p) for p in rec.expand(paths)} == {fmt.split("-")[0]}
+    n2 = rec.load_n2(paths, CH, power=True)
+    for f, k in enumerate(freqs):
+        a, keep = n2[k], added[f]
+        assert a["start"].tolist() == start[keep].tolist() and (a["length"] == length).all()
+        assert a["valid"].tolist() == valid[f][keep].tolist()  # exact through the float32 fractions
+        assert a["rfi_only"].tolist() == rfi[f][keep].tolist()
+        assert a["pl_dtv"].tolist() == (length - valid[f] - rfi[f])[keep].tolist()
+        assert np.isnan(a["dtv"]).all() and np.isnan(a["pl"]).all() and np.isnan(a["enabled"]).all()
+        assert np.allclose(a["power"], power[f][keep])
+    frame0, seq_ns = rec.n2_timebase(paths)
+    assert seq_ns == syn.SEQ_NS and abs(frame0 - syn.FRAME0_NS) < (1 if fmt == "raw" else 500)
+
+
+def test_archive_sample_length_is_the_step_of_fpga_count():
+    assert rec.archive_sample_ticks([0, 3 * N_CH, 9 * N_CH], N_CH) == 3 * N_CH  # a sample missing
+    with pytest.raises(ValueError):
+        rec.archive_sample_ticks([0, 3 * N_CH, 7 * N_CH], N_CH)  # bins of different lengths
+    with pytest.raises(ValueError):
+        rec.archive_sample_ticks([0], N_CH)
+
+
 # ---------------------------------------------------------------- P1b
 
 PF_BUNDLE = syn.bundle({18: 2531, 29: 2869}, control=3115)
@@ -204,9 +251,13 @@ def test_shadow_fails(tmp_path, kw, failed):
 CH_BUNDLE = syn.bundle({29: 614}, control=491)
 
 
-def c4_run(tmp_path, removed=True, bins=12, per_bin=40, file_state=True, schedule=None, extra_dtv=None):
+def c4_run(tmp_path, removed=True, bins=12, per_bin=40, file_state=True, schedule=None, extra_dtv=None, fmt="n2",
+           gated=True, tool=mask_onoff):
     """Channel 29 and the control on CHIME; N2 bins alternate mask off and on. schedule: a function of the bin
-    starts giving the schedule rows, written to a CSV; file_state False leaves frac_dtv_mask_enabled out."""
+    starts giving the schedule rows, written to a CSV; file_state False leaves frac_dtv_mask_enabled out. fmt: n2
+    (hdf5N2Write), archive or raw (CHIME's VisTranspose and VisWriter files, which keep no DTV counts). gated False
+    writes no DTV skips."""
+    tmp_path.mkdir(parents=True, exist_ok=True)
     n = bins * per_bin
     seq = SEQ0 // N_PF * N_CH + N_CH * np.arange(n)
     stat = syn.pairs(n, 7, keep_share=0.6)
@@ -225,7 +276,7 @@ def c4_run(tmp_path, removed=True, bins=12, per_bin=40, file_state=True, schedul
             frames = ~skip[use] if on[b] and removed else np.ones(per_bin, bool)
             p[b] = 10.0 * (1 + rng.normal(0, 1e-4)) + (40.0 * x[use][frames].mean() if k == 614 else 0)
         power.append(p)
-        dtv.append(skip.reshape(bins, -1).sum(axis=1) * N_CH * on)
+        dtv.append(skip.reshape(bins, -1).sum(axis=1) * N_CH * on * gated)
     control = [k for k in range(470, 500) if 37 in msg.bin_channels(CH, k) and k not in channel]
     power += [np.full(bins, 10.0)] * len(control)
     dtv += [np.zeros(bins, np.int64)] * len(control)
@@ -233,14 +284,24 @@ def c4_run(tmp_path, removed=True, bins=12, per_bin=40, file_state=True, schedul
     start = seq[0] + N_CH * per_bin * np.arange(bins)
     if extra_dtv is not None:
         dtv[freqs.index(614)][extra_dtv] += 2 * N_CH
-    syn.write_n2(tmp_path / "n2.h5", CH, freqs, start, [per_bin * N_CH] * bins, dtv,
-                 np.tile(on, (len(freqs), 1)) if file_state else None, power=power)
+    n2 = str(tmp_path / "n2.h5")
+    if fmt == "n2":
+        syn.write_n2(n2, CH, freqs, start, [per_bin * N_CH] * bins, dtv,
+                     np.tile(on, (len(freqs), 1)) if file_state else None, power=power)
+    else:
+        valid = per_bin * N_CH - np.array(dtv)
+        if fmt == "archive":
+            syn.write_chime_archive(n2, freqs, start, per_bin * N_CH, valid, np.zeros_like(valid), power)
+        else:
+            n2 = str(tmp_path / "n2.*")  # the .meta and the .data
+            syn.write_chime_raw(tmp_path / "n2", freqs, start, per_bin * N_CH, valid, np.zeros_like(valid), power)
     path = None
     if schedule is not None:
         path = tmp_path / "schedule.csv"
         syn.write_schedule(path, schedule(start))
-    return mask_onoff.run(CH, CH_BUNDLE, [str(tmp_path / "stat.npz")], [str(tmp_path / "n2.h5")], out_dir=tmp_path,
-                          schedule_path=path)
+    if tool is gate_check:
+        return gate_check.run(CH, CH_BUNDLE, [str(tmp_path / "stat.npz")], [n2], schedule_path=path)
+    return mask_onoff.run(CH, CH_BUNDLE, [str(tmp_path / "stat.npz")], [n2], out_dir=tmp_path, schedule_path=path)
 
 
 def c4_schedule(start, on=None):
@@ -367,3 +428,38 @@ def test_metrics_follow_the_schedule():
     assert not metric_run(lambda s: 110 <= s <= 200 or s == 250)[1]["metrics: no DTV skips while the schedule has "
                                                                      "the mask off"]
     assert not metric_run(lambda s: False)[1]["metrics: DTV skips in every mask-on period of the schedule"]
+
+
+# ---------------------------------------------------------------- C4 and P1b on CHIME's archive and raw files
+
+@pytest.mark.parametrize("fmt", ["archive", "raw"])
+def test_c4_on_chime_files_runs_row_5_and_skips_row_4(tmp_path, fmt):
+    r = c4_run(tmp_path, file_state=False, schedule=c4_schedule, fmt=fmt)
+    ch = r["channels"]["29"]
+    assert ch["row4_pass"] is None and ch["row5"]["agrees"] and ch["row5"]["far_below"], ch["row5"]
+    assert r["checks"] == {"row 5 passes on every channel": True}
+    assert set(r["skipped"]) == {"row 4", "no DTV skips where the schedule has the mask off"}
+    x = ch["row4"]["614"]
+    assert x["on"]["bins"] == 0 and x["unchecked"] == 12 and x["lost_below_flagged"] == 0
+    assert mask_onoff.main(["--bundle", str(write_ch_bundle(tmp_path)), "--stat", str(tmp_path / "stat.npz"), "--n2",
+                            str(tmp_path / ("n2.h5" if fmt == "archive" else "n2.meta")),
+                            "--schedule", str(tmp_path / "schedule.csv")]) == 0
+    r = c4_run(tmp_path / "stays", removed=False, file_state=False, schedule=c4_schedule, fmt=fmt)
+    assert r["checks"] == {"row 5 passes on every channel": False}
+
+
+def write_ch_bundle(tmp_path):
+    syn.write_bundle(tmp_path / "b.json", CH_BUNDLE)
+    return tmp_path / "b.json"
+
+
+def test_c4_on_chime_files_counts_mask_on_bins_short_of_the_flagged_pairs(tmp_path):
+    r = c4_run(tmp_path, file_state=False, schedule=c4_schedule, fmt="archive", gated=False)
+    assert r["channels"]["29"]["row4"]["614"]["lost_below_flagged"] == 6  # every mask-on bin
+
+
+def test_gate_check_on_chime_files_reports_its_checks_skipped(tmp_path):
+    r = c4_run(tmp_path, file_state=False, schedule=c4_schedule, fmt="archive", tool=gate_check)
+    p = r["pilots"]["614"]
+    assert r["checks"] == {} and len(r["skipped"]) == 3
+    assert p["unchecked"] == 12 and p["lost_below_flagged"] == 0 and p["on"]["bins"] == 0

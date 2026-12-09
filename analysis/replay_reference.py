@@ -199,6 +199,8 @@ def check_n2(instrument: int, ref_dir: Path, n2_paths) -> dict:
         for t, s in enumerate(a["start"].tolist()):
             if (k, s) not in expected:
                 continue
+            if not np.isfinite(a["dtv"][t]):
+                raise ValueError("the replay's N2 files do not record the DTV-skipped ticks (CHIME archive or raw?)")
             compared += 1
             if not rec.tick_check("on", int(a["dtv"][t]), expected[(k, s)], int(a["pl"][t]), False):
                 failed.append(dict(freq_id=k, start=s, expected_ticks=expected[(k, s)], dtv_ticks=int(a["dtv"][t])))

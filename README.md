@@ -16,7 +16,7 @@ Design and prototype of the relay that carries one keep bit per frame from the p
 | `bench/` | One-way latency of the packet on one host, in C and in Python |
 | `analysis/` | Analysis of the test runs, with the input formats in `analysis/records.py`: `gate_check` (P1b), `shadow` (P2, C3), `replay_reference` (P3), `mask_onoff` (C4) |
 
-The relay needs only the standard library, and the tests need pytest. The analysis tools need numpy and h5py (and pilotproxy to read dtv_stat HDF5 files, matplotlib for figures):
+The relay needs only the standard library, and the tests need pytest. The analysis tools need numpy and h5py (and pilotproxy to read dtv_stat HDF5 files, msgpack for CHIME's raw vis files, matplotlib for figures):
 
 ```bash
 python3 -m pytest relay analysis -q -s

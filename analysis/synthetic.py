@@ -98,3 +98,109 @@ def write_schedule(path, rows):
         f.write("valid_at_time_ns,enabled,posted_time_ns\n")
         for r in rows:
             f.write(f"{r[0]},{str(bool(r[1])).lower()},{r[2] if len(r) > 2 else ''}\n")
+
+
+def _kotekan_fracs(length, valid, rfi):
+    """VisTranspose's flags/frac_lost and flags/frac_rfi, with its float32 arithmetic."""
+    L = np.asarray(length, np.float32)
+    q = np.asarray(valid, np.float32) / L
+    return (1.0 - q.astype(np.float64)).astype(np.float32), np.asarray(rfi, np.float32) / L
+
+
+def _chime_axes(freqs, power, n_input=2):
+    prod = [(a, b) for a in range(n_input) for b in range(a, n_input)]
+    vis = np.zeros((len(freqs), len(prod), np.shape(power)[1]), np.complex64)
+    for j, (a, b) in enumerate(prod):
+        vis[:, j] = power if a == b else 0.1
+    return prod, vis
+
+
+def write_chime_archive(path, freqs, start, length, valid, rfi, power=None, added=None, stack=False):
+    """A VisTranspose archive file (visFileArchive, archive_version 3.1.0) of CHIME's N2 product: freqs [F], start
+    and length [T] (length is not written), valid, rfi, power and added [F, T]. ctime is on the synthetic time base.
+    stack writes the products as an identity stack."""
+    import h5py
+
+    F, T = len(freqs), len(start)
+    valid, rfi = np.asarray(valid, np.int64), np.asarray(rfi, np.int64)
+    power = np.ones((F, T)) if power is None else np.asarray(power, np.float64)
+    added = np.ones((F, T), bool) if added is None else np.asarray(added, bool)
+    lost, frac_rfi = _kotekan_fracs(np.broadcast_to(length, (F, T)), valid, rfi)
+    lost[~added], frac_rfi[~added] = 1.0, 0.0
+    prod, vis = _chime_axes(freqs, power)
+    with h5py.File(path, "w") as h:
+        for k, v in dict(archive_version="3.1.0", instrument_name="chime", weight_type="inverse_var").items():
+            h.attrs[k] = v
+        fdt = np.dtype([("centre", "f8"), ("width", "f8")])
+        h["index_map/freq"] = np.array([(centre(msg.CHIME_UPGRADE, k), 0.390625) for k in freqs], fdt)
+        h["index_map/input"] = np.array([(i, b"FCC%06d" % i) for i in range(2)],
+                                        np.dtype([("chan_id", "u2"), ("correlator_input", "S32")]))
+        h["index_map/prod"] = np.array(prod, np.dtype([("input_a", "u2"), ("input_b", "u2")]))
+        h["index_map/time"] = np.array([(s, (FRAME0_NS + int(s) * SEQ_NS) / 1e9) for s in start],
+                                       np.dtype([("fpga_count", "u8"), ("ctime", "f8")]))
+        if stack:
+            h["index_map/stack"] = np.array([(j, False) for j in range(len(prod))],
+                                            np.dtype([("prod", "u4"), ("conjugate", "u1")]))
+            h["reverse_map/stack"] = np.array([(j, False) for j in range(len(prod))],
+                                              np.dtype([("stack", "u4"), ("conjugate", "u1")]))
+        vis[~added[:, None, :].repeat(len(prod), axis=1)] = 0
+        h["vis"] = vis
+        h["flags/vis_weight"] = np.ones(vis.shape, np.float32)
+        h["flags/inputs"] = np.ones((2, T), np.float32)
+        h["gain"] = np.ones((F, 2, T), np.complex64)
+        h["flags/frac_lost"] = lost
+        h["flags/frac_rfi"] = frac_rfi
+        ids = np.where(added, b"%032x" % 0xd0d0, b"0" * 32)
+        h.create_dataset("flags/dataset_id", data=ids.astype("S33"))
+
+
+def _align(offset, size):
+    return offset + (size - offset % size) % size
+
+
+def write_chime_raw(stem, freqs, start, length, valid, rfi, power=None, added=None):
+    """A VisWriter raw file (visFileRaw), stem.meta and stem.data, with the arguments of write_chime_archive."""
+    import msgpack
+
+    F, T = len(freqs), len(start)
+    power = np.ones((F, T)) if power is None else np.asarray(power, np.float64)
+    added = np.ones((F, T), bool) if added is None else np.asarray(added, bool)
+    length = np.broadcast_to(np.asarray(length, np.int64), (F, T))
+    prod, vis = _chime_axes(freqs, power)
+    ne, nv = 2, len(prod)
+    # VisBuffer.calculate_layout: vis, weight, flags, eval, evec, erms, gain (no eigenvectors)
+    offs, end = {}, 0
+    for name, size, n in (("vis", 8, nv), ("weight", 4, nv), ("flags", 4, ne), ("eval", 4, 0), ("evec", 8, 0),
+                          ("erms", 4, 1), ("gain", 8, ne)):
+        offs[name] = _align(end, size)
+        end = offs[name] + size * n
+    data_size = _align(end, 8)
+    meta_size = 88
+    frame_size = _align(data_size + meta_size + 1, 4096)
+    buf = np.zeros((T, F, frame_size), np.uint8)
+    for t in range(T):
+        for f in range(F):
+            if not added[f, t]:
+                continue
+            m = np.zeros(1, np.dtype([("seq", "<u8"), ("sec", "<i8"), ("nsec", "<i8"), ("length", "<u8"),
+                                      ("total", "<u8"), ("rfi", "<u8"), ("freq_id", "<u4"), ("pad0", "<u4"),
+                                      ("ds", "<u8", (2,)), ("ne", "<u4"), ("np", "<u4"), ("nev", "<u4"),
+                                      ("pad1", "<u4")]))
+            ns = FRAME0_NS + int(start[t]) * SEQ_NS
+            m[0] = (start[t], ns // 10**9, ns % 10**9, length[f, t], valid[f][t], rfi[f][t], freqs[f], 0, (1, 2),
+                    ne, nv, 0, 0)
+            frame = buf[t, f]
+            frame[0] = 1
+            frame[1:1 + meta_size] = m.view(np.uint8)
+            d = 1 + meta_size
+            frame[d + offs["vis"]:d + offs["vis"] + 8 * nv] = np.ascontiguousarray(vis[f, :, t]).view(np.uint8)
+            frame[d + offs["flags"]:d + offs["flags"] + 4 * ne] = np.ones(ne, np.float32).view(np.uint8)
+    buf.tofile(str(stem) + ".data")
+    meta = dict(attributes=dict(instrument_name="chime"),
+                index_map=dict(freq=[dict(centre=centre(msg.CHIME_UPGRADE, k), width=0.390625) for k in freqs],
+                               input=[[i, "FCC%06d" % i] for i in range(ne)], prod=[list(p) for p in prod],
+                               ev=[], time=[dict(fpga_count=int(s), ctime=(FRAME0_NS + int(s) * SEQ_NS) / 1e9)
+                                            for s in start]),
+                structure=dict(metadata_size=meta_size, data_size=data_size, frame_size=frame_size, nfreq=F, ntime=T))
+    with open(str(stem) + ".meta", "wb") as fh:
+        fh.write(msgpack.packb(meta))

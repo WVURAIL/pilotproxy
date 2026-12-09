@@ -18,6 +18,19 @@ ticks out of n_rfi_only_fpga_ticks, so per bin
 Power for the spectrograms is the median autocorrelation over the good inputs (/flags or /flags/flags > 0),
 from /vis and /index_map/prod.
 
+CHIME's N2 product (N2Accumulate -> EigenN2Iter -> n2FrameToVisFrame -> bufferSend) is written on the receiver by
+VisWriter (raw vis files, .meta and .data) and VisTranspose (the archive, .h5); load_n2 reads both
+(load_chime_raw, load_chime_archive), in the layout of develop and of the receiver's 2021.11_hotfix build alike.
+n2FrameToVisFrame keeps fpga_seq_length = frame_length, fpga_seq_total = valid and rfi_total = n_rfi_fpga_ticks
+(the RFI ticks, without the DTV ones); the packet loss and the DTV ticks are not kept apart, so pl and dtv are NaN
+and pl_dtv = frame_length - valid - rfi_total holds both. The tools skip and report the checks that need dtv.
+Raw files keep each sample's fpga_seq_start, ctime and those counts exactly. The archive keeps the start
+(index_map/time fpga_count) and ctime, and the counts only as the fractions flags/frac_lost and flags/frac_rfi:
+the sample length is the step of fpga_count (archive_sample_ticks). Neither keeps frac_dtv_mask_enabled or
+frame0_unix_ns and fpga_seq_length_ns: the time base is fitted to the samples' ctime (n2_timebase). Power is the
+median autocorrelation over the inputs good in flags/inputs (raw: the frame's flags); in stacked files, over the
+stacks of autocorrelations.
+
 Receiver records (.npz, one per pipeline): what DtvRelayReceiver releases (Receiver::Release: frame, codes,
 t_write), with the per-bin row it writes and the arrival of each bit:
     name         str
@@ -193,22 +206,43 @@ class Frames:
 
 # ---------------------------------------------------------------- N2 files
 
+UNKNOWN_DTV = ("CHIME's archive and raw vis files keep fpga_seq_length, fpga_seq_total and rfi_total only, so the "
+               "DTV-skipped ticks are not separable from the lost ones")
+
+
+def _h5py():
+    import h5py
+    try:
+        import hdf5plugin  # noqa: F401  (the bitshuffle filter of Kotekan's files)
+    except ImportError:
+        pass
+    return h5py
+
+
 def freq_ids(instrument: int, centre_mhz: np.ndarray) -> np.ndarray:
     w = float(msg.BIN_WIDTH[instrument])
     x = centre_mhz / w if instrument == msg.PATHFINDER else (800.0 - centre_mhz) / w
     return np.rint(x).astype(int)
 
 
+def n2_format(path: str) -> str:
+    """'n2' (hdf5N2Write), 'archive' (VisTranspose) or 'raw' (VisWriter .meta and .data)."""
+    if path.endswith((".meta", ".data")):
+        return "raw"
+    with _h5py().File(path, "r") as h:
+        if "fpga_start_tick" in h:
+            return "n2"
+        if "index_map/time" in h and "flags/frac_lost" in h:
+            return "archive"
+    raise ValueError(f"{path}: neither an hdf5N2Write file nor a CHIME archive file")
+
+
 def _get(h, name):
     return h[name] if name in h and not hasattr(h[name], "keys") else h["flags/" + name]
 
 
-def _power(h, f: int) -> np.ndarray:
-    prod = h["index_map/prod"][()]
-    autos = np.flatnonzero(prod["input_a"] == prod["input_b"])
-    inputs = prod["input_a"][autos]
-    auto = h["vis"][f, autos, :].real
-    good = _get(h, "flags")[f][inputs] > 0
+def _median_auto(auto: np.ndarray, good: np.ndarray) -> np.ndarray:
+    """[T] median over the good rows of auto [A, T]."""
     out = np.full(auto.shape[1], np.nan)
     for t in range(auto.shape[1]):
         if good[:, t].any():
@@ -216,14 +250,68 @@ def _power(h, f: int) -> np.ndarray:
     return out
 
 
+def _autos(prod: np.ndarray, stack=None) -> tuple[np.ndarray, np.ndarray]:
+    """(columns of the autocorrelations, their inputs); stacked, the stacks whose representative product is an
+    autocorrelation, with inputs -1 (the input flags do not apply to a stack)."""
+    if stack is not None:
+        prod = prod[np.asarray(stack)]
+        cols = np.flatnonzero(prod["input_a"] == prod["input_b"])
+        return cols, np.full(cols.size, -1)
+    cols = np.flatnonzero(prod["input_a"] == prod["input_b"])
+    return cols, prod["input_a"][cols].astype(int)
+
+
+def _power(h, f: int) -> np.ndarray:
+    cols, inputs = _autos(h["index_map/prod"][()])
+    return _median_auto(h["vis"][f, cols, :].real, _get(h, "flags")[f][inputs] > 0)
+
+
+def _finish(rows) -> dict[int, dict[str, np.ndarray]]:
+    """Concatenate, drop the bins not added, sort by start, and add pl_dtv = length - valid - rfi_only (and, where
+    the file has the packet loss apart, dtv = pl_dtv - pl)."""
+    out = {}
+    for k, r in rows.items():
+        a = {name: np.concatenate(v) for name, v in r.items()}
+        keep = a.pop("added") & (a["length"] > 0)
+        order = np.argsort(a["start"][keep], kind="stable")
+        a = {name: v[keep][order] for name, v in a.items()}
+        a["pl_dtv"] = a["length"] - a["valid"] - a["rfi_only"]
+        if "dtv" not in a:
+            a["dtv"] = a["pl_dtv"] - a["pl"]
+        out[k] = a
+    return out
+
+
+def _merge(parts: list[dict]) -> dict[int, dict[str, np.ndarray]]:
+    if len(parts) == 1:
+        return parts[0]
+    rows = defaultdict(lambda: defaultdict(list))
+    for part in parts:
+        for k, a in part.items():
+            for name, v in a.items():
+                rows[k][name].append(v)
+    out = {}
+    for k, r in rows.items():
+        a = {name: np.concatenate(v) for name, v in r.items() if len(v) == len(r["start"])}
+        order = np.argsort(a["start"], kind="stable")
+        out[k] = {name: v[order] for name, v in a.items()}
+    return out
+
+
 def load_n2(paths, instrument: int, want=None, power: bool = False) -> dict[int, dict[str, np.ndarray]]:
-    """{freq ID: {start, length, valid, pl, rfi_only, dtv, enabled, excision[, power]}} over the N2 bins of every
-    file, in time order, for the freqs in `want` (all when None). Bins not added are left out."""
-    import h5py
-    try:
-        import hdf5plugin  # noqa: F401  (the bitshuffle filter of Kotekan's files)
-    except ImportError:
-        pass
+    """{freq ID: {start, length, valid, pl, rfi_only, dtv, pl_dtv, enabled, excision[, power]}} over the N2 samples of
+    every file, in time order, for the freqs in `want` (all when None). Samples not added are left out. The format
+    of each file is detected (n2_format): hdf5N2Write, CHIME's archive or CHIME's raw vis files. Where the files do
+    not record a field (pl and dtv in CHIME's files, enabled) it is NaN."""
+    groups = defaultdict(list)
+    for path in expand(paths):
+        groups[n2_format(path)].append(path)
+    loaders = dict(n2=_load_hdf5n2, archive=load_chime_archive, raw=load_chime_raw)
+    return _merge([loaders[f](p, instrument, want, power) for f, p in groups.items()])
+
+
+def _load_hdf5n2(paths, instrument: int, want=None, power: bool = False) -> dict[int, dict[str, np.ndarray]]:
+    h5py = _h5py()
     rows = defaultdict(lambda: defaultdict(list))
     for path in expand(paths):
         with h5py.File(path, "r") as h:
@@ -247,15 +335,181 @@ def load_n2(paths, instrument: int, want=None, power: bool = False) -> dict[int,
                     r[key].append(_get(h, name)[f].astype(np.int64))
                 if power:
                     r["power"].append(_power(h, f))
-    out = {}
-    for k, r in rows.items():
-        a = {name: np.concatenate(v) for name, v in r.items()}
-        keep = a.pop("added") & (a["length"] > 0)
-        order = np.argsort(a["start"][keep], kind="stable")
-        a = {name: v[keep][order] for name, v in a.items()}
-        a["dtv"] = a["length"] - a["valid"] - a["pl"] - a["rfi_only"]
-        out[k] = a
-    return out
+    return _finish(rows)
+
+
+def _chime_row(r, start, length, valid, rfi, added):
+    """A CHIME sample: valid = fpga_seq_total, rfi_only = rfi_total; pl, dtv and enabled are not recorded."""
+    nan = np.full(start.size, np.nan)
+    r["start"].append(start)
+    r["length"].append(length)
+    r["valid"].append(valid)
+    r["rfi_only"].append(rfi)
+    r["added"].append(added)
+    r["pl"].append(nan)
+    r["dtv"].append(nan)
+    r["enabled"].append(nan)
+    r["excision"].append(np.zeros(start.size, bool))
+
+
+def archive_sample_ticks(starts: np.ndarray, n_f: int) -> int:
+    """The length of the archive's samples in FPGA ticks: the archive does not record it, so it is the smallest
+    step of index_map/time fpga_count. N2Accumulate's bins are contiguous and, with bin_in_ERA false (the CHIME
+    configs), of one length, num_subintegrations_per_bin frames; every step must be a multiple of it."""
+    s = np.unique(np.asarray(starts, np.int64))
+    if s.size < 2:
+        raise ValueError("the archive files have one time sample, so its length is not known")
+    d = np.diff(s)
+    ticks = int(d.min())
+    if np.any(d % ticks) or ticks % n_f:
+        raise ValueError(f"the archive's time steps {sorted(set(d.tolist()))[:5]} are not multiples of one sample "
+                         f"length of whole {n_f}-sample frames (N2Accumulate bin_in_ERA?)")
+    return ticks
+
+
+NULL_DATASET_ID = b"0" * 32
+
+
+def load_chime_archive(paths, instrument: int = msg.CHIME_UPGRADE, want=None, power: bool = False) \
+        -> dict[int, dict[str, np.ndarray]]:
+    """load_n2 on VisTranspose archive files (archive_version 3.1.0, the same in 2021.11_hotfix and develop).
+
+    The receiver gets n2FrameToVisFrame's frames: fpga_seq_start = fpga_start_tick, ctime = frame_start_time_ns,
+    fpga_seq_length = frame_length_fpga_ticks, fpga_seq_total = n_valid_fpga_ticks, rfi_total = n_rfi_fpga_ticks.
+    The archive keeps index_map/time (fpga_count, ctime), index_map/freq (centre, width), vis [freq, prod or
+    stack, time], flags/inputs [input, time], and per freq and time flags/frac_lost = 1 - fpga_seq_total /
+    fpga_seq_length, flags/frac_rfi = rfi_total / fpga_seq_length and flags/dataset_id (null where no frame came).
+    fpga_seq_length itself is not kept: archive_sample_ticks gives it. The counts come back as whole ticks,
+    round(frac * length), which is exact while the sample is under 2^23 ticks (the float32 fractions err by at
+    most length 2^-24 ticks; CHIME's 240-frame bins are 3,932,160).
+    """
+    h5py = _h5py()
+    paths = expand(paths)
+    n_f = msg.FRAME_LENGTH[instrument]
+    starts = []
+    for path in paths:
+        with h5py.File(path, "r") as h:
+            starts.append(h["index_map/time"]["fpga_count"].astype(np.int64))
+    ticks = archive_sample_ticks(np.concatenate(starts), n_f) if paths else 0
+    rows = defaultdict(lambda: defaultdict(list))
+    for path, start in zip(paths, starts):
+        with h5py.File(path, "r") as h:
+            ids = freq_ids(instrument, h["index_map/freq"]["centre"])
+            length = np.full(start.size, ticks, np.int64)
+            ds = h["flags/dataset_id"][()] if "flags/dataset_id" in h else None
+            for f, k in enumerate(ids):
+                if want is not None and int(k) not in want:
+                    continue
+                lost = np.rint(h["flags/frac_lost"][f].astype(np.float64) * ticks).astype(np.int64)
+                rfi = np.rint(h["flags/frac_rfi"][f].astype(np.float64) * ticks).astype(np.int64)
+                added = ds[f] != NULL_DATASET_ID if ds is not None else np.ones(start.size, bool)
+                r = rows[int(k)]
+                _chime_row(r, start, length, length - lost, rfi, added)
+                if power:
+                    stack = h["index_map/stack"]["prod"][()] if "index_map/stack" in h else None
+                    cols, inputs = _autos(h["index_map/prod"][()], stack)
+                    good = h["flags/inputs"][()][inputs] > 0 if stack is None \
+                        else np.ones((cols.size, start.size), bool)
+                    r["power"].append(_median_auto(h["vis"][f, cols, :].real, good))
+    return _finish(rows)
+
+
+# VisMetadataFormat (visBuffer.hpp; VisMetadata in 2021.11_hotfix), written unpadded after the valid byte
+VIS_METADATA = np.dtype([("fpga_seq", "<u8"), ("ctime_sec", "<i8"), ("ctime_nsec", "<i8"), ("fpga_length", "<u8"),
+                         ("fpga_total", "<u8"), ("rfi_total", "<u8"), ("freq_id", "<u4"), ("pad0", "<u4"),
+                         ("dataset_id", "<u8", (2,)), ("num_elements", "<u4"), ("num_prod", "<u4"),
+                         ("num_ev", "<u4"), ("pad1", "<u4")])
+
+
+def _raw_stems(paths) -> list[str]:
+    return sorted({p[:-5] if p.endswith((".meta", ".data")) else p for p in expand(paths)})
+
+
+def read_chime_raw(stem: str):
+    """(file metadata, frames [time, freq]) of a VisWriter raw file: stem.meta (msgpack) and stem.data, frames of
+    frame_size bytes holding a valid byte, the metadata and the data (vis, weight, flags, ...)."""
+    import msgpack
+    with open(stem + ".meta", "rb") as f:
+        meta = msgpack.unpack(f, raw=False)
+    st = meta["structure"]
+    if st["metadata_size"] != VIS_METADATA.itemsize:
+        raise ValueError(f"{stem}: metadata_size {st['metadata_size']}, not {VIS_METADATA.itemsize}")
+    nv = len(meta["index_map"].get("stack", meta["index_map"]["prod"]))
+    ne = len(meta["index_map"]["input"])
+    data = 1 + VIS_METADATA.itemsize
+    frame = np.dtype(dict(names=["valid", "meta", "vis", "flags"],
+                          formats=["u1", VIS_METADATA, ("<c8", (nv,)), ("<f4", (ne,))],
+                          offsets=[0, 1, data, data + 12 * nv], itemsize=st["frame_size"]))
+    ntime = st.get("ntime", len(meta["index_map"]["time"]))
+    frames = np.memmap(stem + ".data", dtype=frame, mode="r", shape=(ntime, st["nfreq"]))
+    return meta, frames
+
+
+def load_chime_raw(paths, instrument: int = msg.CHIME_UPGRADE, want=None, power: bool = False) \
+        -> dict[int, dict[str, np.ndarray]]:
+    """load_n2 on VisWriter raw files (visFileRaw, the same frame layout in 2021.11_hotfix and develop). Each frame
+    keeps fpga_seq_length, fpga_seq_total and rfi_total exactly; pl, dtv and enabled are not recorded."""
+    rows = defaultdict(lambda: defaultdict(list))
+    for stem in _raw_stems(paths):
+        meta, frames = read_chime_raw(stem)
+        ids = freq_ids(instrument, np.array([f["centre"] for f in meta["index_map"]["freq"]]))
+        prod = np.array([tuple(p) for p in meta["index_map"]["prod"]], [("input_a", "u2"), ("input_b", "u2")])
+        stack = [s["prod"] for s in meta["index_map"]["stack"]] if "stack" in meta["index_map"] else None
+        cols, inputs = _autos(prod, stack)
+        for f, k in enumerate(ids):
+            if want is not None and int(k) not in want:
+                continue
+            fr = frames[:, f]
+            m = fr["meta"]
+            r = rows[int(k)]
+            _chime_row(r, m["fpga_seq"].astype(np.int64), m["fpga_length"].astype(np.int64),
+                       m["fpga_total"].astype(np.int64), m["rfi_total"].astype(np.int64), fr["valid"] == 1)
+            if power:
+                good = (fr["flags"][:, inputs].T > 0) if stack is None else np.ones((cols.size, len(fr)), bool)
+                r["power"].append(_median_auto(fr["vis"][:, cols].real.T, good))
+    return _finish(rows)
+
+
+def fit_timebase(seq: np.ndarray, t_ns: np.ndarray) -> tuple[int, int] | None:
+    """(frame0_unix_ns, fpga_seq_length_ns) from the sample times, None with fewer than two."""
+    seq, i = np.unique(np.asarray(seq, np.int64), return_index=True)
+    t_ns = np.asarray(t_ns, np.int64)[i]
+    if seq.size < 2:
+        return None
+    seq_ns = int(round((t_ns[-1] - t_ns[0]) / (seq[-1] - seq[0])))
+    return int(round(float(np.median(t_ns - seq * seq_ns)))), seq_ns
+
+
+def n2_timebase(paths) -> tuple[int, int] | None:
+    """(frame0_unix_ns, fpga_seq_length_ns) of the N2 files, None when they do not give it. hdf5N2Write records it;
+    for CHIME's files it is fitted to the sample times: ctime of index_map/time in the archive (a float64, so
+    within about 250 ns), the frame's ctime timespec in raw files (exact)."""
+    found, seq, t_ns, stems = set(), [], [], set()
+    for path in expand(paths):
+        fmt = n2_format(path)
+        if fmt == "raw":
+            stem = path[:-5]
+            if stem in stems:
+                continue
+            stems.add(stem)
+            m = read_chime_raw(stem)[1]["meta"]
+            m = m[m["fpga_length"] > 0]
+            seq.append(m["fpga_seq"].astype(np.int64))
+            t_ns.append(m["ctime_sec"].astype(np.int64) * 10**9 + m["ctime_nsec"].astype(np.int64))
+            continue
+        with _h5py().File(path, "r") as h:
+            if fmt == "archive":
+                t = h["index_map/time"][()]
+                sec = np.floor(t["ctime"])
+                seq.append(t["fpga_count"].astype(np.int64))
+                t_ns.append(sec.astype(np.int64) * 10**9 + np.rint((t["ctime"] - sec) * 1e9).astype(np.int64))
+            elif "frame0_unix_ns" in h.attrs and "fpga_seq_length_ns" in h.attrs:
+                found.add((int(h.attrs["frame0_unix_ns"]), int(h.attrs["fpga_seq_length_ns"])))
+    if len(found) > 1:
+        raise ValueError(f"the N2 files have different time bases {sorted(found)}: give --frame0-ns and --seq-ns")
+    if found:
+        return found.pop()
+    return fit_timebase(np.concatenate(seq), np.concatenate(t_ns)) if seq else None
 
 
 ON, OFF = 0.999, 0.001
@@ -275,17 +529,17 @@ def tick_check(st: str, dtv: int, expected: int, pl: int, excision: bool) -> boo
     return low <= dtv <= expected
 
 
-def n2_timebase(paths) -> tuple[int, int] | None:
-    """(frame0_unix_ns, fpga_seq_length_ns) of the N2 files, None when they do not record it."""
-    import h5py
-    found = set()
-    for path in expand(paths):
-        with h5py.File(path, "r") as h:
-            if "frame0_unix_ns" in h.attrs and "fpga_seq_length_ns" in h.attrs:
-                found.add((int(h.attrs["frame0_unix_ns"]), int(h.attrs["fpga_seq_length_ns"])))
-    if len(found) > 1:
-        raise ValueError(f"the N2 files have different time bases {sorted(found)}: give --frame0-ns and --seq-ns")
-    return found.pop() if found else None
+def unchecked(a: dict, t: int, st: str, expected: int, out: dict) -> bool:
+    """True when sample t does not record its DTV-skipped ticks (CHIME's files): it counts in out["unchecked"], and
+    a mask-on sample whose lost ticks, pl_dtv = length - valid - rfi_only, fall short of the flagged pairs' in
+    out["lost_below_flagged"]. Without RFI frame excision (which CHIME's files do not record) pl_dtv is the DTV
+    ticks plus the kept pairs' lost samples, so it cannot be below them."""
+    if np.isfinite(a["dtv"][t]):
+        return False
+    out["unchecked"] += 1
+    if st == "on" and a["pl_dtv"][t] < expected:
+        out["lost_below_flagged"] += 1
+    return True
 
 
 # ---------------------------------------------------------------- mask schedule
@@ -396,7 +650,8 @@ def schedule_checks(n2: dict, schedule: Schedule, metrics: list[dict] | None = N
     """Cross-checks of the schedule: (report, checks).
 
     - Where frac_dtv_mask_enabled is recorded, it agrees with the schedule.
-    - In every N2 sample the schedule has off, no DTV-skipped ticks, on every freq loaded.
+    - In every N2 sample the schedule has off, no DTV-skipped ticks, on every freq loaded (skipped, and named in
+      report["skipped"], when the files do not record them).
     - With metrics: kotekan has no gauge of the mask state, so the mask shows as DTV activity,
       frac_flagged_fpga_ticks_dtv > 0 or an increase of skipped_frames{reason="dtv"}. Activity seen at time t
       comes from N2 samples that ended up to lag_ns before t (for a counter, before its previous sample). No
@@ -405,12 +660,18 @@ def schedule_checks(n2: dict, schedule: Schedule, metrics: list[dict] | None = N
     report, checks = {}, {}
     if disagreements is not None:
         checks["frac_dtv_mask_enabled agrees with the schedule"] = disagreements == 0
-    off = {str(k): int(((a["schedule"] == "off") & (a["dtv"] != 0)).sum()) for k, a in n2.items()}
+    off = {str(k): int(((a["schedule"] == "off") & np.isfinite(a["dtv"]) & (a["dtv"] != 0)).sum())
+           for k, a in n2.items()}
+    known = sum(int(((a["schedule"] == "off") & np.isfinite(a["dtv"])).sum()) for a in n2.values())
     report["schedule_off_samples"] = int(sum((a["schedule"] == "off").sum() for a in n2.values()))
     report["schedule_off_samples_with_dtv_skips"] = {k: v for k, v in off.items() if v}
     report["schedule_states"] = {s: int(sum((a["schedule"] == s).sum() for a in n2.values()))
                                  for s in ("on", "off", "mixed", "unscheduled")}
-    checks["no DTV skips where the schedule has the mask off"] = not report["schedule_off_samples_with_dtv_skips"]
+    name = "no DTV skips where the schedule has the mask off"
+    if known or not report["schedule_off_samples"]:
+        checks[name] = not report["schedule_off_samples_with_dtv_skips"]
+    else:
+        report["skipped"] = {name: UNKNOWN_DTV}
     if metrics:
         if lag_ns is None:
             longest = max((int(a["length"].max()) for a in n2.values() if a["length"].size), default=0)
@@ -495,6 +756,17 @@ def load_metrics(path) -> list[dict]:
     with open(path, newline="") as f:
         return [dict(time_ns=int(r["time_ns"]), metric=r["metric"], freq_id=int(r["freq_id"]) if r.get("freq_id") else None,
                      reason=r.get("reason") or None, value=float(r["value"])) for r in csv.DictReader(f)]
+
+
+def print_checks(report: dict) -> int:
+    """Print the checks and the skipped ones; the exit status: 1 when a check fails, 2 when none was made."""
+    for name, ok in report["checks"].items():
+        print(f"{'PASS' if ok else 'FAIL'}  {name}")
+    for name, why in report.get("skipped", {}).items():
+        print(f"SKIP  {name}: {why}")
+    if not report["checks"]:
+        return 2
+    return 0 if all(report["checks"].values()) else 1
 
 
 def quantiles(xs) -> dict:

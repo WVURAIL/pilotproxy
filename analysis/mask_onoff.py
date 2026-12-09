@@ -28,8 +28,13 @@ errors, sigma sqrt(1/n_on + 1/n_off + (mean x_kept - mean x_off)^2 / S_xx), and 
 3 sigma sqrt(1/n_on + 1/n_off) below the mean mask-off E. "Far below" has no agreed number; 3 sigma is a working
 value. Checked for the relayed channels; the control, when not masked, is reported.
 
+The N2 files are hdf5N2Write files or CHIME's archive or raw vis files (records.py). CHIME's files do not record
+the DTV-skipped ticks apart from the lost ones, nor frac_dtv_mask_enabled: there Row 4 and the schedule's
+mask-off check are skipped and reported, the mask-on bins whose lost ticks fall short of the flagged pairs' are
+counted, and --schedule is needed; Row 5 and the metrics checks run as usual.
+
 Writes OUT_DIR/mask_onoff.json and, with matplotlib, OUT_DIR/spectrogram_ch<c>.png. The exit status is 1 when a
-check fails.
+check fails, 2 when no check could be made.
 """
 from __future__ import annotations
 
@@ -72,7 +77,7 @@ def bin_flags(k: int, instrument: int, channel_flags: dict, records: list[dict])
 
 def row4(n2: dict, frames: rec.Frames | None, n_f: int) -> dict:
     out = {s: dict(bins=0, failed=0, excised=0.0, flagged=0.0) for s in ("on", "off")}
-    out.update(switched=0, unscheduled=0, uncovered=0, failures=[])
+    out.update(switched=0, unscheduled=0, uncovered=0, unchecked=0, lost_below_flagged=0, failures=[])
     for t in range(n2["start"].size):
         st = n2["state"][t]
         if st not in ("on", "off"):
@@ -86,6 +91,8 @@ def row4(n2: dict, frames: rec.Frames | None, n_f: int) -> dict:
                 out["uncovered"] += 1
                 continue
             expected = 2 * n_f * p[1]
+        if rec.unchecked(n2, t, st, expected, out):
+            continue
         length, dtv = int(n2["length"][t]), int(n2["dtv"][t])
         s = out[st]
         s["bins"] += 1
@@ -203,8 +210,8 @@ def run(instrument: int, bundle: dict, stat_paths, n2_paths, record_paths=(), ma
     if origin is None:
         origin = min(int(a["start"][0]) for a in n2.values() if a["start"].size)
     channel_flags = {c: (pairs[k][0], rec.flags(pairs[k][1], w)) for k, (c, w) in pilots.items() if k in pairs}
-    report = dict(pair_origin=origin, channels={})
-    checks_ok = []
+    report = dict(pair_origin=origin, channels={}, skipped={})
+    checks_ok, unchecked_row4 = [], False
     for c in channels:
         bins = sorted(k for k in n2 if c in msg.bin_channels(instrument, k))
         pilot = roles.pilots[c]
@@ -213,7 +220,9 @@ def run(instrument: int, bundle: dict, stat_paths, n2_paths, record_paths=(), ma
             bf = bin_flags(k, instrument, channel_flags, records)
             frames = rec.Frames(*bf, origin, n_f) if bf is not None else None
             r["row4"][str(k)] = row4(n2[k], frames, n_f)
-        r["row4_pass"] = all(x["on"]["failed"] == 0 and x["off"]["failed"] == 0 for x in r["row4"].values()) \
+        checked = any(x["on"]["bins"] + x["off"]["bins"] for x in r["row4"].values())
+        r["row4_pass"] = None if not checked and any(x["unchecked"] for x in r["row4"].values()) else \
+            all(x["on"]["failed"] == 0 and x["off"]["failed"] == 0 for x in r["row4"].values()) \
             and any(x["on"]["bins"] for x in r["row4"].values())
         sisters = [k for k in bins if k != pilot and msg.bin_channels(instrument, k) == (c,)]
         if pilot in n2 and pilot in pairs and sisters:
@@ -224,7 +233,10 @@ def run(instrument: int, bundle: dict, stat_paths, n2_paths, record_paths=(), ma
         else:
             r["row5"] = dict(error="no pilot bin, pairs or sister bins")
         r["spectrum"] = spectra(n2, bins)
-        checks_ok.append(r["row4_pass"])
+        if r["row4_pass"] is not None:
+            checks_ok.append(r["row4_pass"])
+        else:
+            unchecked_row4 = True
         if c in roles.words:
             checks_ok.append(bool(r["row5"].get("agrees")) and bool(r["row5"].get("far_below")))
         report["channels"][str(c)] = r
@@ -233,11 +245,15 @@ def run(instrument: int, bundle: dict, stat_paths, n2_paths, record_paths=(), ma
                 plot(c, n2, bins, r["spectrum"], out_dir / f"spectrogram_ch{c}.png")
             except ImportError:
                 pass
-    report["checks"] = {"row 4 and row 5 pass on every channel": bool(checks_ok) and all(checks_ok)}
+    if unchecked_row4:
+        report["skipped"]["row 4"] = rec.UNKNOWN_DTV
+    name = "row 5 passes on every channel" if unchecked_row4 else "row 4 and row 5 pass on every channel"
+    report["checks"] = {name: bool(checks_ok) and all(checks_ok)}
     if schedule is not None:
         has_file = any(np.isfinite(a["enabled"]).any() for a in n2.values())
         sr, sc = rec.schedule_checks(n2, schedule, rec.load_metrics(metrics_path) if metrics_path else None, lag_ns,
                                      labels["disagreements"] if has_file else None)
+        report["skipped"].update(sr.pop("skipped", {}))
         report["schedule"] = dict(labels, **sr)
         report["checks"].update(sc)
     return report
@@ -262,14 +278,15 @@ def main(argv=None) -> int:
     for c, x in r["channels"].items():
         on = [v["on"] for v in x["row4"].values()]
         failed = sum(v["on"]["failed"] + v["off"]["failed"] for v in x["row4"].values())
-        print(f"ch{c}: {len(x['bins'])} bins, row 4 {'pass' if x['row4_pass'] else 'FAIL'} ({failed} N2 bins "
-              f"differ, mask-on N2 bins {sum(v['bins'] for v in on)}); row 5 {x['row5']}")
-    for name, ok in r["checks"].items():
-        print(f"{'PASS' if ok else 'FAIL'}  {name}")
+        row4 = "not checkable" if x["row4_pass"] is None else "pass" if x["row4_pass"] else "FAIL"
+        short = sum(v["lost_below_flagged"] for v in x["row4"].values())
+        print(f"ch{c}: {len(x['bins'])} bins, row 4 {row4} ({failed} N2 bins differ, mask-on N2 bins "
+              f"{sum(v['bins'] for v in on)}, {short} mask-on bins with fewer lost ticks than flagged); "
+              f"row 5 {x['row5']}")
     if a.out:
         with open(a.out / "mask_onoff.json", "w") as f:
             json.dump(r, f, indent=1)
-    return 0 if all(r["checks"].values()) else 1
+    return rec.print_checks(r)
 
 
 if __name__ == "__main__":

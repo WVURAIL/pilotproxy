@@ -1,4 +1,7 @@
-"""The reader of the CHIME upgrade's rawFileWrite dtv_mask and dtv_stat files, on synthetic files."""
+"""The reader of the CHIME upgrade's dtv_mask and dtv_stat files, on synthetic raw files and Kotekan's HDF5 files."""
+import gzip
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -70,3 +73,46 @@ def test_read_channel_orders_files_and_drops_copies(tmp_path):
 def test_pilot_freq_ids_of_the_test_plan():
     # test plan Section 4, from the CHIME bundles' pilot_profiles.json
     assert [raw_files.pilot_freq_id(c) for c in (14, 21, 23, 25, 29, 37)] == [844, 736, 706, 675, 614, 491]
+
+
+# Written by Kotekan's hdf5FileWrite as config/chime/dtv.j2 renders it (WVURAIL/kotekan dtv-chime-writer), with
+# frames_per_file 4, from six K128 detector blocks of random voltages under chime-fixed-word-5a180a8b.
+KOTEKAN_HDF5 = Path(__file__).parents[1] / "data" / "chime_dtv_hdf5"
+HDF5_SEQS = [16384 * i for i in range(17, 23)]
+
+
+def _unpack(tmp_path):
+    acq = tmp_path / "acq_20261209_045738_317797083"
+    acq.mkdir()
+    for packed in sorted(KOTEKAN_HDF5.glob("*.h5.gz")):
+        (acq / packed.name[:-3]).write_bytes(gzip.decompress(packed.read_bytes()))
+    return acq
+
+
+def test_read_kotekan_hdf5_files(tmp_path):
+    acq = _unpack(tmp_path)
+    stat = raw_files.read_file(acq / "02ad721027b3_dtv_stat_n0.00000000.h5")
+    assert stat["fpga_seq_num"].tolist() == HDF5_SEQS[:4]
+    assert (stat["time_ns"] > 1_700_000_000 * 10**9).all()
+    assert stat["coarse_freq"].shape == (4, 16) and stat["coarse_freq"][0, :6].tolist() == [844, 736, 706, 675, 614,
+                                                                                             491]
+    assert stat["data"].shape == (4, 16, 2) and stat["data"].dtype == np.uint64
+    assert stat["data"][0, 0].tolist() == [529541742, 107735768]
+    mask = raw_files.read_file(acq / "02ad721027b3_dtv_mask_n0.00000004.h5")
+    assert mask["fpga_seq_num"].tolist() == HDF5_SEQS[4:]
+    assert mask["data"].shape == (2, 16) and not mask["data"].any()
+    with pytest.raises(ValueError, match="no dtv_mask dataset"):
+        raw_files.read_file(acq / "02ad721027b3_dtv_stat_n0.00000000.h5", "mask")
+
+
+def test_read_channel_over_kotekan_hdf5_and_raw_files(tmp_path):
+    acq = _unpack(tmp_path)
+    assert [Path(p).name for p in raw_files.product_files(tmp_path, "stat")] == [
+        "02ad721027b3_dtv_stat_n0.00000000.h5", "02ad721027b3_dtv_stat_n0.00000004.h5"]
+    seq, times, rows = raw_files.read_channel(tmp_path, "stat", 844)
+    assert seq.tolist() == HDF5_SEQS and (times > 0).all()
+    assert rows[[0, 4]].tolist() == [[529541742, 107735768], [486637886, 114168779]]
+    # an earlier run's raw file of the same writer is read beside them
+    write_raw(tmp_path / "cn01_dtv_stat_n0_0000000.raw", "stat", [0, 16384], FREQS, _stat(2, 100))
+    assert raw_files.read_channel(tmp_path, "stat", 844)[0].tolist() == [0, 16384, *HDF5_SEQS]
+    assert acq.is_dir()

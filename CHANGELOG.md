@@ -5,6 +5,10 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- `pilot_proxy.chime.raw_files` also reads the CHIME `dtv_mask` and `dtv_stat` files that `hdf5FileWrite` writes
+  with per-frame metadata (WVURAIL/kotekan `dtv-chime-writer`), about 1.6 kB per frame instead of 298 kB. The
+  `chime` extra needs `hdf5plugin`.
+
 - Fine decision v3 only. Kernel core 6.0.0 removes `PilotProxy_Compute_FusedFineMask_U64`,
   `PilotProxy_Compute_FusedFineMaskWithSupport_U64`, `PilotProxy_Compute_FusedFineMaskV2_U64`,
   `PilotProxy_Compute_FusedFineMaskV2WithSupport_U64` and their `PilotProxy_Supports_FusedFineMask*` queries;

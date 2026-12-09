@@ -1,8 +1,13 @@
-"""dtv_mask and dtv_stat files of the CHIME upgrade, as Kotekan's rawFileWrite writes them.
+"""dtv_mask and dtv_stat files of the CHIME upgrade, as Kotekan's hdf5FileWrite or rawFileWrite writes them.
 
-config/chime/dtv.j2 writes each product with rawFileWrite under dtv_output_dir, 1024 frames per file, as
-<host>_dtv_<product>_n<numa>_<number, 7 digits>.raw. A frame is one detector block of 16384 samples. rawFileWrite
-writes each frame as
+A frame is one detector block of 16384 samples. config/chime/dtv.j2 of WVURAIL/kotekan dtv-chime-writer writes each
+product with hdf5FileWrite and record_per_frame_metadata (kotekan#1925) under dtv_output_dir/acq_<start time>, as
+<host>_dtv_<product>_n<numa>.<first frame, 8 digits>.h5. The dataset dtv_<product>_n<numa> holds one row per frame,
+[N, F] or [N, F, 2], and the group frame_metadata one row per frame of FPGA_SEQ_NUM, COARSE_FREQ [N, F] and
+FIRST_PACKET_RECV_TIME/TV_SEC and TV_USEC.
+
+Earlier builds wrote each product with rawFileWrite, 1024 frames per file, as
+<host>_dtv_<product>_n<numa>_<number, 7 digits>.raw. rawFileWrite writes each frame as
 
 - the metadata size, little-endian uint32 (148888 for chordMetadata);
 - the frame's chordMetadata, serialized as chordMetadataFormat (lib/metadata/chordMetadata.cpp);
@@ -12,7 +17,7 @@ The offsets below are those of chordMetadataFormat in the little-endian LP64 ABI
 where time_downsampling_fpga is an int64 (kotekan#1787). They differ from the c81def55 layout of
 capture_reference.py from the array name on. first_packet_recv_time is the host's arrival time of the first
 packet of the voltage frame the block came from (iceBoardStandard), not a GPS time. A frame cut short at the end
-of a file, one still being written, is left out.
+of a file, one still being written, is left out of either format.
 """
 from __future__ import annotations
 
@@ -33,7 +38,8 @@ _META = 4
 _OFFSETS = dict(limits=_META + 0, frame_counter=_META + 24, fpga_seq_num=_META + 32,
                 time_downsampling_fpga=_META + 40, name=_META + 48, type=_META + 72, dims=_META + 76,
                 dim=_META + 80, nfreq=_META + 528, coarse_freq=_META + 532, recv_time=_META + 148872)
-FILE_NAME = re.compile(r"^(?P<prefix>.*dtv_(?P<product>mask|stat)(?P<numa>_n\d+)?)_(?P<number>\d{7})\.raw$")
+FILE_NAME = re.compile(r"^(?P<prefix>.*dtv_(?P<product>mask|stat)(?P<numa>_n\d+)?)"
+                       r"(?:_(?P<number>\d{7})\.raw|\.(?P<first_frame>\d{8})\.h5)$")
 
 
 def frame_dtype(product: str, num_freq: int = NUM_FREQ) -> np.dtype:
@@ -60,8 +66,10 @@ def read_file(path: str | Path, product: str | None = None, num_freq: int = NUM_
     if product is None:
         match = FILE_NAME.match(path.name)
         if not match:
-            raise ValueError(f"{path}: not a dtv_mask or dtv_stat raw file name")
+            raise ValueError(f"{path}: not a dtv_mask or dtv_stat raw or HDF5 file name")
         product = match["product"]
+    if path.suffix == ".h5":
+        return _read_hdf5(path, product, num_freq)
     record = frame_dtype(product, num_freq)
     count = os.path.getsize(path) // record.itemsize
     frames = np.fromfile(path, dtype=record, count=count)
@@ -82,13 +90,49 @@ def read_file(path: str | Path, product: str | None = None, num_freq: int = NUM_
                 data=frames["data"][:, 0].copy())
 
 
+def _read_hdf5(path: Path, product: str, num_freq: int) -> dict[str, np.ndarray]:
+    """Return the frames of an hdf5FileWrite file with per-frame metadata, as read_file does."""
+    import h5py
+    import hdf5plugin  # noqa: F401  (registers the bitshuffle filter of Kotekan's files)
+
+    payload, _, tail = PRODUCTS[product]
+    # Kotekan writes in SWMR mode; a file still open, or left by a killed Kotekan, opens only so
+    with h5py.File(path, "r", swmr=True) as handle:
+        names = [name for name in handle if name.startswith(f"dtv_{product}")]
+        if len(names) != 1 or "frame_metadata" not in handle:
+            raise ValueError(f"{path}: no dtv_{product} dataset with frame_metadata (record_per_frame_metadata)")
+        data, meta = handle[names[0]], handle["frame_metadata"]
+        if data.dtype != np.dtype(payload) or data.shape[1:] != (num_freq, *tail):
+            raise ValueError(f"{path}: dtv_{product} is {data.dtype} {data.shape[1:]}, not "
+                             f"{np.dtype(payload)} {(num_freq, *tail)}")
+        # a file still being written can hold a frame's metadata before its row
+        count = min(meta["FPGA_SEQ_NUM"].shape[0], data.shape[0])
+        rows = meta["dim"][:count, 0]
+        seq = meta["FPGA_SEQ_NUM"][:count].astype(np.int64)
+        checks = [(rows == 1, "frame is not one block"),
+                  (meta["name"][:count] == f"dtv_{product}".encode(), f"array name is not dtv_{product}"),
+                  (seq >= 0, "frame has no fpga_seq_num")]
+        for ok, message in checks:
+            if not ok.all():
+                raise ValueError(f"{path}: frame {int(np.argmin(ok))}: {message}")
+        if "FIRST_PACKET_RECV_TIME" in meta:
+            sec = meta["FIRST_PACKET_RECV_TIME/TV_SEC"][:count].astype(np.int64)
+            usec = meta["FIRST_PACKET_RECV_TIME/TV_USEC"][:count].astype(np.int64)
+            time_ns = np.where(sec > 0, sec * 10**9 + usec * 1000, -1)
+        else:
+            time_ns = np.full(count, -1, np.int64)
+        return dict(fpga_seq_num=seq, time_ns=time_ns,
+                    coarse_freq=meta["COARSE_FREQ"][:count].astype(np.int32),
+                    data=data[:count])
+
+
 def product_files(root: str | Path, product: str) -> list[str]:
-    """Return the raw files of a product under root, searched recursively, by writer and then file number."""
+    """Return the raw and HDF5 files of a product under root, searched recursively, by writer and then file number."""
     found = []
-    for path in glob.glob(os.path.join(str(root), "**", f"*dtv_{product}*.raw"), recursive=True):
+    for path in glob.glob(os.path.join(str(root), "**", f"*dtv_{product}*"), recursive=True):
         match = FILE_NAME.match(os.path.basename(path))
         if match and match["product"] == product:
-            found.append((os.path.dirname(path), match["prefix"], int(match["number"]), path))
+            found.append((os.path.dirname(path), match["prefix"], int(match["number"] or match["first_frame"]), path))
     return [path for *_, path in sorted(found)]
 
 

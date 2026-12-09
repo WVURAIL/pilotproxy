@@ -81,7 +81,7 @@ def report(chime_dir, words, archive):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--chime-dir", required=True, help="CHIME dtv_stat raw files, searched recursively.")
+    parser.add_argument("--chime-dir", required=True, help="CHIME dtv_stat HDF5 or raw files, searched recursively.")
     parser.add_argument("--archive", required=True, help="The dissertation's data/assembly/analytic/archive.json.")
     parser.add_argument("--words", default=str(WORDS), help="Word table (default: the repository's words.json).")
     parser.add_argument("--output-dir", required=True)

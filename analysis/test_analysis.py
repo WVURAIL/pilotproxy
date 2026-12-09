@@ -177,21 +177,25 @@ def test_replay_masked_control_gates_its_sisters(tmp_path):
     assert sister["dtv_pairs"][:, 4].tolist() == skips.tolist()
 
 
-def test_replay_drop2_masks_the_frames_both_lost_packets_carried(tmp_path):
+def test_replay_drop2_masks_the_frames_of_both_lost_packets(tmp_path):
     s, stat, sister, pilots = replay(tmp_path, "drop2")
     keep29 = ~rec.flags(stat[:, 1], syn.WORD)
     lost = np.zeros(keep29.size, bool)
-    lost[[i for i in range(50, keep29.size, 50)]] = True  # packets i and i + 1 lost: frame i has no decision
+    for i in range(50, keep29.size, 50):  # packets i and i + 1 lost; packet i + 2 comes after frame i + 1 leaves
+        lost[i:i + 2] = True
     assert sister["gate"][:, 1].tolist() == (keep29 & ~lost).tolist()
     assert pilots["gate"][:, 1].tolist() == keep29.tolist()  # the pilot bin keeps its local decision
     codes = s["pipelines"]["sister"]["codes"]
-    assert codes.get("gap", 0) + codes.get("timeout", 0) == 2 * lost.sum()
+    assert codes.get("end-of-queue", 0) == 2 * lost.sum()  # channels 18 and 29
 
 
-def test_replay_reorder_changes_nothing_and_n2_check(tmp_path):
+def test_replay_reorder_masks_each_delayed_frame_and_n2_check(tmp_path):
     clean = replay(tmp_path / "a")[2]["gate"]
     _, _, sister, _ = replay(tmp_path / "b", "reorder")
-    assert sister["gate"].tolist() == clean.tolist()
+    delayed = np.arange(clean.shape[0]) % 5 == 0  # its packet comes after the next write, behind the next packet
+    expected = clean.copy()
+    expected[delayed, :2] = 0  # 2532 and 2870, sisters of 18 and 29
+    assert sister["gate"].tolist() == expected.tolist()
     freqs = sister["coarse_freq"].tolist()
     dtv = 2 * N_PF * sister["dtv_pairs"].T
     path = tmp_path / "replay.h5"

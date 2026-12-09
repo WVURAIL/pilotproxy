@@ -24,9 +24,11 @@ ROLES = msg.bundle_roles(BUNDLE)
 
 
 class Rx:
-    """A receiver holding one bin of channel 29 (and optionally 18), with its releases recorded."""
+    """A receiver holding one bin of channel 29 (and optionally 18), with its releases recorded. The queue is the
+    Pathfinder's C = 24, so that only the rule under test masks; the end-of-queue tests set C = 4."""
 
     def __init__(self, channels=(29,), **params):
+        params.setdefault("c", 24)
         bins = {29: 2870, 18: 2532, 24: 2716}
         self.out = []
         self.alarms = []
@@ -173,13 +175,34 @@ def test_once_masked_a_frame_stays_masked():
 
 
 def test_end_of_queue_backstop_frees_a_slot_for_the_gpu():
-    """With C = 4 and one slot kept for the GPU's next write, a frame waits at most three writes."""
-    rx = Rx(timeout=0, k=100)
+    """With C = 4, one slot kept for the GPU's next write and one for the frame N2Accumulate holds, a frame waits
+    one write."""
+    rx = Rx(c=4, timeout=0, k=100)
     for i in range(6):
         rx.write(i)
-        assert len(rx.r.queue) <= 3
-    assert rx.codes() == {0: msg.QUEUE_END | X, 1: msg.QUEUE_END | X, 2: msg.QUEUE_END | X}
-    assert [tr for _, _, tr in rx.out] == [3 * T, 4 * T, 5 * T]
+        assert len(rx.r.queue) <= 1
+    assert rx.codes() == {i: msg.QUEUE_END | X for i in range(5)}
+    assert [tr for _, _, tr in rx.out] == [i * T for i in range(1, 6)]
+
+
+def test_end_of_queue_in_link_down_counts_as_link_down():
+    rx = Rx(c=4, timeout=0, k=3)
+    for i in range(5):
+        rx.write(i)
+    # link-down from the third silent write, at which frame 1 leaves
+    assert rx.codes() == {0: msg.QUEUE_END | X, 1: msg.LINK_DOWN | X, 2: msg.LINK_DOWN | X, 3: msg.LINK_DOWN | X}
+
+
+def test_a_released_frame_does_not_release_the_next():
+    """Two late frames in a row: the end of the queue releases only the oldest, and the next waits its own write."""
+    rx = Rx(c=4, timeout=0, k=100)
+    rx.write(0)
+    rx.packet(0, K)
+    rx.write(1)
+    rx.write(2)  # frame 1's packet is late: it leaves at frame 2's write
+    rx.packet(2, K, K, t=2.1 * T)  # frame 1's bit, after its release; frame 2's in time
+    rx.write(3)
+    assert rx.codes() == {0: msg.KEPT, 1: msg.QUEUE_END | X, 2: msg.KEPT}
 
 
 def test_frames_leave_in_order():
@@ -345,11 +368,11 @@ def test_frame_is_never_kept_without_its_keep_bit():
 
 
 def test_writer_never_blocks():
-    rx = Rx(timeout=0, k=10**6)
+    rx = Rx(c=4, timeout=0, k=10**6)
     for i in range(1000):
         rx.write(i)
-        assert len(rx.r.queue) <= rx.r.params.c - rx.r.params.spare
-    assert rx.r.counts[msg.QUEUE_END] == 997
+        assert len(rx.r.queue) <= rx.r.params.c - rx.r.params.spare - 2
+    assert rx.r.counts[msg.QUEUE_END] == 999
 
 
 def test_write_must_advance():

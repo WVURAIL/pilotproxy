@@ -101,7 +101,7 @@ class Receiver:
 
     # frame clock
     def write(self, s: int, now: float):
-        """The GPU writes frame s. It never waits: a full queue releases its oldest frame first."""
+        """The GPU writes frame s. It never waits: once the waiting frames fill their slots, the oldest leaves."""
         with self.lock:
             f = s // self.n_f
             if self.newest is not None and f <= self.newest:
@@ -109,16 +109,9 @@ class Receiver:
             for c in self.local:
                 self.silent[c] = 0 if c in self.heard else self.silent[c] + 1
                 if self.silent[c] >= self.params.k and self.down[c] is None:
-                    self.down[c] = now  # link-down: frames still wait out their timeout, then count as link-down
+                    self.down[c] = now  # link-down: frames still wait, then count as link-down
             self.heard.clear()
             self._check_alarms(now)
-            while len(self.queue) >= self.params.c - self.params.spare:
-                old = self.queue.popleft()  # end-of-queue backstop: the GPU needs a free slot
-                for c, code in old.state.items():
-                    if code is PENDING:
-                        old.state[c] = msg.QUEUE_END | msg.REJECT_BIT
-                self._emit(old, now)
-                self._release(now)
             deadline = now + self.params.timeout * self.period if self.params.timeout else math.inf
             fr = Frame(f, now, deadline)
             for c in self.local:
@@ -129,6 +122,16 @@ class Receiver:
             self.queue.append(fr)
             self.newest = f
             self._release(now)
+            # end of queue: N2Accumulate may hold one frame for its pair and the GPU needs `spare` slots, so the
+            # waiting frames have C - spare - 1. A frame therefore waits one write at C = 4.
+            while self.queue and len(self.queue) >= self.params.c - self.params.spare - 1:
+                old = self.queue.popleft()
+                for c, code in old.state.items():
+                    if code is PENDING:
+                        reason = msg.LINK_DOWN if self.down[c] is not None else msg.QUEUE_END
+                        old.state[c] = reason | msg.REJECT_BIT
+                self._emit(old, now)
+                self._release(now)
 
     def _initial(self, c: int, f: int) -> int | None:
         if self.mode != "wait":

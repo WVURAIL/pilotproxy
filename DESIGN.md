@@ -77,16 +77,18 @@ The receiver is the queue between the GPU correlator and `N2Accumulate`: `host_n
 | No decision | The pilot sent no decision for `f` | `UNDECIDED` |
 | Gap | A packet for frame `s` arrives while `f ≤ s - 2` has no decision. No later packet carries `f` | `GAP` |
 | Timeout | `f` has no decision 2 frame periods after its write | `TIMEOUT` |
-| End of queue | The GPU needs a slot for its next write and `f` is the oldest frame | `QUEUE_END` |
-| Link-down | `K = 3` consecutive writes passed with no packet of the channel. Every waiting frame of the channel, and each new one, is masked at once. Any packet of the channel ends link-down | `LINK_DOWN` |
+| End of queue | A write leaves `C - spare - 1` frames waiting, and `f` is the oldest. On the CHIME upgrade that is the next write | `QUEUE_END` |
+| Link-down | `K = 3` consecutive writes passed with no packet of the channel. A frame masked by the timeout or the end of the queue while the channel is in link-down is counted link-down. Any packet of the channel ends link-down | `LINK_DOWN` |
 | Epoch | The node's epoch changes. The queue is released and its state cleared | `EPOCH` |
 | Operator switch | The switch is set to mask (or to pass, with no reject bit) | `OFF` |
 
-A frame once masked stays masked, even when a late or reordered packet brings its bit. The GPU never waits: the end-of-queue rule frees a slot within the write. The network thread receives and applies packets. The frame-clocked thread writes frames and runs the timeouts. They share the queue under a lock. A channel in link-down for more than 1 s raises an alarm. The receiver counts every release by code and channel, and every refused packet by reason.
+A frame once masked stays masked, even when a late or reordered packet brings its bit. The GPU never waits: the end-of-queue rule frees a slot at the write. The network thread receives and applies packets. The frame-clocked thread writes frames and runs the timeouts. They share the queue under a lock. A channel in link-down for more than 1 s raises an alarm. The receiver counts every release by code and channel, and every refused packet by reason.
 
 A packet may name a frame the node has not yet written, up to `F = 2` frames ahead, as when the sister's clock lags the pilot's. Its decisions wait for the write. A packet further ahead is refused, as is one with another epoch, instrument or bundle hash, or a channel with no local bins. A refused packet changes no frame and does not end link-down.
 
-`N2Accumulate` holds the previous frame for its even/odd pair, so on the CHIME upgrade one more slot is in use. A frame can then wait 2 writes before the GPU needs its slot, which is the default timeout.
+The end of the queue leaves the waiting frames `C - spare - 1` slots: the GPU needs `spare` for its next write, and `N2Accumulate` may hold the previous frame for its even/odd pair. A frame released and not yet consumed does not count as waiting. On the CHIME upgrade, with `C = 4`, a frame therefore waits one write, 42 ms, and the correlator never stalls on the relay. The lag from a write to its bit is 5 ms median and 8 ms at p99.9 on loopback (P3 dry run, 2026-12-09), well inside the frame.
+
+So a frame is kept from its own packet. The next packet repeats its bit but arrives after the next write, when the frame has left. The repeat saves the frame only when the sister writes the frame later than the pilot. One lost or late packet costs its frame, and two lost packets cost two. At `C = 4` the 2-frame timeout never acts while the GPU writes. It sets the wait on a deeper queue, such as the Pathfinder's 24 frames, and when the writes stop.
 
 ### Transport
 
@@ -101,7 +103,7 @@ Where multicast is not available, the pilot sends each packet to a unicast fan-o
 |---|---|---|
 | `C`, queue slots | 4 | CHIME `gpu_buffer_depth`, which must stay 4 |
 | spare slots | 1 | The GPU's next write |
-| timeout | 2 frame periods (84 ms) | The wait the queue allows while `N2Accumulate` holds its previous frame |
+| timeout | 2 frame periods (84 ms) | The wait on a queue deeper than 4, and when the writes stop. At `C = 4` the end of the queue acts first, after one frame |
 | `K`, silent writes before link-down | 3 | Two consecutive lost packets never start it |
 | `F`, frames ahead | 2 | Covers a sister whose clock lags its pilot by up to 2 frames |
 | link-down alarm | 1 s | |
@@ -133,9 +135,7 @@ Where multicast is not available, the pilot sends each packet to a unicast fan-o
 `relay/test_receiver.py` has one test per release rule on a simulated clock. `relay/test_node.py` runs four Pathfinder pipelines at the real frame rate over loopback multicast and unicast. `relay/test_rehearsal.py` runs short rehearsals.
 
 The rehearsal of 2026-12-08 is in `~/work/relay-bit-2026-12-08/results.md`. On one host, in both layouts with the 4-slot queue:
-- Clean runs and 10-minute soaks kept every keep frame. The lag from a sister's write to the bit's arrival had p99 8 ms by multicast and 14 ms by the fan-out list, including the simulated detector time of 5 ms.
-- One lost packet cost nothing, two consecutive lost packets cost exactly one frame, and reordered packets cost nothing.
-- The share kept falls smoothly as the lag approaches the 84 ms timeout.
+- The lag from a sister's write to the bit's arrival had p99 8 ms by multicast and 14 ms by the fan-out list, and a maximum of 26 ms over the 10-minute soaks, including the simulated detector time of 5 ms. Every bit came within the one-frame wait.
 - No frame was kept without its keep bit in any run, and no GPU write found the queue without a free slot.
 
 The C benchmark puts the loopback transport at 6 us on the hot path and about 250 us for a receiver woken from sleep on the test laptop. A Kotekan stage should add well under 1 ms to the detector's latency.

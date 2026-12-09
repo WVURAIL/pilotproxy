@@ -36,8 +36,8 @@ the whole allocation needs each decision relayed to the nodes that hold the othe
 
 **Recommendation** (Section 4). Apply the mask at accumulation, option (B): a new DTV input to
 `N2Accumulate`, on both instruments, with the correlation buffer as the receiver's queue. On the
-CHIME upgrade that queue is `gpu_buffer_depth` = 4 frames, kept as it is, and a frame waits at most 2
-frame periods for its bit. Carry the packets by UDP multicast, one group per channel, with no broker.
+CHIME upgrade that queue is `gpu_buffer_depth` = 4 frames, kept as it is, and a frame waits one
+frame period for its bit. Carry the packets by UDP multicast, one group per channel, with no broker.
 
 **Status.** The relay is not implemented in kotekan; a prototype is in `relay/`. The detector runs in
 every Pathfinder X-engine node, where only the pilot bin is masked. Under fine decision v3 the
@@ -281,11 +281,14 @@ pilot clock more than `F` frames ahead. It does not end link-down.
   frame two or more ahead of it is masked at its write.
 - **Timeout.** A frame with no decision for the channel 2 frame periods after its write is masked
   `TIMEOUT`.
-- **End of queue.** When the GPU needs a slot for its next write and the oldest frame still waits,
-  that frame leaves with its waiting channels masked `QUEUE_END`. The GPU never waits.
+- **End of queue.** When a write leaves `C - spare - 1` frames waiting, the oldest leaves with its
+  waiting channels masked `QUEUE_END`. The GPU needs `spare` slots for its next write and
+  `N2Accumulate` may hold one frame for its pair, so the GPU never waits. A frame released and not
+  yet consumed does not count as waiting. On the CHIME upgrade (`C = 4`) a frame waits one write.
 - **Link-down.** After `K` consecutive writes with no accepted packet of the channel, the channel is
-  in link-down. Link-down masks nothing early: every frame still waits out its timeout, and a frame
-  that times out while its channel is in link-down is counted `LINK_DOWN` instead of `TIMEOUT`. Any
+  in link-down. Link-down masks nothing early: every frame still waits as long as any other, and a
+  frame masked by the timeout or the end of the queue while its channel is in link-down is counted
+  `LINK_DOWN`. Any
   accepted packet of the channel ends link-down at once. An alarm is raised once a channel has been
   in link-down for 1 s.
 - **Masked is final.** A frame once masked stays masked, even when a late or reordered packet
@@ -316,14 +319,17 @@ pilot clock more than `F` frames ahead. It does not end link-down.
 
 ### 3.6 Timing
 
-A frame waits for its bit at most 2 frame periods after its write, and never longer than the queue
-allows. A masked frame without a DTV decision is never counted as a detector mask. Its samples are
+A frame waits for its bit until the timeout, 2 frame periods after its write, or the end of the
+queue, whichever comes first. On the CHIME upgrade (`C = 4`) the end of the queue comes first, one
+frame period after the write, so the timeout never acts while the GPU writes. On the Pathfinder
+(`C = 24`) the timeout acts. This wait never stalls the correlator, and the lag from a write to its
+bit, 5 ms median and 8 ms at p99.9 on loopback (P3 dry run, 2026-12-09), is well inside one frame. A masked frame without a DTV decision is never counted as a detector mask. Its samples are
 counted under its own code, apart from both RFI and DTV (Section 3.9).
 
 The thesis's single-node rule ("everything for frame n is done before frame n+1 is ready",
 ch10:331) still binds the pilot's detector: it decides frame `n` before frame `n+1` is ready, so its
-own bins and its sent decision are never late on its account. The relay extends the wait to 2
-frames for bins that depend on another node's pilot.
+own bins and its sent decision are never late on its account. The relay extends the wait, as
+above, for bins that depend on another node's pilot.
 
 ### 3.7 Codes
 
@@ -356,12 +362,12 @@ architects may choose other values, within the rule that no code is a decision v
 
 | failure | response |
 |---|---|
-| one lost packet | the next packet carries the frame: no loss |
-| two consecutive lost packets | the frame both carried is masked: `TIMEOUT` at 2 frames, or `GAP` when the next packet arrives first. Exactly one frame per pair of losses |
-| packets reordered | no loss while a frame's own packet or the next one arrives before the packet two frames later. Otherwise the frame is masked `GAP` |
-| pilot alive but late by more than the timeout | its frames are masked `TIMEOUT`. Its packets still arrive, so the channel never enters link-down, and frames whose bits arrive in time are kept |
-| pilot stalls, then sends its backlog | frames whose bits arrive within the timeout are kept; the rest are masked at the timeout (`LINK_DOWN` after `K` silent writes); the first packet of the backlog ends link-down |
-| pilot node down, or relay layer down | every frame of the channel masked at its timeout, counted `LINK_DOWN` after `K` frames, an alarm after 1 s. Each channel's bins on its own pilot node are unaffected (local feed) |
+| one lost packet | the next packet carries the frame. Where the wait is one frame (CHIME upgrade) it comes after the frame has left, unless the sibling writes later than the pilot: the frame is masked `QUEUE_END`. Where the wait is 2 frames (Pathfinder): no loss |
+| two consecutive lost packets | one frame wait: both frames masked `QUEUE_END`. 2-frame wait: the frame both carried is masked, `TIMEOUT` at 2 frames or `GAP` when the next packet arrives first |
+| packets reordered | no loss while a frame's own packet, or the next one, arrives within the wait. Otherwise the frame is masked |
+| pilot alive but late by more than the wait | its frames are masked `QUEUE_END` or `TIMEOUT`. Its packets still arrive, so the channel never enters link-down, and frames whose bits arrive in time are kept |
+| pilot stalls, then sends its backlog | frames whose bits arrive within the wait are kept; the rest are masked at the end of the wait (`LINK_DOWN` after `K` silent writes); the first packet of the backlog ends link-down |
+| pilot node down, or relay layer down | every frame of the channel masked at the end of its wait, counted `LINK_DOWN` after `K` frames, an alarm after 1 s. Each channel's bins on its own pilot node are unaffected (local feed) |
 | sibling restarted | its queue starts empty; it refuses packets until its first write |
 | detector did not test a frame | the packet says no decision: `UNDECIDED`, masked at once |
 | duplicate packet | the first decision for a frame is used |
@@ -559,16 +565,18 @@ lag is `λ = skew + L + J`:
 - `skew`: how much later the pilot node writes frame `s` than the sibling does. A persistent skew
   uses up that much of the timeout permanently.
 
-**Queue depth.** With `C` slots and one spare for the GPU's next write, a frame can wait `C - 1`
-writes before the GPU needs its slot. `N2Accumulate` sums frames in pairs, keeps the previous frame,
-and releases it only on the next iteration (`N2Accumulate.cpp:645-654,758-773`), which takes one more
-slot. On the CHIME upgrade, with `C = 4`, a frame can therefore wait 2 frame periods (84 ms), which
-is the recommended timeout. On the Pathfinder, with `C = 24`, the same timeout leaves the queue
-nearly empty.
+**Queue depth.** With `C` slots and one spare for the GPU's next write, `C - 1` frames can be full.
+`N2Accumulate` sums frames in pairs, keeps the previous frame, and releases it only on the next
+iteration (`N2Accumulate.cpp:645-654,758-773`), which may take one of them. The waiting frames
+therefore have `C - spare - 1` slots, and the oldest leaves at the write that fills them. On the
+CHIME upgrade, with `C = 4`, a frame waits one frame period (42 ms). On the Pathfinder, with
+`C = 24`, the 2-frame timeout leaves the queue nearly empty.
 
-**One lost packet** costs nothing when `λ` stays under one frame period, since the next packet
-carries the frame and arrives one period later. **Two consecutive lost packets** lose the frame they
-both carried.
+**One lost packet** costs nothing on the Pathfinder when `λ` stays under one frame period, since the
+next packet carries the frame and arrives one period later. On the CHIME upgrade the next packet
+comes after the frame has left, unless `skew` is negative by more than `L`, so one lost packet costs
+its frame. **Two consecutive lost packets** lose the frame they both carried, and on the CHIME
+upgrade the frame after it.
 
 ### 4.4 Timeout
 
@@ -578,9 +586,10 @@ bits that arrive within the timeout. No rule masks a frame whose bit arrives in 
 channel's packets keep arriving, so the share kept falls smoothly as the lag grows.
 
 *Recommendation:* 2 frame periods (84 ms) on both instruments, so that the two share one set of
-parameters and the CHIME upgrade keeps its 4-slot queue. Set it finally from the soak test. If the
-measured lag needs more, the CHIME accumulator's inputs need their own depth parameter, with
-`gpu_buffer_depth` kept at 4 (Section 4.2).
+parameters. On the CHIME upgrade's 4-slot queue the end of the queue acts first, after one frame,
+so the timeout matters there only when the writes stop. Set it finally from the soak test. If the
+measured lag needs a longer wait on the CHIME upgrade, its accumulator's inputs need their own
+depth parameter, with `gpu_buffer_depth` kept at 4 (Section 4.2).
 
 ### 4.5 Where the receiver runs
 
@@ -601,7 +610,7 @@ frame-clocked thread, as the single producer of that pipeline's DTV input.
 | siblings of a pilot | 0 to 15 | 15 |
 | multicast groups per pipeline | up to 23, typically 4 to 6 under a strided map | 23 |
 | correlation buffer and co-inputs | 4 frames, sized by `gpu_buffer_depth` (`chime_upgrade_n2.j2:663-665,870-872,881-883,892-894,900-902`) | 24 frames (`chord_pathfinder.j2:573-578`) |
-| longest wait for a bit | 2 frames (84 ms), the timeout and the queue | 2 frames (84 ms), the timeout |
+| longest wait for a bit | 1 frame (42 ms), the end of the queue | 2 frames (84 ms), the timeout |
 
 **Packet rate.** 23.8 packets/s per channel. The pilot nodes send 23 x 23.8, about 550 packets/s,
 for the whole band. At 32 B plus about 42 B of UDP, IP and Ethernet headers, that is about 41 kB/s
@@ -638,10 +647,12 @@ at least one sibling, run under (B).
   show buffer occupancies, but not the absence of capture loss; that is for the soak.
 
 Run a clean pass, then repeat with each of these:
-1. **One packet dropped.** Outputs identical to the clean pass.
-2. **Two consecutive packets dropped.** Exactly one frame masked, `TIMEOUT` or `GAP`, everything else
-   identical.
-3. **Packets reordered.** Adjacent packets swapped: outputs identical to the clean pass.
+1. **One packet dropped.** As in Section 3.8: no loss with a 2-frame wait, its frame masked with a
+   one-frame wait. Everything else identical to the clean pass.
+2. **Two consecutive packets dropped.** As in Section 3.8: one frame masked with a 2-frame wait, two
+   with a one-frame wait. Everything else identical.
+3. **Packets reordered.** Adjacent packets swapped: with a 2-frame wait, outputs identical to the
+   clean pass; with a one-frame wait, each frame whose packet comes after the next write masked.
 4. **A duplicate, a wrong epoch, a wrong bundle hash, an `s` off a frame boundary, and an `s` beyond
    `F`.** No change to the output, one refusal each.
 5. **The pilot silenced.** Link-down after `K` frames on every sibling, an alarm after 1 s, and
@@ -658,7 +669,7 @@ Run a clean pass, then repeat with each of these:
 11. **The relay layer stopped.** Link-down on every sibling of every channel, the GPU at its normal
     pace, and recovery on the first packet.
 12. **The receiver stage killed.** The watchdog stops the pipeline with an error; it does not stall.
-13. **The queue.** Every packet delayed by just under the timeout: every frame kept, the
+13. **The queue.** Every packet delayed by just under the wait: every frame kept, the
     correlation-buffer occupancy at most `C - 1`, and the GPU never waiting for a free slot.
 14. **The operator switch.** Under mask every relayed bin is masked, under pass bit-identical to a
     run without the relay.

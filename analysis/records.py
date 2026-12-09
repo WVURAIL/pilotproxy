@@ -26,7 +26,7 @@ t_write), with the per-bin row it writes and the arrival of each bit:
     channels     int [C]             Receiver::local(), the relayed channels with local bins
     t_write      float64 [T]         monotonic s of the frame's write
     t_arrival    float64 [T, C]      monotonic s of the first packet carrying a decision for the frame, NaN if none
-The stage does not write this record yet.
+DtvRelayReceiver writes this record when `record_dir` is set (WVURAIL/kotekan dtv-sender), one file per `record_frames` frames.
 
 Metrics (.csv, optional), one Prometheus sample per row: time_ns, metric, freq_id, reason, value (empty labels
 blank).

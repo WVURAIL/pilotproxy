@@ -52,7 +52,8 @@ def collect(dtv_dir, product, channels):
             seq = int(attrs["fpga_seq_num"])
             for channel in channels:
                 if channel in coarse:
-                    rows = data[:, coarse.index(channel)]
+                    # a copy, so the window's other channels are freed (a view keeps the whole window)
+                    rows = data[:, coarse.index(channel)].copy()
                     held = found[channel].get(seq)
                     if held is not None and not np.array_equal(held, rows):
                         sys.exit(f"dtv_{product} windows at fpga_seq_num {seq} differ between {origin[channel, seq]} "

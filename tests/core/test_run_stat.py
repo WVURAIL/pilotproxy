@@ -173,3 +173,12 @@ def test_check_tool_stops_on_two_windows_with_one_sequence_number(run):
     assert done.returncode == 1 and "fpga_seq_num 0 differ" in done.stderr
 
 
+
+
+def test_check_tool_keeps_only_the_channel_rows(run):
+    pytest.importorskip("hdf5plugin")      # the tools read Kotekan's bitshuffled files
+    # a view of a window's column would keep the whole window (every frequency of the half) in memory
+    stats = _tool("check_pathfinder_dtv_run").collect(str(run["dtv"]), "stat", [V3, V1])
+    for channel in (V3, V1):
+        for rows in stats[channel].values():
+            assert rows.base is None and rows.shape == (BLOCKS, 2)

@@ -104,6 +104,15 @@ def test_sweep_tool_on_a_pathfinder_run(tmp_path):
     assert "2531,18,all,131072,2.000000,8,7,0.875000" in lines            # 2100 / 1000 > 2: one frame flagged
     assert (out / "sweep.png").exists()
 
+    # a pilot missing from the run is reported, and the sweep fails
+    missing = tmp_path / "missing"
+    result = subprocess.run([sys.executable, str(ROOT / "tools" / "sweep_dtv_words.py"), "--dtv-dir", str(dtv),
+                             "--channels", "2531", "2869", "--output-dir", str(missing)],
+                            capture_output=True, text=True)
+    assert result.returncode == 1 and "no frames for freq_ids [2869]" in result.stderr
+    report = {r["channel"]: r for r in json.loads((missing / "sweep.json").read_text())["channels"]}
+    assert report[2869]["frames"] == 0 and report[2531]["frames"] == blocks
+
 
 def test_sweep_tool_on_chime_raw_files(tmp_path):
     from chime_raw import write_raw

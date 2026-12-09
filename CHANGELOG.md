@@ -5,6 +5,10 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- `docs/evidence/core_timing_ab_laptop_2026-12-09` times kernel core 6.0.0 against 4.2.0 on the laptop RTX 5000
+  Ada, idle, with the cores alternated frame by frame: the output is bit-identical, and 6.0.0's median time is 0.1 to
+  1.0% lower in every form (one channel, 16 in sequence, 16 in one batch, 16 paced).
+
 - `pilot_proxy.chime.raw_files` also reads the CHIME `dtv_mask` and `dtv_stat` files that `hdf5FileWrite` writes
   with per-frame metadata (WVURAIL/kotekan `dtv-chime-writer`), about 1.6 kB per frame instead of 298 kB. The
   `chime` extra needs `hdf5plugin`.

@@ -10,10 +10,10 @@ at or below u. A row the detector did not test is kept at every word, a frame wi
 missing block is not counted. The flagged fraction is one minus the kept fraction.
 
 Reads the dtv_stat files of a Pathfinder run (recv files or combine_pathfinder_dtv_run.py files, --dtv-dir) or
-the raw files of the CHIME upgrade (--chime-dir). Writes sweep.csv (every channel, hour and word; hour "all" for
-the whole run), sweep.json (counts, the kept fraction at the bundle's words and at --words, and keep-word
+the HDF5 or raw files of the CHIME upgrade (--chime-dir). Writes sweep.csv (every channel, hour and word; hour
+"all" for the whole run), sweep.json (counts, the kept fraction at the bundle's words and at --words, and keep-word
 quantiles) and sweep.png. Hours are UTC hours of day, from the window times recv writes (Pathfinder) or each
-frame's first_packet_recv_time (CHIME). Needs numpy, h5py, hdf5plugin (Pathfinder) and pilot-proxy.
+frame's first_packet_recv_time (CHIME). Needs numpy, h5py, hdf5plugin (except for CHIME raw files) and pilot-proxy.
 """
 import argparse
 import json

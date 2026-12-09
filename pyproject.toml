@@ -52,6 +52,7 @@ plot = [
 ]
 chime = [
   "h5py",
+  "hdf5plugin",
   "pyyaml",
   "matplotlib",
 ]

@@ -8,6 +8,7 @@ import numpy as np
 from relay import messages as msg
 
 WORD = 75000  # eta about 1.144
+FRAME0_NS, SEQ_NS = 1_765_000_000_000_000_000, 2560  # the N2 files' time base
 
 
 def bundle(pilots: dict[int, int], word: int = WORD, control: int | None = None) -> dict:
@@ -50,7 +51,8 @@ def centre(instrument: int, k: int) -> float:
 
 def write_n2(path, instrument: int, freqs, start, length, dtv, enabled, power=None, pl=None):
     """An hdf5N2Write file: CHORD layout on the Pathfinder, CHIME layout (counts under /flags) on CHIME.
-    dtv, enabled, power and pl are [F, T]; valid = length - pl - dtv, rfi_only = 0."""
+    dtv, enabled, power and pl are [F, T]; valid = length - pl - dtv, rfi_only = 0. enabled None leaves
+    frac_dtv_mask_enabled out, as CHIME's archiver does."""
     import h5py
 
     freqs = list(freqs)
@@ -67,7 +69,9 @@ def write_n2(path, instrument: int, freqs, start, length, dtv, enabled, power=No
         h["fpga_start_tick"] = np.asarray(start, np.uint64)
         h["frame_length_fpga_ticks"] = length.astype(np.uint64)
         h["frames_added"] = np.ones((F, T), np.uint8)
-        h["frac_dtv_mask_enabled"] = np.asarray(enabled, np.float32)
+        h.attrs["frame0_unix_ns"], h.attrs["fpga_seq_length_ns"] = FRAME0_NS, SEQ_NS
+        if enabled is not None:
+            h["frac_dtv_mask_enabled"] = np.asarray(enabled, np.float32)
         vis = np.zeros((F, 3, T), np.complex64)
         vis[:, 0], vis[:, 2], vis[:, 1] = power, power, 0.1
         h["vis"] = vis
@@ -81,3 +85,16 @@ def pair_skips(gate: np.ndarray) -> np.ndarray:
     """[T] per frame: True where the frame's even-odd pair (from frame 0) is skipped."""
     g = gate.reshape(-1, 2).astype(bool)
     return np.repeat(~g.all(axis=1), 2)
+
+
+def seq_time(seq) -> int:
+    """Unix ns of an FPGA seq on the synthetic time base."""
+    return FRAME0_NS + int(seq) * SEQ_NS
+
+
+def write_schedule(path, rows):
+    """rows of (valid_at_time_ns, enabled[, posted_time_ns])."""
+    with open(path, "w") as f:
+        f.write("valid_at_time_ns,enabled,posted_time_ns\n")
+        for r in rows:
+            f.write(f"{r[0]},{str(bool(r[1])).lower()},{r[2] if len(r) > 2 else ''}\n")

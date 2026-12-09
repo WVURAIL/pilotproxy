@@ -2,11 +2,12 @@
 
     python3 -m analysis.gate_check --instrument pathfinder --bundle BUNDLE/pilot_profiles.json \
         --stat 'DTV_DIR/**/dtv_stat.*.h5' --n2 'VIS_DIR/*.h5' [--metrics metrics.csv] [--mask-control] \
-        [--pair-origin SEQ] [--out report.json]
+        [--schedule mask_schedule.csv] [--pair-origin SEQ] [--out report.json]
 
 For each pilot the gate decides, the frames it flags are those whose dtv_stat row at the word is untested, has
 d_rho = 0, or fails n_peak 2^16 <= u d_rho. N2Accumulate pairs even and odd frames and skips a pair when either
-frame is flagged. Per N2 bin, labelled by frac_dtv_mask_enabled:
+frame is flagged. Per N2 bin, labelled by frac_dtv_mask_enabled or, where the files lack it, by --schedule (the
+posted mask switches; see mask_onoff and records.py):
   - mask on: the DTV-skipped ticks of the pilot bin (frame_length - valid - pl - rfi_only) equal 2 N_f times its
     flagged pairs, less at most the bin's lost samples;
   - mask off: zero;
@@ -22,6 +23,8 @@ import argparse
 import json
 import sys
 
+import numpy as np
+
 from relay import messages as msg
 
 from . import records as rec
@@ -29,12 +32,12 @@ from . import records as rec
 
 def check_pilot(n2: dict, frames: rec.Frames, n_f: int) -> dict:
     out = dict(on=dict(bins=0, failed=0, skipped_pairs=0, dtv_ticks=0), off=dict(bins=0, failed=0, dtv_ticks=0),
-               switched=0, uncovered=0, failures=[])
+               switched=0, unscheduled=0, uncovered=0, failures=[])
     for t in range(n2["start"].size):
-        st = rec.state(n2["enabled"][t])
+        st = n2["state"][t]
         p = frames.pairs(n2["start"][t], n2["length"][t])
-        if st == "switched":
-            out["switched"] += 1
+        if st not in ("on", "off"):
+            out[st] += 1
             continue
         if p[2]:
             out["uncovered"] += 1
@@ -64,11 +67,13 @@ def check_metrics(rows: list[dict], gated: set[int]) -> dict:
 
 
 def run(instrument: int, bundle: dict, stat_paths, n2_paths, metrics_path=None, mask_control=False,
-        origin=None) -> dict:
+        origin=None, schedule_path=None, timebase=None, lag_ns=None) -> dict:
     n_f = msg.FRAME_LENGTH[instrument]
     pilots = rec.bundle_words(bundle, mask_control)
     pairs = rec.load_pairs(stat_paths, n_f)
     n2 = rec.load_n2(n2_paths, instrument)
+    schedule = rec.read_schedule(schedule_path, n2_paths, timebase)
+    labels = rec.label_states(n2, schedule, n_f)
     if origin is None:
         origin = min(int(a["start"][0]) for a in n2.values() if a["start"].size)
     report = dict(pair_origin=origin, pilots={}, other_bins={})
@@ -88,10 +93,16 @@ def run(instrument: int, bundle: dict, stat_paths, n2_paths, metrics_path=None, 
                  for r in report["pilots"].values()]
     checks = {"every pilot: mask-on skips equal flagged pairs, mask-off none": bool(pilots_ok) and all(pilots_ok),
               "every other bin: no DTV skip (N2 counts)": not report["other_bins"]["with_dtv_skips"]}
+    metrics = rec.load_metrics(metrics_path) if metrics_path else None
     if metrics_path:
-        m = check_metrics(rec.load_metrics(metrics_path), set(pilots))
+        m = check_metrics(metrics, set(pilots))
         report["metric_samples"] = m.pop("samples")
         checks.update(m)
+    if schedule is not None:
+        has_file = any(np.isfinite(a["enabled"]).any() for a in n2.values())
+        sr, sc = rec.schedule_checks(n2, schedule, metrics, lag_ns, labels["disagreements"] if has_file else None)
+        report["schedule"] = dict(labels, **sr)
+        checks.update(sc)
     report["checks"] = checks
     return report
 
@@ -105,10 +116,11 @@ def main(argv=None) -> int:
     p.add_argument("--metrics", help="metrics CSV: time_ns, metric, freq_id, reason, value")
     p.add_argument("--mask-control", action="store_true", help="the run set dtv_mask_control")
     p.add_argument("--pair-origin", type=int, help="fpga_start_tick of the run's first N2 bin")
+    rec.add_schedule_args(p, metrics=False)
     p.add_argument("--out", help="write the report as JSON")
     a = p.parse_args(argv)
     r = run(rec.INSTRUMENTS[a.instrument], rec.read_bundle(a.bundle), a.stat, a.n2, a.metrics, a.mask_control,
-            a.pair_origin)
+            a.pair_origin, a.schedule, rec.timebase_arg(a), rec.lag_arg(a))
     for k, x in r["pilots"].items():
         if "error" in x:
             print(f"{k} ch{x['channel']}: {x['error']}")
@@ -116,6 +128,7 @@ def main(argv=None) -> int:
         print(f"{k} ch{x['channel']}: {x['flagged_frames']} of {x['frames']} frames flagged; mask on "
               f"{x['on']['bins']} bins, {x['on']['skipped_pairs']} pairs expected, {x['on']['failed']} failed; "
               f"mask off {x['off']['bins']} bins, {x['off']['failed']} failed; {x['switched']} switched, "
+              f"{x['unscheduled']} unscheduled, "
               f"{x['uncovered']} uncovered")
     print(f"other bins: {r['other_bins']['bins']}, with DTV skips: {r['other_bins']['with_dtv_skips'] or 'none'}")
     for name, ok in r["checks"].items():

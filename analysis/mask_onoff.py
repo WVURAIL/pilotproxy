@@ -2,10 +2,15 @@
 
     python3 -m analysis.mask_onoff --instrument chime --bundle BUNDLE/pilot_profiles.json \
         --stat 'DTV_DIR/*.npz' --n2 'N2_DIR/*.h5' [--records 'RX_DIR/*.npz'] [--mask-control] \
-        [--pair-origin SEQ] [--out OUT_DIR]
+        [--schedule mask_schedule.csv [--metrics metrics.csv]] [--pair-origin SEQ] [--out OUT_DIR]
 
 The CHIME counterpart of pilotproxy's compare_pathfinder_dtv_mask.py, for every bin of each relayed channel and
-of the control. Each N2 bin is labelled by frac_dtv_mask_enabled: on (1), off (0) or switched (left out).
+of the control. Each N2 bin is labelled by frac_dtv_mask_enabled: on (1), off (0) or switched (left out). CHIME's
+archived N2 does not keep frac_dtv_mask_enabled; there --schedule labels each bin from the posted switches
+(records.py gives the format and kotekan's rule): on, off, or mixed (a switch inside it; left out). Where the files
+have frac_dtv_mask_enabled it decides, and any disagreement with the schedule fails a check. With --schedule, the
+bins the schedule has off must have no DTV-skipped ticks, and with --metrics the DTV skips in the metrics must
+follow the schedule's on and off periods.
 
 Row 4. A bin's frames are flagged when the pilot of any relayed channel it lies in rejects them at the word. With
 --mask-control the control is relayed, so its bins are flagged by its pilot like any other channel's. With --records, frames the receiver masked by a rule (gap,
@@ -67,11 +72,11 @@ def bin_flags(k: int, instrument: int, channel_flags: dict, records: list[dict])
 
 def row4(n2: dict, frames: rec.Frames | None, n_f: int) -> dict:
     out = {s: dict(bins=0, failed=0, excised=0.0, flagged=0.0) for s in ("on", "off")}
-    out.update(switched=0, uncovered=0, failures=[])
+    out.update(switched=0, unscheduled=0, uncovered=0, failures=[])
     for t in range(n2["start"].size):
-        st = rec.state(n2["enabled"][t])
-        if st == "switched":
-            out["switched"] += 1
+        st = n2["state"][t]
+        if st not in ("on", "off"):
+            out[st] += 1
             continue
         if frames is None:
             expected = 0
@@ -107,7 +112,7 @@ def pilot_line(n2: dict, pilot: int, sisters: list[int], frames: rec.Frames) -> 
     with np.errstate(invalid="ignore", divide="ignore"):
         e = pp / np.nanmedian(np.stack([pick(k) for k in sisters]), axis=0) - 1
     i = np.searchsorted(a["start"], start)
-    st = np.array([rec.state(v) for v in a["enabled"][i]])
+    st = a["state"][i]
     length = a["length"][i]
     x_all = np.array([frames.all_value(s, n) for s, n in zip(start, length)])
     x_kept = np.array([frames.kept_value(s, n) for s, n in zip(start, length)])
@@ -142,7 +147,7 @@ def spectra(n2: dict, bins: list[int]) -> dict:
     for st in ("on", "off"):
         out[st] = {}
         for k in bins:
-            sel = np.array([rec.state(v) == st for v in n2[k]["enabled"]]) & np.isfinite(n2[k]["power"])
+            sel = (n2[k]["state"] == st) & np.isfinite(n2[k]["power"])
             out[st][str(k)] = float(n2[k]["power"][sel].mean()) if sel.any() else None
     return out
 
@@ -159,7 +164,7 @@ def plot(c: int, n2: dict, bins: list[int], spec: dict, path: Path):
         img = np.full((len(bins), start.size), np.nan)
         for r, k in enumerate(bins):
             a = n2[k]
-            sel = np.array([rec.state(v) == st for v in a["enabled"]])
+            sel = a["state"] == st
             img[r, np.searchsorted(start, a["start"])[sel]] = a["power"][sel]
         with np.errstate(divide="ignore", invalid="ignore"):
             images[st] = 10 * np.log10(img[:, np.isfinite(img).any(axis=0)])
@@ -184,7 +189,7 @@ def plot(c: int, n2: dict, bins: list[int], spec: dict, path: Path):
 
 
 def run(instrument: int, bundle: dict, stat_paths, n2_paths, record_paths=(), mask_control=False, origin=None,
-        out_dir: Path | None = None) -> dict:
+        out_dir: Path | None = None, schedule_path=None, metrics_path=None, timebase=None, lag_ns=None) -> dict:
     n_f = msg.FRAME_LENGTH[instrument]
     roles = msg.bundle_roles(bundle, mask_control=mask_control)
     pilots = rec.bundle_words(bundle, mask_control)
@@ -193,6 +198,8 @@ def run(instrument: int, bundle: dict, stat_paths, n2_paths, record_paths=(), ma
     channels = sorted(set(roles.words) | ({msg.CONTROL_CHANNEL} if msg.CONTROL_CHANNEL in roles.pilots else set()))
     want = {k for c in channels for k in range(8192) if c in msg.bin_channels(instrument, k)}
     n2 = rec.load_n2(n2_paths, instrument, want, power=True)
+    schedule = rec.read_schedule(schedule_path, n2_paths, timebase)
+    labels = rec.label_states(n2, schedule, n_f)
     if origin is None:
         origin = min(int(a["start"][0]) for a in n2.values() if a["start"].size)
     channel_flags = {c: (pairs[k][0], rec.flags(pairs[k][1], w)) for k, (c, w) in pilots.items() if k in pairs}
@@ -227,6 +234,12 @@ def run(instrument: int, bundle: dict, stat_paths, n2_paths, record_paths=(), ma
             except ImportError:
                 pass
     report["checks"] = {"row 4 and row 5 pass on every channel": bool(checks_ok) and all(checks_ok)}
+    if schedule is not None:
+        has_file = any(np.isfinite(a["enabled"]).any() for a in n2.values())
+        sr, sc = rec.schedule_checks(n2, schedule, rec.load_metrics(metrics_path) if metrics_path else None, lag_ns,
+                                     labels["disagreements"] if has_file else None)
+        report["schedule"] = dict(labels, **sr)
+        report["checks"].update(sc)
     return report
 
 
@@ -239,12 +252,13 @@ def main(argv=None) -> int:
     p.add_argument("--records", nargs="*", default=(), help="receiver records, .npz per pipeline (globs allowed)")
     p.add_argument("--mask-control", action="store_true", help="the run masked the control (mask_control): it is relayed")
     p.add_argument("--pair-origin", type=int, help="fpga_start_tick of the run's first N2 bin")
+    rec.add_schedule_args(p)
     p.add_argument("--out", type=Path, help="directory for mask_onoff.json and the spectrograms")
     a = p.parse_args(argv)
     if a.out:
         a.out.mkdir(parents=True, exist_ok=True)
     r = run(rec.INSTRUMENTS[a.instrument], rec.read_bundle(a.bundle), a.stat, a.n2, a.records, a.mask_control,
-            a.pair_origin, a.out)
+            a.pair_origin, a.out, a.schedule, a.metrics, rec.timebase_arg(a), rec.lag_arg(a))
     for c, x in r["channels"].items():
         on = [v["on"] for v in x["row4"].values()]
         failed = sum(v["on"]["failed"] + v["off"]["failed"] for v in x["row4"].values())

@@ -204,7 +204,9 @@ def test_shadow_fails(tmp_path, kw, failed):
 CH_BUNDLE = syn.bundle({29: 614}, control=491)
 
 
-def c4_run(tmp_path, removed=True, bins=12, per_bin=40):
+def c4_run(tmp_path, removed=True, bins=12, per_bin=40, file_state=True, schedule=None, extra_dtv=None):
+    """Channel 29 and the control on CHIME; N2 bins alternate mask off and on. schedule: a function of the bin
+    starts giving the schedule rows, written to a CSV; file_state False leaves frac_dtv_mask_enabled out."""
     n = bins * per_bin
     seq = SEQ0 // N_PF * N_CH + N_CH * np.arange(n)
     stat = syn.pairs(n, 7, keep_share=0.6)
@@ -229,9 +231,22 @@ def c4_run(tmp_path, removed=True, bins=12, per_bin=40):
     dtv += [np.zeros(bins, np.int64)] * len(control)
     freqs = channel + control
     start = seq[0] + N_CH * per_bin * np.arange(bins)
+    if extra_dtv is not None:
+        dtv[freqs.index(614)][extra_dtv] += 2 * N_CH
     syn.write_n2(tmp_path / "n2.h5", CH, freqs, start, [per_bin * N_CH] * bins, dtv,
-                 np.tile(on, (len(freqs), 1)), power=power)
-    return mask_onoff.run(CH, CH_BUNDLE, [str(tmp_path / "stat.npz")], [str(tmp_path / "n2.h5")], out_dir=tmp_path)
+                 np.tile(on, (len(freqs), 1)) if file_state else None, power=power)
+    path = None
+    if schedule is not None:
+        path = tmp_path / "schedule.csv"
+        syn.write_schedule(path, schedule(start))
+    return mask_onoff.run(CH, CH_BUNDLE, [str(tmp_path / "stat.npz")], [str(tmp_path / "n2.h5")], out_dir=tmp_path,
+                          schedule_path=path)
+
+
+def c4_schedule(start, on=None):
+    """A switch at each bin start, the mask on in the odd bins."""
+    on = np.arange(len(start)) % 2 == 1 if on is None else on
+    return [(syn.seq_time(s), o) for s, o in zip(start, on)]
 
 
 def test_c4_passes_when_the_channel_is_gated_and_the_line_removed(tmp_path):
@@ -259,3 +274,96 @@ def test_c4_fails_when_the_line_stays(tmp_path):
     r = c4_run(tmp_path, removed=False)
     assert r["channels"]["29"]["row4_pass"] and not r["channels"]["29"]["row5"]["agrees"]
     assert not r["checks"]["row 4 and row 5 pass on every channel"]
+
+
+# ---------------------------------------------------------------- the mask schedule
+
+def test_schedule_follows_kotekan_s_switch_rule(tmp_path):
+    n_f, t = N_CH, syn.seq_time
+    s0 = 100 * N_CH
+    # on from mid-frame 3 of sample 1 (frames 0-9 of 10 per sample), off inside the last frame of sample 2
+    rows = [(t(s0), False), (t(s0 + 13 * n_f + 5), True), (t(s0 + 29 * n_f + 7), False)]
+    syn.write_schedule(tmp_path / "s.csv", rows)
+    sched = rec.Schedule(rec.load_schedule(tmp_path / "s.csv"), syn.FRAME0_NS, syn.SEQ_NS)
+    start = s0 - 10 * n_f + 10 * n_f * np.arange(5)
+    assert sched.samples(start, [10 * n_f] * 5, n_f).tolist() == ["unscheduled", "off", "mixed", "on", "off"]
+    # a time a frame starts at switches from that frame, a time just after it from the next
+    assert sched.samples([s0 + 13 * n_f], [n_f], n_f).tolist() == ["off"]
+    assert sched.samples([s0 + 14 * n_f], [n_f], n_f).tolist() == ["on"]
+
+
+def test_schedule_resolves_past_times_and_replaces_pending_switches(tmp_path):
+    posted = 1_765_000_123_400_000_000
+    assert rec.switch_time_ns(posted - 1, posted) == 1_765_000_125_000_000_000  # next whole 5 s at least 1 s on
+    assert rec.switch_time_ns(posted + 1, posted) == posted + 1
+    rows = [(posted + 20 * 10**9, True, posted), (posted + 40 * 10**9, False, posted + 10 * 10**9),
+            (0, True, posted + 60 * 10**9)]
+    syn.write_schedule(tmp_path / "s.csv", rows)
+    # the second POST came before the first switch applied, so it replaced it
+    assert rec.load_schedule(tmp_path / "s.csv") == [(posted + 40 * 10**9, False), (1_765_000_185_000_000_000, True)]
+
+
+def test_c4_labels_bins_from_the_schedule_without_frac_dtv_mask_enabled(tmp_path):
+    r = c4_run(tmp_path, file_state=False, schedule=c4_schedule)
+    ch = r["channels"]["29"]
+    assert ch["row4_pass"] and ch["row5"]["agrees"] and ch["row5"]["far_below"], ch["row5"]
+    assert all(r["checks"].values()), r["checks"]
+    assert "frac_dtv_mask_enabled agrees with the schedule" not in r["checks"]
+    assert r["schedule"]["schedule_states"]["mixed"] == 0
+
+
+def test_c4_drops_a_bin_the_schedule_switches_inside(tmp_path):
+    def late(start):
+        rows = c4_schedule(start)
+        rows[6] = (rows[6][0] - 10 * N_CH * syn.SEQ_NS, False)  # off from inside bin 5, which is on
+        return rows
+    r = c4_run(tmp_path, file_state=False, schedule=late)
+    x = r["channels"]["29"]["row4"]["614"]
+    assert x["switched"] == 1 and x["on"]["bins"] == 5 and all(r["checks"].values()), r["checks"]
+
+
+def test_c4_reports_the_schedule_against_frac_dtv_mask_enabled(tmp_path):
+    r = c4_run(tmp_path, schedule=c4_schedule)
+    assert all(r["checks"].values()) and r["schedule"]["disagreements"] == 0
+    flipped = lambda start: c4_schedule(start, on=np.arange(len(start)) % 2 == 0)
+    r = c4_run(tmp_path, schedule=flipped)
+    assert r["channels"]["29"]["row4_pass"]  # the file decides
+    assert not r["checks"]["frac_dtv_mask_enabled agrees with the schedule"]
+    assert not r["checks"]["no DTV skips where the schedule has the mask off"]
+    assert r["schedule"]["disagreements"] > 0
+
+
+def test_c4_fails_on_dtv_skips_in_a_bin_the_schedule_has_off(tmp_path):
+    r = c4_run(tmp_path, file_state=False, schedule=c4_schedule, extra_dtv=4)
+    assert r["schedule"]["schedule_off_samples_with_dtv_skips"] == {"614": 1}
+    assert not r["checks"]["no DTV skips where the schedule has the mask off"]
+
+
+def test_gate_check_takes_the_schedule(tmp_path):
+    sched = tmp_path / "s.csv"
+    start = SEQ0 + N_PF * 10 * np.arange(8)
+    syn.write_schedule(sched, [(syn.seq_time(s), b % 2) for b, s in enumerate(start)])
+    args = ["--bundle", str(tmp_path / "b.json"), "--stat", str(tmp_path / "stat.npz"), "--n2", str(tmp_path / "n2.h5"),
+            "--schedule", str(sched)]
+    assert p1b_run(tmp_path) == 0 and gate_check.main(args) == 0
+    syn.write_schedule(sched, [(syn.seq_time(start[0]), False)])  # the mask never on
+    assert gate_check.main(args) == 1
+
+
+def metric_run(active):
+    """A schedule with the mask on over [100 s, 200 s) and off from 0 s to 300 s; the DTV gauge every 10 s is
+    1 where active(t)."""
+    t0 = syn.FRAME0_NS + 10**12
+    sched = rec.Schedule([(t0, False), (t0 + 100 * 10**9, True), (t0 + 200 * 10**9, False)], syn.FRAME0_NS, syn.SEQ_NS)
+    n2 = {614: dict(schedule=np.array(["off"], object), dtv=np.zeros(1, np.int64), length=np.array([N_CH]))}
+    rows = [dict(time_ns=t0 + s * 10**9, metric="kotekan_N2accumulate_frac_flagged_fpga_ticks_dtv", freq_id=614,
+                 reason=None, value=float(active(s))) for s in range(0, 301, 10)]
+    return rec.schedule_checks(n2, sched, rows, lag_ns=10 * 10**9)
+
+
+def test_metrics_follow_the_schedule():
+    report, checks = metric_run(lambda s: 110 <= s <= 200)  # the gauge lags the switch by one sample
+    assert all(checks.values()) and report["metrics"]["on_blocks_covered"] == 1, report
+    assert not metric_run(lambda s: 110 <= s <= 200 or s == 250)[1]["metrics: no DTV skips while the schedule has "
+                                                                     "the mask off"]
+    assert not metric_run(lambda s: False)[1]["metrics: DTV skips in every mask-on period of the schedule"]

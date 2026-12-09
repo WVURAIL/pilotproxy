@@ -134,10 +134,10 @@ with `--qualify` and the report of that run:
     pilot-proxy export-runtime-weight-bundle --receiver-profile configs/receiver_profiles/chime_dtv_fengine.json \
         --detector-core-profile configs/detector_core/pilotproxy_cuda_local_reference_power_ratio.json \
         --weight-coordinate-system post_nyquist_zone_normalization \
-        --physical-channel 14 --physical-channel 16 --physical-channel 23 --physical-channel 25 \
+        --physical-channel 14 --physical-channel 21 --physical-channel 23 --physical-channel 25 \
         --physical-channel 29 --physical-channel 37 --output-dir exported
     pilot-proxy bind-fixed-words --bundle-dir exported --words projects/chime_atsc/fixed_word/words.json \
-        --reviewer "<name>" --epoch "<label of the inputs>" --control-word-q16 <word> --output-dir detect_only
+        --reviewer "<name>" --epoch "<label of the inputs>" --control-word-q16 76891 --output-dir detect_only
     pilot-proxy bind-fixed-words ... --qualify <report of the detect-only run> --output-dir masked
 
 Each bound channel gets its word as `cfar_multiplier_q16` and a `fixed_word` record with the SHA-256 of the
@@ -208,18 +208,18 @@ From the inputs in this repository. `x_s` and `x_2` are the steady and second-te
 | 35 | fail | 52 | 1 | steady | 1.0 | 1.00 | 0.71013 | 0.99964 | mean square | 64340 | 0.9818 | 64340 |
 | 36 | pass | 37 | 0.018103 | steady | 7.4 | 6.11 | 0.99992 | 0.16368 | mean | 74352 | 1.1345 | 64920 |
 
-## Archive check (removed)
+## Archive result
 
-Before the calibration and validation code was removed, the words were read on the CHIME baseband archive
-(pilotproxy `fixed-word` 63e2e27, tag `fixed-word-archive-check`). The dissertation proposal repeats that check
-on the whole archive, with no eras, and reads only the kept fraction `kappa` from the scores (dissertation-proposal
-4df11bc, `analytic/archive.json`, carried here as `budget.json`). At the words above, 5 channels pass within the
+The words are read on the CHIME baseband archive by pilotproxy `fixed-word` 63e2e27 (tag
+`fixed-word-archive-check`; that code is not in this tree). The dissertation proposal reads the kept fraction
+`kappa` of each word on the whole archive, with no eras (dissertation-proposal 4df11bc, `analytic/archive.json`,
+carried here as `budget.json`). At the words above, 5 channels pass within the
 5-year budget: 14, 21, 23, 25 and 29, at 3.48, 2.25, 2.37, 2.75 and 1.98 observing years. The next are 16
 (8.54 years) and 18 (12.40 years). The 14 channels that fail the phase call keep no frame at their words. The
 largest factor by which `f_c` can grow with a channel still within budget is 2.18 on 14, 3.99 on 21, 3.35 on
 23, 2.94 on 25 and 1.94 on 29. On night frames alone and with paired frames the same five stay within budget;
 on the last 12 months 21, 23, 25 and 29 do, and 14 does not. A rising DTV level lowers `kappa`, so drift costs exposure, not bias. The five are
-the channels of the example above.
+the channels of the example above, with the control, channel 37, at its word 76891 (`eta` 1.173) from the same rule.
 
 ## Open items
 

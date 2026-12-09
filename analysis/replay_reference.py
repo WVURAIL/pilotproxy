@@ -2,7 +2,7 @@
 
     python3 -m analysis.replay_reference --instrument pathfinder --bundle BUNDLE/pilot_profiles.json \
         --stat 'P1_DIR/**/dtv_stat.*.h5' --layout layout.json --case clean --bin-frames 230 OUT_DIR \
-        [--mask-control] [--frames N] [--n2 'REPLAY_VIS/*.h5']
+        [--mask-control] [--sister-freq-ids K ...] [--frames N] [--n2 'REPLAY_VIS/*.h5']
     python3 -m analysis.replay_reference --list
 
 layout.json maps each replay pipeline's name to its coarse_freq list. The recorded pairs drive the pilots: each
@@ -10,7 +10,9 @@ frame, a pipeline holding a pilot bin writes its local gate byte (0 where the pa
 1 elsewhere) and publishes the frame's decision with the one before it, as relay/node.py does. Every pipeline
 runs relay/receiver.py on a simulated clock: frame i is written at i T_f and its packets arrive 5 ms later,
 unless the case drops or delays them. The gate byte of a bin is the local byte, cleared when the receiver rejects
-the bin (DtvRelayReceiver::emit). A frame with no recorded pair for a pilot gets no packet.
+the bin (DtvRelayReceiver::emit). A frame with no recorded pair for a pilot gets no packet. With
+--sister-freq-ids (relay_sister_freq_ids), only those bins wait for the relay, and every other bin keeps its local
+byte.
 
 The cases are the offline rehearsal's faults that fix the outcome of every frame (relay/rehearsal.py):
   clean        no fault
@@ -91,7 +93,7 @@ def faults(case: str, n: int) -> tuple[set[int], set[int]]:
 
 
 def simulate(instrument: int, freqs: list[int], roles: msg.Roles, seqs: np.ndarray, dec: dict, pilots: dict,
-             dropped: set[int], delayed: set[int]) -> tuple[np.ndarray, np.ndarray]:
+             dropped: set[int], delayed: set[int], sister_freq_ids=None) -> tuple[np.ndarray, np.ndarray]:
     """(gate [T, F], codes [T, F]) of one pipeline."""
     T, n = msg.FRAME_SECONDS, seqs.size
     index = {s: i for i, s in enumerate(seqs.tolist())}
@@ -100,7 +102,7 @@ def simulate(instrument: int, freqs: list[int], roles: msg.Roles, seqs: np.ndarr
         if k in dec:
             gate[:, col] = dec[k] == msg.KEEP
     codes = np.zeros((n, len(freqs)), np.uint8)
-    rx = Receiver(instrument, EPOCH, freqs, roles, HASH, period=T)
+    rx = Receiver(instrument, EPOCH, freqs, roles, HASH, period=T, sister_freq_ids=sister_freq_ids)
 
     def release(s, state, t_w, t_r):
         row = np.array(rx.decision_frame(state), np.uint8)
@@ -109,7 +111,8 @@ def simulate(instrument: int, freqs: list[int], roles: msg.Roles, seqs: np.ndarr
         gate[i] &= (row & msg.REJECT_BIT) == 0
     rx.on_release = release
     local = set(rx.local)
-    bound = msg.bound_pilots(roles, freqs)  # channel -> local index; its decision is the local gate byte
+    # channel -> local index; its decision is the local gate byte
+    bound = {c: i for c, i in msg.bound_pilots(roles, freqs).items() if c in local}
     remote = {c: roles.pilots[c] for c in local if c not in bound}
     queue: list = []
     order = itertools.count()
@@ -149,7 +152,7 @@ def dtv_pairs(gate: np.ndarray, bin_frames: int) -> np.ndarray:
 
 
 def run(instrument: int, bundle: dict, stat_paths, layout: dict[str, list[int]], case: str, bin_frames: int,
-        out_dir: Path, mask_control=False, frames=None) -> dict:
+        out_dir: Path, mask_control=False, frames=None, sister_freq_ids=None) -> dict:
     if bin_frames % 2:
         raise ValueError("an N2 bin holds whole pairs: --bin-frames must be even")
     n_f = msg.FRAME_LENGTH[instrument]
@@ -165,11 +168,11 @@ def run(instrument: int, bundle: dict, stat_paths, layout: dict[str, list[int]],
     dropped, delayed = faults(case, seqs.size)
     out_dir.mkdir(parents=True, exist_ok=True)
     summary = dict(case=case, about=CASES[case], instrument=instrument, frames=int(seqs.size), first_seq=first,
-                   bin_frames=bin_frames, dropped_packet_seqs=[int(seqs[i]) for i in sorted(dropped)],
+                   bin_frames=bin_frames, sister_freq_ids=sister_freq_ids, dropped_packet_seqs=[int(seqs[i]) for i in sorted(dropped)],
                    delayed_packet_seqs=[int(seqs[i]) for i in sorted(delayed)], pipelines={})
     for name, freqs in layout.items():
         freqs = [int(k) for k in freqs]
-        gate, codes = simulate(instrument, freqs, roles, seqs, dec, pilots, dropped, delayed)
+        gate, codes = simulate(instrument, freqs, roles, seqs, dec, pilots, dropped, delayed, sister_freq_ids)
         skips = dtv_pairs(gate, bin_frames)
         starts = first + n_f * bin_frames * np.arange(skips.shape[0], dtype=np.int64)
         np.savez(out_dir / f"{name}.npz", seq=seqs, coarse_freq=np.array(freqs), gate=gate, codes=codes,
@@ -219,6 +222,8 @@ def main(argv=None) -> int:
     p.add_argument("--bin-frames", type=int, help="frames per N2 bin (even); bins start at the first frame")
     p.add_argument("--frames", type=int, help="only the first N frames")
     p.add_argument("--mask-control", action="store_true", help="the replay sets dtv_mask_control: the control is relayed")
+    p.add_argument("--sister-freq-ids", nargs="+", type=int,
+                   help="the replay sets relay_sister_freq_ids: only these bins wait for the relay")
     p.add_argument("--n2", nargs="+", help="the replay's N2 files, checked against the reference")
     a = p.parse_args(argv)
     if a.list or not a.out:
@@ -230,7 +235,7 @@ def main(argv=None) -> int:
         with open(a.layout) as f:
             layout = json.load(f)
         s = run(inst, rec.read_bundle(a.bundle), a.stat, layout, a.case, a.bin_frames, a.out, a.mask_control,
-                a.frames)
+                a.frames, a.sister_freq_ids)
         for name, x in s["pipelines"].items():
             print(f"{s['case']} {name}: codes {x['codes']}; DTV-skipped pairs {x['dtv_pairs']}")
     if a.n2:

@@ -96,6 +96,8 @@ Each relayed channel has one UDP multicast group. Every pipeline that holds bins
 
 Where multicast is not available, the pilot sends each packet to a unicast fan-out list: the pipelines that hold bins of the channel, from the frequency map. The receiver is the same. On one host, tests use loopback multicast (`IP_MULTICAST_LOOP`, TTL 0, `IP_MULTICAST_ALL = 0`).
 
+An optional list of bins (`relay_sister_freq_ids` in Kotekan, `sister_freq_ids` here and in `analysis.replay_reference` and `analysis.shadow`) limits the relay to those bins. Every other bin keeps its local gate byte, as without the relay, and the receiver joins only the groups of channels with a listed bin. A first run can then relay one sister bin, by unicast from the pilot to the one node that holds it.
+
 
 ## Parameters
 

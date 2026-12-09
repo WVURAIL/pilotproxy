@@ -1,11 +1,13 @@
 """P2/C3 shadow comparison: every sister's received bit against the pilot's own decision, per (channel, frame).
 
     python3 -m analysis.shadow --instrument pathfinder --bundle BUNDLE/pilot_profiles.json \
-        --stat 'DTV_DIR/**/dtv_stat.*.h5' --records 'RX_DIR/*.npz' [--mask-control] [--out report.json]
+        --stat 'DTV_DIR/**/dtv_stat.*.h5' --records 'RX_DIR/*.npz' [--mask-control] [--sister-freq-ids K ...] \
+        [--out report.json]
 
 The records are the receiver records of records.py, one per pipeline. On each pipeline, a relayed channel whose
 pilot bin the pipeline does not hold is a sister channel there; its code is the code of its bins that lie in
 that channel alone. With --mask-control the control, channel 37, is relayed and checked like any other channel.
+With --sister-freq-ids (the run's relay_sister_freq_ids) only those bins are checked: the others do not wait.
 The pilot's decision is its dtv_stat row at the channel's word. Per channel, over every
 sister pipeline:
   - a received decision (kept, dtv, no-decision) is compared as a bit: kept must be the pilot's keep, and dtv or
@@ -49,7 +51,7 @@ def truth_lookup(pairs, pilot: int, word: int):
 
 
 def run(instrument: int, bundle: dict, stat_paths, record_paths, max_rule=1e-5, max_lag_frames=1.0,
-        mask_control=False) -> dict:
+        mask_control=False, sister_freq_ids=None) -> dict:
     n_f = msg.FRAME_LENGTH[instrument]
     roles = msg.bundle_roles(bundle, mask_control=mask_control)
     pairs = rec.load_pairs(stat_paths, n_f)
@@ -64,7 +66,8 @@ def run(instrument: int, bundle: dict, stat_paths, record_paths, max_rule=1e-5, 
         freqs, seq, code = [int(k) for k in r["coarse_freq"]], r["seq"], r["codes"]
         chans = [int(c) for c in r["channels"]]
         bound = {c for c in roles.words if roles.pilots[c] in freqs}
-        bins = [tuple(c for c in msg.bin_channels(instrument, k) if c in roles.words) for k in freqs]
+        bins = [tuple(c for c in msg.bin_channels(instrument, k) if c in roles.words)
+                if sister_freq_ids is None or k in sister_freq_ids else () for k in freqs]
         for j, c in enumerate(chans):
             if c in bound or c not in roles.words:
                 continue
@@ -128,11 +131,12 @@ def main(argv=None) -> int:
     p.add_argument("--records", nargs="+", required=True, help="receiver records, .npz per pipeline (globs allowed)")
     p.add_argument("--max-rule", type=float, default=1e-5, help="largest rule-masked fraction per channel")
     p.add_argument("--mask-control", action="store_true", help="the run set dtv_mask_control: the control is relayed")
+    p.add_argument("--sister-freq-ids", nargs="+", type=int, help="the run's relay_sister_freq_ids")
     p.add_argument("--max-lag-frames", type=float, default=1.0, help="bound on the lag's 99.9th percentile")
     p.add_argument("--out", help="write the report as JSON")
     a = p.parse_args(argv)
     r = run(rec.INSTRUMENTS[a.instrument], rec.read_bundle(a.bundle), a.stat, a.records, a.max_rule,
-            a.max_lag_frames, a.mask_control)
+            a.max_lag_frames, a.mask_control, a.sister_freq_ids)
     for c, x in r["channels"].items():
         print(line(c, x))
     print(f"all channels: lag {r['lag_ms']}; edge-bin mismatches {r['edge_bin_mismatches'] or 'none'}")

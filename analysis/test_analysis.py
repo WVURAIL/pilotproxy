@@ -144,14 +144,14 @@ def test_gate_check_fails(tmp_path, fault):
 
 # ---------------------------------------------------------------- P3
 
-def replay(tmp_path, case="clean", n=1200, frames_per_bin=20, mask_control=False):
+def replay(tmp_path, case="clean", n=1200, frames_per_bin=20, mask_control=False, sister_freq_ids=None):
     tmp_path.mkdir(parents=True, exist_ok=True)
     seq = SEQ0 + N_PF * np.arange(n)
     stat = np.stack([syn.pairs(n, 4), syn.pairs(n, 5), syn.pairs(n, 6)], axis=1)
     syn.write_pairs(tmp_path / "stat.npz", seq, [2531, 2869, 3115], stat)
     layout = {"pilots": [2531, 2869, 3115], "sister": [2532, 2870, 2900, 1000, 3116]}
     s = replay_reference.run(PF, PF_BUNDLE, [str(tmp_path / "stat.npz")], layout, case, frames_per_bin,
-                             tmp_path / "ref", mask_control)
+                             tmp_path / "ref", mask_control, sister_freq_ids=sister_freq_ids)
     return s, stat, np.load(tmp_path / "ref" / "sister.npz"), np.load(tmp_path / "ref" / "pilots.npz")
 
 
@@ -166,6 +166,16 @@ def test_replay_clean_sisters_follow_their_pilots(tmp_path):
     assert set(s["pipelines"]["sister"]["codes"]) <= {"kept", "dtv", "not-relayed"}
     skips = syn.pair_skips(keep29.astype(np.uint8)).reshape(-1, 20).sum(axis=1) // 2
     assert sister["dtv_pairs"][:, 1].tolist() == skips.tolist()
+
+
+def test_replay_sister_freq_ids_gate_only_the_listed_bin(tmp_path):
+    full = replay(tmp_path / "a", "drop2")
+    s, _, sister, pilots = replay(tmp_path / "b", "drop2", sister_freq_ids=[2870])
+    assert sister["gate"][:, 1].tolist() == full[2]["gate"][:, 1].tolist()
+    others = [0, 2, 3, 4]
+    assert sister["gate"][:, others].all()  # the sister's local gate is all 1, as without the relay
+    assert (sister["codes"][:, others] == msg.NOT_RELAYED).all()
+    assert pilots["gate"].tolist() == full[3]["gate"].tolist()  # pilot bins keep their local decision
 
 
 def test_replay_masked_control_gates_its_sisters(tmp_path):
@@ -209,20 +219,21 @@ def test_replay_reorder_masks_each_delayed_frame_and_n2_check(tmp_path):
 
 # ---------------------------------------------------------------- P2 / C3
 
-def shadow_records(tmp_path, case="clean", lag=0.005, wrong=False, mask_control=False, wrong_column=1):
-    _, stat, sister, _ = replay(tmp_path, case, mask_control=mask_control)
+def shadow_records(tmp_path, case="clean", lag=0.005, wrong=False, mask_control=False, wrong_column=1,
+                   sister_freq_ids=None, checked_freq_ids=None):
+    _, stat, sister, _ = replay(tmp_path, case, mask_control=mask_control, sister_freq_ids=sister_freq_ids)
     codes = sister["codes"].copy()
     if wrong:
         i = int(np.flatnonzero(rec.flags(stat[:, min(wrong_column, 2)], syn.WORD))[0])
         codes[i, wrong_column] = msg.KEPT
     n = codes.shape[0]
-    channels = [18, 29, 37] if mask_control else [18, 29]
+    channels = [18, 29, 37] if mask_control else [29] if sister_freq_ids else [18, 29]
     t_write = T * np.arange(n)
     t_arr = np.stack([t_write + lag] * len(channels), axis=1)
     rec.save_receiver(tmp_path / "sister.npz", "sister", sister["coarse_freq"], sister["seq"], codes, channels,
                       t_write, t_arr)
     return shadow.run(PF, PF_BUNDLE, [str(tmp_path / "stat.npz")], [str(tmp_path / "sister.npz")],
-                      mask_control=mask_control)
+                      mask_control=mask_control, sister_freq_ids=checked_freq_ids)
 
 
 def test_shadow_passes_a_clean_run(tmp_path):
@@ -238,6 +249,12 @@ def test_shadow_checks_the_masked_control_like_a_relayed_channel(tmp_path):
     assert "37" not in shadow_records(tmp_path / "off")["channels"]
     r = shadow_records(tmp_path / "wrong", mask_control=True, wrong=True, wrong_column=4)
     assert r["channels"]["37"]["wrong_bit"] == 1 and not r["checks"]["every received bit equals the pilot's decision"]
+
+
+def test_shadow_checks_only_the_listed_bins(tmp_path):
+    r = shadow_records(tmp_path, sister_freq_ids=[2870], checked_freq_ids=[2870])
+    assert all(r["checks"].values()), r["checks"]
+    assert list(r["channels"]) == ["29"] and r["channels"]["29"]["frames"] == 1200
 
 
 @pytest.mark.parametrize("kw, failed", [

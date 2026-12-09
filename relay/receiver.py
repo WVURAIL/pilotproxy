@@ -38,7 +38,10 @@ class Receiver:
                  permanent: frozenset[int] = frozenset(), params: msg.Params = msg.Params(), mode: str = "wait",
                  period: float = msg.FRAME_SECONDS,
                  on_release: Callable[[int, dict, float, float], None] | None = None,
-                 on_alarm: Callable[[str, int, float], None] | None = None, detector_list=None):
+                 on_alarm: Callable[[str, int, float], None] | None = None, detector_list=None,
+                 sister_freq_ids=None):
+        """sister_freq_ids: when given, only these bins wait for the relay; every other bin keeps the local byte,
+        as without the relay (NOT_RELAYED)."""
         self.params = msg.check_params(params)
         if detector_list is not None:
             msg.check_detector_permanent(permanent, coarse_freq, detector_list)
@@ -46,7 +49,8 @@ class Receiver:
         self.n_f, self.period = msg.FRAME_LENGTH[instrument], period
         self.coarse_freq, self.roles, self.permanent = tuple(coarse_freq), roles, frozenset(permanent)
         self.bins = [msg.bin_channels(instrument, k) for k in self.coarse_freq]
-        self.local = msg.local_channels(instrument, roles, self.coarse_freq)
+        self.relayed = frozenset(self.coarse_freq if sister_freq_ids is None else sister_freq_ids)
+        self.local = msg.local_channels(instrument, roles, [k for k in self.coarse_freq if k in self.relayed])
         self.on_release, self.on_alarm = on_release, on_alarm
         if mode not in ("wait", "mask", "pass"):
             raise ValueError(f"mode {mode!r}: wait, mask or pass")
@@ -247,10 +251,13 @@ class Receiver:
 
         A bin in P, or in a channel whose pilot is in P, is MASKED and rejected. A bin that straddles an edge keeps
         only when both channels keep, and carries the code of the first channel that rejects it, or of the lower
-        channel when both keep. A bin in no relayed channel is NOT_RELAYED.
+        channel when both keep. A bin in no relayed channel, or left out of sister_freq_ids, is NOT_RELAYED.
         """
         row = []
         for k, channels in zip(self.coarse_freq, self.bins):
+            if k not in self.relayed:
+                row.append(msg.NOT_RELAYED)
+                continue
             if k in self.permanent or any(c in self.roles.masked for c in channels):
                 row.append(msg.MASKED | msg.REJECT_BIT)
                 continue

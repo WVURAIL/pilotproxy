@@ -401,6 +401,16 @@ def test_parameters_are_checked(change, rule):
         msg.check_params(msg.Params(**change))
 
 
+def test_sister_freq_ids_limit_the_bins_that_wait():
+    rx = Receiver(msg.PATHFINDER, EPOCH, [2532, 2870, 2871, 2048], ROLES, HASH, params=msg.Params(c=24),
+                  sister_freq_ids=[2870, 3000])
+    assert rx.local == [29]
+    rx.write(0, 0.0)
+    assert rx.packet(msg.encode(msg.Packet(msg.PATHFINDER, 18, EPOCH, 0, HASH, F)), 0.1 * T) is None
+    assert rx.refused == {"channel": 1}
+    assert rx.decision_frame({29: msg.DTV | X}) == [msg.NOT_RELAYED, msg.DTV | X, msg.NOT_RELAYED, msg.NOT_RELAYED]
+
+
 def test_straddling_bin_keeps_only_when_both_channels_keep():
     bundle = dict(profiles=[profile(14, 2408), profile(15, 2439)])
     r = Receiver(msg.PATHFINDER, EPOCH, (2437, 2440), msg.bundle_roles(bundle), HASH)

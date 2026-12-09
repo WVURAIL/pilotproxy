@@ -13,7 +13,8 @@ Reads the dtv_stat files of a Pathfinder run (recv files or combine_pathfinder_d
 the HDF5 or raw files of the CHIME upgrade (--chime-dir). Writes sweep.csv (every channel, hour and word; hour
 "all" for the whole run), sweep.json (counts, the kept fraction at the bundle's words and at --words, and keep-word
 quantiles) and sweep.png. Hours are UTC hours of day, from the window times recv writes (Pathfinder) or each
-frame's first_packet_recv_time (CHIME). Needs numpy, h5py, hdf5plugin (except for CHIME raw files) and pilot-proxy.
+frame's first_packet_recv_time (CHIME). A channel with no frame (a pilot missing from the run) is reported, and
+the exit status is then 1. Needs numpy, h5py, hdf5plugin (except for CHIME raw files) and pilot-proxy.
 """
 import argparse
 import json
@@ -163,6 +164,9 @@ def main():
             plot(curves, grid, marks, labels, os.path.join(args.output_dir, "sweep.png"))
         except ImportError:
             pass
+    empty = [r["channel"] for r in reports if not r["frames"]]
+    if empty:
+        sys.exit(f"no frames for freq_ids {empty}: missing from the run, or from the files read")
 
 
 if __name__ == "__main__":

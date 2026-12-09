@@ -72,22 +72,22 @@ Whether a channel is useful at its word, how many frames it keeps and at what ob
 
 ## Step 3: Export and bind
 
-Export a bundle with only the channels to mask and the control:
+Export a bundle with only the channels to mask and the control. On CHIME these are the five channels within the 5-year budget, 14, 21, 23, 25 and 29, and the control 37 ([FIXED_WORD.md](FIXED_WORD.md)):
 
 ```bash
 pilot-proxy export-runtime-weight-bundle \
   --receiver-profile configs/receiver_profiles/chime_dtv_fengine.json \
   --detector-core-profile configs/detector_core/pilotproxy_cuda_local_reference_power_ratio.json \
   --weight-coordinate-system post_nyquist_zone_normalization \
-  --physical-channel 16 --physical-channel 19 --physical-channel 21 --physical-channel 23 \
-  --physical-channel 25 --physical-channel 32 --physical-channel 37 --output-dir exported
+  --physical-channel 14 --physical-channel 21 --physical-channel 23 --physical-channel 25 \
+  --physical-channel 29 --physical-channel 37 --output-dir exported
 ```
 
 Then bind the words:
 
 ```bash
 pilot-proxy bind-fixed-words --bundle-dir exported --words words.json \
-  --reviewer "<name>" --epoch "<label>" --control-word-q16 <u> --output-dir bound
+  --reviewer "<name>" --epoch "<label>" --control-word-q16 76891 --output-dir bound
 ```
 
 Each bound channel gets its fixed word as `cfar_multiplier_q16`, the status `calibrated`, a `fixed_word` provenance record and `null_quantile: null`. The bundle is detect-only: Kotekan's `DtvRfiMask` refuses to mask with it. After the detect-only run, bind again with `--qualify <report of that run>`; that writes the `mask_qualification` record, with the SHA-256 of the report and the reviewer, that `DtvRfiMask` requires. The control gets the given word with the status `control`. It is recorded and masks only with Kotekan's `mask_control`.
@@ -102,7 +102,7 @@ Check the bundle:
 pilot-proxy validate-runtime-weight-bundle --bundle-dir bound
 ```
 
-The validator also checks bundles that were qualified before calibration was removed. The Pathfinder keeps its existing qualified bundle, which can no longer be regenerated.
+The validator also checks bundles qualified by calibration on data. The Pathfinder keeps such a bundle, which this tree cannot regenerate.
 
 
 ## Step 4: Deploy and run
@@ -195,6 +195,26 @@ python tools/check_pathfinder_dtv_run.py --dtv-dir /mnt/cs00/data/dtv --bundle-d
 ```
 
 For each channel it reports windows and gaps, missing blocks, valid tests, the masked percent and the visibilities' `frac_dtv_mask_enabled`. It writes the masked percent of each channel by UTC hour to `masked_by_hour.csv` and a figure. With `--bundle-dir`, a v3 channel is decided from its `dtv_stat` rows at the word the stage applies. The control is decided at its own word. Its masked percent is its false-alarm rate. `tools/combine_pathfinder_dtv_run.py` first stacks the per-window files of each acquisition into one file per half and product (`mask` and `stat` by default). `tools/compare_pathfinder_dtv_mask.py` compares the visibilities with the mask on against off, in a run that switches it.
+
+`tools/sweep_dtv_words.py` sweeps the word over a detect-only run. It computes each frame's keep word `ceil(2^16 n_peak / d_rho)`, the smallest word that keeps it, and writes the kept fraction at every word of a grid, per channel and per UTC hour, with a figure. It reads a Pathfinder run (`--dtv-dir`) or CHIME raw files (`--chime-dir`):
+
+```bash
+python tools/sweep_dtv_words.py --dtv-dir /mnt/cs00/data/dtv --bundle-dir bundle --output-dir sweep
+```
+
+On CHIME, `rawFileWrite` writes each frame as a uint32 metadata size, the frame's `chordMetadata` (148,888 bytes) and the payload: `dtv_mask` [1, 16] int8 or `dtv_stat` [1, 16, 2] uint64. The metadata dominates: about 298 kB per frame for the two products, or about 614 GB per GPU per day. `pilot_proxy.chime.raw_files` reads these files. `tools/report_chime_fixed_words.py` reports each bound channel and the control per night: the kept fraction `kappa` at the channel's word and the cost `(1 + g)^2 / kappa`, with `(1 + g)^2` the archive cost times the archive `kappa` from the dissertation's `analytic/archive.json`. It also gives the control's flagged fraction at each bound word, beside that word's `noise_flag_rate`:
+
+```bash
+python tools/report_chime_fixed_words.py --chime-dir <copy of dtv_output_dir> \
+  --archive <dissertation>/data/assembly/analytic/archive.json --output-dir c2
+```
+
+`pilot_proxy.chime.baseband` reads CHIME baseband captures and cuts them into detector frames of 16384 samples at the `fpga_seq_num` of the recorded `dtv_stat` frames. It reads the raw files of Kotekan's `BasebandWriter` and the HDF5 archives of `baseband_archiver.py`. A bit-exact replay of these frames also needs facts that no source in this repository or Kotekan pins:
+
+- what the baseband receiver of the CHIME upgrade runs and writes, and whether its raw files are kept (`convert_baseband.py` deletes each raw file once archived);
+- the samples missing from an archive, which `baseband_archiver.py` fills with 0 and does not mark;
+- the map from the F-engine input order of a capture to the detector's stream order after the transpose, and the inputs that `bufferBadInputs` flagged in each frame, which the detector zeroes;
+- whether CHIME baseband works after the upgrade.
 
 To compare the stage with the reference bit for bit, a baseband dump taken during the run is passed through `pilot-proxy replay-fine-capture`. That command reads only CHORD `rawFileWrite` captures in the layout of Kotekan `c81def55`. It cannot yet replay a CHIME run or a run of a current build ([capture replay guide](CAPTURE_FINE_REPLAY.md#supported-capture-format)).
 

@@ -153,7 +153,7 @@ def run(instrument: int, bundle: dict, stat_paths, layout: dict[str, list[int]],
     if bin_frames % 2:
         raise ValueError("an N2 bin holds whole pairs: --bin-frames must be even")
     n_f = msg.FRAME_LENGTH[instrument]
-    roles = msg.bundle_roles(bundle)
+    roles = msg.bundle_roles(bundle, mask_control=mask_control)
     pilots = rec.bundle_words(bundle, mask_control)
     pairs = rec.load_pairs(stat_paths, n_f)
     held = [pairs[k][0] for k in pilots if k in pairs]
@@ -216,7 +216,7 @@ def main(argv=None) -> int:
     p.add_argument("--case", choices=CASES, default="clean")
     p.add_argument("--bin-frames", type=int, help="frames per N2 bin (even); bins start at the first frame")
     p.add_argument("--frames", type=int, help="only the first N frames")
-    p.add_argument("--mask-control", action="store_true", help="the replay sets dtv_mask_control")
+    p.add_argument("--mask-control", action="store_true", help="the replay sets dtv_mask_control: the control is relayed")
     p.add_argument("--n2", nargs="+", help="the replay's N2 files, checked against the reference")
     a = p.parse_args(argv)
     if a.list or not a.out:

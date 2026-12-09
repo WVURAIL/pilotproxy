@@ -1,7 +1,7 @@
 """Check a relay deployment before a run against the constraints of the guide.
 
     python3 relay/preflight.py pilot_profiles.json frequency_lists.json [--permanent ID ...]
-        [--bundle-hash HEX] [--c C --spare S --timeout T --k K --ahead F --alarm A]
+        [--bundle-hash HEX] [--mask-control] [--c C --spare S --timeout T --k K --ahead F --alarm A]
 
 frequency_lists.json holds the coarse_freq list of every pipeline, as a list of lists, or as an object that
 maps each pipeline's name to its list. The check names:
@@ -38,10 +38,12 @@ def main(argv=None) -> int:
                                                 "them by pipeline name")
     parser.add_argument("--permanent", type=int, nargs="*", default=[], help="the permanent list P")
     parser.add_argument("--bundle-hash", type=hex_int, help="relay_bundle_hash, hexadecimal")
+    parser.add_argument("--mask-control", action="store_true", help="the control is masked (mask_control), so "
+                                                                    "channel 37 is relayed")
     msg.add_param_arguments(parser)
     args = parser.parse_args(argv)
     try:
-        roles = msg.read_bundle_roles(args.bundle, frozenset(args.permanent))
+        roles = msg.read_bundle_roles(args.bundle, frozenset(args.permanent), args.mask_control)
         with open(args.frequency_lists) as f:
             lists = json.load(f)
         lists = list(lists.values()) if isinstance(lists, dict) else lists

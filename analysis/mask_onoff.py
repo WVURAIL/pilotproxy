@@ -7,8 +7,8 @@
 The CHIME counterpart of pilotproxy's compare_pathfinder_dtv_mask.py, for every bin of each relayed channel and
 of the control. Each N2 bin is labelled by frac_dtv_mask_enabled: on (1), off (0) or switched (left out).
 
-Row 4. A bin's frames are flagged when the pilot of any relayed channel it lies in rejects them at the word (the
-control's pilot bin too, with --mask-control). With --records, frames the receiver masked by a rule (gap,
+Row 4. A bin's frames are flagged when the pilot of any relayed channel it lies in rejects them at the word. With
+--mask-control the control is relayed, so its bins are flagged by its pilot like any other channel's. With --records, frames the receiver masked by a rule (gap,
 timeout, end-of-queue, link-down, epoch) are flagged as well. Under the pair gate a flagged frame skips its
 pair. Per N2 bin, the excised fraction, (frame_length - valid - pl - rfi_only) / frame_length, is set against
 the flagged fraction, 2 N_f flagged pairs / frame_length. Mask on: the DTV-excised ticks equal the ticks of the
@@ -21,7 +21,7 @@ over the bin's frames; sigma is the scatter about the fit. In the mask-on bins t
 with x_kept over the kept frames only. The line is removed when the mean mask-on residual is within 3 standard
 errors, sigma sqrt(1/n_on + 1/n_off + (mean x_kept - mean x_off)^2 / S_xx), and the mean mask-on E lies more than
 3 sigma sqrt(1/n_on + 1/n_off) below the mean mask-off E. "Far below" has no agreed number; 3 sigma is a working
-value. Checked for the relayed channels; the control is reported.
+value. Checked for the relayed channels; the control, when not masked, is reported.
 
 Writes OUT_DIR/mask_onoff.json and, with matplotlib, OUT_DIR/spectrogram_ch<c>.png. The exit status is 1 when a
 check fails.
@@ -43,11 +43,9 @@ from . import records as rec
 MASKED_BY_RULE = RULES | {msg.EPOCH}
 
 
-def bin_flags(k: int, instrument: int, channel_flags: dict, pilots: dict, records: list[dict]):
+def bin_flags(k: int, instrument: int, channel_flags: dict, records: list[dict]):
     """(seq, flag) of bin k, or None when no gate acts on it."""
-    gated = [c for c in msg.bin_channels(instrument, k) if c in channel_flags and c != msg.CONTROL_CHANNEL]
-    if pilots.get(k, (None,))[0] == msg.CONTROL_CHANNEL and msg.CONTROL_CHANNEL in channel_flags:
-        gated.append(msg.CONTROL_CHANNEL)
+    gated = [c for c in msg.bin_channels(instrument, k) if c in channel_flags]
     if not gated:
         return None
     seq, flag = channel_flags[gated[0]]
@@ -188,7 +186,7 @@ def plot(c: int, n2: dict, bins: list[int], spec: dict, path: Path):
 def run(instrument: int, bundle: dict, stat_paths, n2_paths, record_paths=(), mask_control=False, origin=None,
         out_dir: Path | None = None) -> dict:
     n_f = msg.FRAME_LENGTH[instrument]
-    roles = msg.bundle_roles(bundle)
+    roles = msg.bundle_roles(bundle, mask_control=mask_control)
     pilots = rec.bundle_words(bundle, mask_control)
     pairs = rec.load_pairs(stat_paths, n_f)
     records = rec.load_receiver(record_paths) if record_paths else []
@@ -205,7 +203,7 @@ def run(instrument: int, bundle: dict, stat_paths, n2_paths, record_paths=(), ma
         pilot = roles.pilots[c]
         r = dict(pilot=pilot, bins=bins, row4={})
         for k in bins:
-            bf = bin_flags(k, instrument, channel_flags, pilots, records)
+            bf = bin_flags(k, instrument, channel_flags, records)
             frames = rec.Frames(*bf, origin, n_f) if bf is not None else None
             r["row4"][str(k)] = row4(n2[k], frames, n_f)
         r["row4_pass"] = all(x["on"]["failed"] == 0 and x["off"]["failed"] == 0 for x in r["row4"].values()) \
@@ -239,7 +237,7 @@ def main(argv=None) -> int:
     p.add_argument("--stat", nargs="+", required=True, help="the pilots' dtv_stat .npz or .h5 files (globs allowed)")
     p.add_argument("--n2", nargs="+", required=True, help="N2 files of the channels' bins (globs allowed)")
     p.add_argument("--records", nargs="*", default=(), help="receiver records, .npz per pipeline (globs allowed)")
-    p.add_argument("--mask-control", action="store_true", help="the run masked the control (mask_control)")
+    p.add_argument("--mask-control", action="store_true", help="the run masked the control (mask_control): it is relayed")
     p.add_argument("--pair-origin", type=int, help="fpga_start_tick of the run's first N2 bin")
     p.add_argument("--out", type=Path, help="directory for mask_onoff.json and the spectrograms")
     a = p.parse_args(argv)

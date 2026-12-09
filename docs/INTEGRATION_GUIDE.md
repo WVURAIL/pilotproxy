@@ -168,8 +168,13 @@ release (3.5).
   so each belongs to both channels and is kept only if both keep it. Each receiver computes
   membership from its own `coarse_freq` list, and the multicast groups it joins follow from it.
 - **Relayed set.** The relayed channels are the bundle's channels of status `calibrated`, without the
-  control channel 37 and without the channels masked through `P`. Every node derives the set from the
-  bundle and `P`, so it is the same on every node. A channel outside the set is `NOT_RELAYED`: its
+  channels masked through `P`. The control channel 37 is in the set when the control is masked
+  (`mask_control`; Kotekan's `relay_mask_control`, set from the same `dtv_mask_control` switch as
+  `DtvRfiMask`'s `mask_control`) and is then treated exactly like a `calibrated` channel: its pilot's
+  keep bit is relayed at its word, its sister bins are gated, and its pilot bin in `P` masks it
+  outright. When the control is not masked it is bound but not relayed: its bins are `NOT_RELAYED`
+  and recorded ungated. Every node derives the set from the bundle, `P` and `mask_control`, so it is
+  the same on every node. A channel outside the set is `NOT_RELAYED`: its
   bins keep the existing RFI mask and any static frequency excision, unchanged. Before a run, a
   preflight check of the bundle and `P` against every node's `coarse_freq` list names each relayed
   channel whose pilot bin no node holds, and the operators take it out of the bundle
@@ -185,9 +190,10 @@ release (3.5).
   the #1924 head cbe3e5144), so each node's list is `P` restricted to its own bins, and the receiver
   refuses to start when the two disagree.
 - **Pilot binding.** A node sends channel `c` when the bundle profile of `c` has status
-  `calibrated`, its `receiver_channel_id` is one of the node's `coarse_freq` and is not in `P`, and
-  `c` is relayed. This is the detector's binding at its first frame (`:951-981`), so the pilot node
-  reads the `dtv_stat` row at that local index. The control channel 37 is bound but not relayed.
+  `calibrated` (or is the control under `mask_control`), its `receiver_channel_id` is one of the
+  node's `coarse_freq` and is not in `P`, and `c` is relayed. This is the detector's binding at its
+  first frame (`:951-981`), so the pilot node reads the `dtv_stat` row at that local index. Without
+  `mask_control` the control channel 37 is bound but not relayed.
 - **Bundle hash.** The first 8 bytes, read big-endian, of SHA-256 over `pilot_profiles.json`
   followed by `weights.bin`, exactly as installed in the runtime bundle directory the detector
   reads (`dtv_chord.j2:56-57`). Every node receives the expected value as a deployment input

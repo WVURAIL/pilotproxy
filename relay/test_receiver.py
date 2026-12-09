@@ -400,6 +400,27 @@ def test_permanent_bins_and_bins_outside_every_channel():
 def test_control_channel_is_not_relayed():
     r = Receiver(msg.PATHFINDER, EPOCH, (3115, 3116), ROLES, HASH)
     assert r.local == [] and msg.bound_pilots(ROLES, (3115,)) == {}
+    assert r.decision_frame({}) == [msg.NOT_RELAYED] * 2
+
+
+def test_masked_control_is_relayed_like_a_calibrated_channel():
+    roles = msg.bundle_roles(BUNDLE, mask_control=True)
+    assert msg.bound_pilots(roles, (3115,)) == {37: 0}
+    out = []
+    r = Receiver(msg.PATHFINDER, EPOCH, (3116, 3117), roles, HASH, on_release=lambda s, st, tw, tr: out.append(st))
+    assert r.local == [37]
+    for i, d in enumerate((K, F, D)):
+        r.write(i * N_F, i * T)
+        r.packet(msg.encode(msg.Packet(msg.PATHFINDER, 37, EPOCH, i * N_F, HASH, d)), (i + 0.1) * T)
+    r.write(3 * N_F, 3 * T)
+    r.poll(6 * T)
+    assert [st[37] for st in out] == [msg.KEPT, msg.DTV | X, msg.UNDECIDED | X, msg.TIMEOUT | X]
+    assert r.decision_frame({37: msg.DTV | X}) == [msg.DTV | X] * 2
+    p = frozenset({3115})  # the control's pilot in P masks the channel outright, as for any relayed channel
+    masked = Receiver(msg.PATHFINDER, EPOCH, (3116, 3117), msg.bundle_roles(BUNDLE, p, True), HASH, permanent=p)
+    assert masked.local == [] and masked.decision_frame({}) == [msg.MASKED | X] * 2
+    unmasked = Receiver(msg.PATHFINDER, EPOCH, (3116, 3117), msg.bundle_roles(BUNDLE, p), HASH, permanent=p)
+    assert unmasked.decision_frame({}) == [msg.NOT_RELAYED] * 2
 
 
 def test_detector_list_must_be_p_on_the_node_s_bins():

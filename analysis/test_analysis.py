@@ -97,14 +97,14 @@ def test_gate_check_fails(tmp_path, fault):
 
 # ---------------------------------------------------------------- P3
 
-def replay(tmp_path, case="clean", n=1200, frames_per_bin=20):
+def replay(tmp_path, case="clean", n=1200, frames_per_bin=20, mask_control=False):
     tmp_path.mkdir(parents=True, exist_ok=True)
     seq = SEQ0 + N_PF * np.arange(n)
-    stat = np.stack([syn.pairs(n, 4), syn.pairs(n, 5)], axis=1)
-    syn.write_pairs(tmp_path / "stat.npz", seq, [2531, 2869], stat)
-    layout = {"pilots": [2531, 2869, 3115], "sister": [2532, 2870, 2900, 1000]}
+    stat = np.stack([syn.pairs(n, 4), syn.pairs(n, 5), syn.pairs(n, 6)], axis=1)
+    syn.write_pairs(tmp_path / "stat.npz", seq, [2531, 2869, 3115], stat)
+    layout = {"pilots": [2531, 2869, 3115], "sister": [2532, 2870, 2900, 1000, 3116]}
     s = replay_reference.run(PF, PF_BUNDLE, [str(tmp_path / "stat.npz")], layout, case, frames_per_bin,
-                             tmp_path / "ref")
+                             tmp_path / "ref", mask_control)
     return s, stat, np.load(tmp_path / "ref" / "sister.npz"), np.load(tmp_path / "ref" / "pilots.npz")
 
 
@@ -115,9 +115,19 @@ def test_replay_clean_sisters_follow_their_pilots(tmp_path):
     assert sister["gate"][:, 1].tolist() == keep29.tolist() == pilots["gate"][:, 1].tolist()
     assert sister["gate"][:, 3].all()  # 1000 lies in no channel
     assert pilots["gate"][:, 2].all()  # the control is not decided without mask_control
+    assert sister["gate"][:, 4].all() and (sister["codes"][:, 4] == msg.NOT_RELAYED).all()
     assert set(s["pipelines"]["sister"]["codes"]) <= {"kept", "dtv", "not-relayed"}
     skips = syn.pair_skips(keep29.astype(np.uint8)).reshape(-1, 20).sum(axis=1) // 2
     assert sister["dtv_pairs"][:, 1].tolist() == skips.tolist()
+
+
+def test_replay_masked_control_gates_its_sisters(tmp_path):
+    s, stat, sister, pilots = replay(tmp_path, mask_control=True)
+    keep37 = ~rec.flags(stat[:, 2], syn.WORD)
+    assert sister["gate"][:, 4].tolist() == keep37.tolist() == pilots["gate"][:, 2].tolist()
+    assert sister["gate"][:, :4].tolist() == replay(tmp_path / "off")[2]["gate"][:, :4].tolist()
+    skips = syn.pair_skips(keep37.astype(np.uint8)).reshape(-1, 20).sum(axis=1) // 2
+    assert sister["dtv_pairs"][:, 4].tolist() == skips.tolist()
 
 
 def test_replay_drop2_masks_the_frames_both_lost_packets_carried(tmp_path):
@@ -148,24 +158,35 @@ def test_replay_reorder_changes_nothing_and_n2_check(tmp_path):
 
 # ---------------------------------------------------------------- P2 / C3
 
-def shadow_records(tmp_path, case="clean", lag=0.005, wrong=False):
-    _, stat, sister, _ = replay(tmp_path, case)
+def shadow_records(tmp_path, case="clean", lag=0.005, wrong=False, mask_control=False, wrong_column=1):
+    _, stat, sister, _ = replay(tmp_path, case, mask_control=mask_control)
     codes = sister["codes"].copy()
     if wrong:
-        i = int(np.flatnonzero(rec.flags(stat[:, 1], syn.WORD))[0])
-        codes[i, 1] = msg.KEPT
+        i = int(np.flatnonzero(rec.flags(stat[:, min(wrong_column, 2)], syn.WORD))[0])
+        codes[i, wrong_column] = msg.KEPT
     n = codes.shape[0]
+    channels = [18, 29, 37] if mask_control else [18, 29]
     t_write = T * np.arange(n)
-    t_arr = np.stack([t_write + lag] * 2, axis=1)
-    rec.save_receiver(tmp_path / "sister.npz", "sister", sister["coarse_freq"], sister["seq"], codes, [18, 29],
+    t_arr = np.stack([t_write + lag] * len(channels), axis=1)
+    rec.save_receiver(tmp_path / "sister.npz", "sister", sister["coarse_freq"], sister["seq"], codes, channels,
                       t_write, t_arr)
-    return shadow.run(PF, PF_BUNDLE, [str(tmp_path / "stat.npz")], [str(tmp_path / "sister.npz")])
+    return shadow.run(PF, PF_BUNDLE, [str(tmp_path / "stat.npz")], [str(tmp_path / "sister.npz")],
+                      mask_control=mask_control)
 
 
 def test_shadow_passes_a_clean_run(tmp_path):
     r = shadow_records(tmp_path)
     assert all(r["checks"].values()), r["checks"]
     assert r["channels"]["29"]["frames"] == 1200 and r["channels"]["29"]["wrong_bit"] == 0
+
+
+def test_shadow_checks_the_masked_control_like_a_relayed_channel(tmp_path):
+    r = shadow_records(tmp_path, mask_control=True)
+    assert all(r["checks"].values()), r["checks"]
+    assert r["channels"]["37"]["frames"] == 1200 and r["channels"]["37"]["wrong_bit"] == 0
+    assert "37" not in shadow_records(tmp_path / "off")["channels"]
+    r = shadow_records(tmp_path / "wrong", mask_control=True, wrong=True, wrong_column=4)
+    assert r["channels"]["37"]["wrong_bit"] == 1 and not r["checks"]["every received bit equals the pilot's decision"]
 
 
 @pytest.mark.parametrize("kw, failed", [
@@ -219,6 +240,19 @@ def test_c4_passes_when_the_channel_is_gated_and_the_line_removed(tmp_path):
     assert ch["row4_pass"] and ch["row5"]["agrees"] and ch["row5"]["far_below"], ch["row5"]
     assert ch["row4"]["614"]["on"]["excised"] == ch["row4"]["614"]["on"]["flagged"] > 0
     assert r["checks"]["row 4 and row 5 pass on every channel"]
+
+
+def test_c4_bin_flags_gate_the_control_s_bins_only_with_mask_control():
+    seq = SEQ0 + N_PF * np.arange(4)
+    flags29, flags37 = np.array([0, 1, 0, 0], bool), np.array([0, 0, 1, 0], bool)
+    control_sister = 491 - 1
+    off = {29: (seq, flags29)}
+    on = {29: (seq, flags29), 37: (seq, flags37)}
+    assert mask_onoff.bin_flags(control_sister, CH, off, []) is None
+    assert mask_onoff.bin_flags(control_sister, CH, on, [])[1].tolist() == flags37.tolist()
+    assert mask_onoff.bin_flags(614, CH, on, [])[1].tolist() == flags29.tolist()
+    words = rec.bundle_words(CH_BUNDLE, mask_control=True)
+    assert words == {614: (29, syn.WORD), 491: (37, syn.WORD)} and 491 not in rec.bundle_words(CH_BUNDLE)
 
 
 def test_c4_fails_when_the_line_stays(tmp_path):

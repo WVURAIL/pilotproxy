@@ -152,6 +152,44 @@ def test_bundle_roles():
         msg.bundle_roles(dict(profiles=[profile(18, None)]))
 
 
+def test_bundle_roles_with_mask_control():
+    """mask_control relays the control like a calibrated channel; without it the control is only bound."""
+    control = profile(37, 3115, status="control", power_limit_multiplier_q16=76891)
+    bundle = dict(profiles=[profile(18, 2531), control])
+    assert msg.bundle_roles(bundle) == msg.Roles({18: 70000}, frozenset(), {18: 2531, 37: 3115})
+    assert msg.bundle_roles(bundle, mask_control=True) == msg.Roles({18: 70000, 37: 76891}, frozenset(),
+                                                                    {18: 2531, 37: 3115})
+    assert msg.bundle_roles(bundle, frozenset({3115})).masked == frozenset()
+    assert msg.bundle_roles(bundle, frozenset({3115}), True) == msg.Roles({18: 70000}, frozenset({37}), {18: 2531})
+    control["fine_calibration"]["decision_version"] = "fine_decision_v2"
+    assert 37 not in msg.bundle_roles(bundle).words
+    with pytest.raises(ValueError, match="fine_decision_v3"):
+        msg.bundle_roles(bundle, mask_control=True)
+
+
+@pytest.mark.parametrize("multicast", transports, ids=["multicast", "unicast"])
+def test_masked_control_reaches_its_sisters(multicast):
+    roles = msg.bundle_roles(BUNDLE, mask_control=True)
+    word = roles.words[37]
+
+    def stat(freqs):
+        rows = stat_of(freqs)
+        return lambda f: [detector(29)(f) if k == 3115 else row for k, row in zip(freqs, rows(f))]
+
+    released = {i: [] for i in range(PIPELINES)}
+    pipes = nd.cluster(msg.PATHFINDER, EPOCH, LISTS, roles, HASH, stat, multicast=multicast,
+                       port=35700 + (0 if multicast else 50))
+    assert [p.name for p in pipes if 37 in p.bound] == ["gpu3"]
+    for i, p in enumerate(pipes):
+        p.receiver.on_release = lambda s, st, tw, tr, i=i: released[i].append((s // N_F, st))
+    nd.run(pipes, 40, START)
+    want = {msg.KEEP: msg.KEPT, msg.FLAG: msg.DTV | msg.REJECT_BIT, msg.NO_DECISION: msg.UNDECIDED | msg.REJECT_BIT}
+    for i, p in enumerate(pipes):
+        assert p.receiver.local == [18, 24, 29, 37] and p.receiver.refused == {}
+        assert len(released[i]) >= 38
+        assert all(st[37] == want[msg.decide(detector(29)(f), word)] for f, st in released[i])
+
+
 def test_bin_channels_are_exact():
     pathfinder = {k: msg.bin_channels(msg.PATHFINDER, k) for k in range(4096)}
     straddling = [k for k, cs in pathfinder.items() if len(cs) == 2]
@@ -188,6 +226,10 @@ def test_preflight_checks_the_deployment(tmp_path, capsys):
     assert check([pilots], "--bundle-hash", f"{installed:016x}") == 0
     assert check([pilots], "--bundle-hash", f"{installed ^ 1:016x}") == 1
     assert check([pilots], "--spare", "4") == 1
+    assert check([pilots]) == 0  # the control is not relayed, so its pilot need not be held
+    assert check([pilots], "--mask-control") == 1
+    assert "channel 37: pilot coarse_freq 3115 is on no node" in capsys.readouterr().out
+    assert check([pilots + [3115]], "--mask-control") == 0
     capsys.readouterr()
     channel_38 = profile(38, 2048, power_limit_multiplier_q16=1 << 16)
     bundle.write_text(json.dumps(dict(profiles=BUNDLE["profiles"] + [channel_38])))

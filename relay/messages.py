@@ -127,15 +127,17 @@ class Roles(NamedTuple):
     pilots: dict[int, int]  # receiver_channel_id of each pilot the detector binds where it is local
 
 
-def bundle_roles(pilot_profiles: dict, permanent: frozenset[int] = frozenset()) -> Roles:
+def bundle_roles(pilot_profiles: dict, permanent: frozenset[int] = frozenset(),
+                 mask_control: bool = False) -> Roles:
     """Roles of the channels of a fine_decision_v3 bundle under the cluster-wide permanent list P.
 
     A channel whose pilot bin is in P is masked outright: its detector is not evaluated, and every bin of the
-    channel is rejected on every node. Every other bound channel (status calibrated) but the control is relayed,
-    at the word N2 applies: power_limit_multiplier_q16 where a bundle carries one, and cfar_multiplier_q16
-    otherwise, as in Kotekan's DtvRfiMask. The detector binds a pilot of status calibrated or control whose
-    receiver_channel_id is not in P, so the control is bound but not relayed. A pending_campaign channel must
-    have its pilot in P, as the detector requires, and a bound channel of an older decision version is refused.
+    channel is rejected on every node. Every other bound channel (status calibrated) is relayed, at the word N2
+    applies: power_limit_multiplier_q16 where a bundle carries one, and cfar_multiplier_q16 otherwise, as in
+    Kotekan's DtvRfiMask. The detector binds a pilot of status calibrated or control whose receiver_channel_id is
+    not in P. The control, channel 37, is treated like a calibrated channel when mask_control is set (Kotekan's
+    mask_control); otherwise it is bound but neither relayed nor masked. A pending_campaign channel must have
+    its pilot in P, as the detector requires, and a relayed channel of an older decision version is refused.
     A bundle the detector refuses is refused too: a channel outside 14 to 37, a physical_channel or
     receiver_channel_id given twice, or a control other than channel 37.
     """
@@ -153,8 +155,9 @@ def bundle_roles(pilot_profiles: dict, permanent: frozenset[int] = frozenset()) 
         channels.add(c)
         if rid is not None:
             receivers.add(int(rid))
+        relayed = c != CONTROL_CHANNEL or mask_control
         if rid is not None and int(rid) in permanent:
-            if c != CONTROL_CHANNEL:
+            if relayed:
                 masked.add(c)
             continue
         if status not in ("calibrated", "control"):
@@ -162,7 +165,7 @@ def bundle_roles(pilot_profiles: dict, permanent: frozenset[int] = frozenset()) 
         if rid is None:
             raise ValueError(f"channel {c} has no receiver_channel_id, so no detector can bind it")
         pilots[c] = int(rid)
-        if c == CONTROL_CHANNEL:
+        if not relayed:
             continue
         if cal.get("decision_version") != "fine_decision_v3":
             raise ValueError(f"channel {c} is {cal.get('decision_version')}, and the relay needs fine_decision_v3")
@@ -173,9 +176,9 @@ def bundle_roles(pilot_profiles: dict, permanent: frozenset[int] = frozenset()) 
     return Roles(words, frozenset(masked), pilots)
 
 
-def read_bundle_roles(path: str, permanent: frozenset[int] = frozenset()) -> Roles:
+def read_bundle_roles(path: str, permanent: frozenset[int] = frozenset(), mask_control: bool = False) -> Roles:
     with open(path) as f:
-        return bundle_roles(json.load(f), permanent)
+        return bundle_roles(json.load(f), permanent, mask_control)
 
 
 def bundle_hash(profiles_path: str, weights_path: str) -> int:

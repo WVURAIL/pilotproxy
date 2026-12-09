@@ -57,16 +57,10 @@ def expand(paths) -> list[str]:
 # ---------------------------------------------------------------- bundle
 
 def bundle_words(pilot_profiles: dict, mask_control: bool = False) -> dict[int, tuple[int, int]]:
-    """{pilot freq ID: (channel, word)} of every pilot the gate decides: the relayed channels, and the control with
-    mask_control, at the word N2 applies."""
-    roles = msg.bundle_roles(pilot_profiles)
-    out = {roles.pilots[c]: (c, w) for c, w in roles.words.items()}
-    if mask_control and msg.CONTROL_CHANNEL in roles.pilots:
-        cal = next(r["fine_calibration"] for r in pilot_profiles["profiles"]
-                   if int(r["physical_channel"]) == msg.CONTROL_CHANNEL)
-        out[roles.pilots[msg.CONTROL_CHANNEL]] = (msg.CONTROL_CHANNEL,
-                                                  int(cal.get("power_limit_multiplier_q16", cal["cfar_multiplier_q16"])))
-    return out
+    """{pilot freq ID: (channel, word)} of every pilot the gate decides, at the word N2 applies: the relayed
+    channels, the control among them with mask_control."""
+    roles = msg.bundle_roles(pilot_profiles, mask_control=mask_control)
+    return {roles.pilots[c]: (c, w) for c, w in roles.words.items()}
 
 
 def read_bundle(path: str) -> dict:

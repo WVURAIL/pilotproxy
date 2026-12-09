@@ -12,8 +12,8 @@ Every pipeline receives the same configuration and the same runtime bundle. A pi
 | Quantity | Value |
 |---|---|
 | Local channels | Relayed channels with a bin in the `coarse_freq` list, read from the first frame; a bin that straddles an edge is in both channels |
-| Published channels | The detector's binding: a profile of status `calibrated` whose `receiver_channel_id` is a local `coarse_freq` and is not in `P` |
-| Relayed set | Bound bundle channels (status `calibrated`) without the control channel 37 and without the masked channels |
+| Published channels | The detector's binding: a relayed profile (status `calibrated`, or the control under `mask_control`) whose `receiver_channel_id` is a local `coarse_freq` and is not in `P` |
+| Relayed set | Bound bundle channels (status `calibrated`, and the control channel 37 under `mask_control`) without the masked channels |
 | Masked channels | Bundle channels whose pilot bin is in `P` |
 | Word `u` of each channel | From the bundle: `power_limit_multiplier_q16` if present, else `cfar_multiplier_q16`. Only the pilot node uses it |
 | Permanent list `P` | Site input, the same `coarse_freq` IDs on every node; each detector's `permanent_mask_freq_ids` is `P` restricted to its own bins |

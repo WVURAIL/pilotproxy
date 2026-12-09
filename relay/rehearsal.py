@@ -236,7 +236,7 @@ class HarnessPipeline(nd.Pipeline):
     # summary of this pipeline's sister records
     def summary(self, window: tuple[int, int], timeout_s: float) -> tuple[dict, array]:
         nd_on, period = self.cfg["no_decision"], self.period
-        codes, lags, masked_in_time = Counter(), array("f"), Counter()
+        codes, lags, masked_in_time, channels = Counter(), array("f"), Counter(), Counter()
         should = kept_should = kept = without_bit = wrong = arrived = total = 0
         for c in self.local:
             if c in self.bound:
@@ -248,6 +248,7 @@ class HarnessPipeline(nd.Pipeline):
                 code, t_w, t_a, t_r = self.code[j][i], self.written[i], self.arrival[j][i], self.released[j][i]
                 v = truth(c, START + i, nd_on, period)
                 total += 1
+                channels[str(c)] += 1
                 base = code & 0x0F
                 codes[msg.CODE_NAMES[base]] += 1
                 is_kept = not code & msg.REJECT_BIT
@@ -264,7 +265,7 @@ class HarnessPipeline(nd.Pipeline):
                     without_bit += 1
         win = [x for x in self.write_lag[:]]
         return dict(name=self.name, total=total, should=should, kept_should=kept_should, kept=kept,
-                    without_bit=without_bit, wrong=wrong, arrived=arrived, codes=codes,
+                    without_bit=without_bit, wrong=wrong, arrived=arrived, codes=codes, channels=channels,
                     masked_in_time=masked_in_time, refused=self.receiver.refused, late=self.receiver.late,
                     alarms=len(self.receiver.alarms), sent=self.sent, send_dropped=self.dropped,
                     write_late_ms=_quantiles([x * 1e3 for x in win]), write_call_ms=self.write_seconds * 1e3,
@@ -273,7 +274,7 @@ class HarnessPipeline(nd.Pipeline):
 
 def run_host(cfg: dict) -> None:
     inst = cfg["instrument"]
-    roles = msg.bundle_roles(bundle(inst))
+    roles = msg.bundle_roles(bundle(inst), mask_control=cfg["mask_control"])
     params = msg.Params(**cfg["params"])
     period = msg.FRAME_SECONDS / cfg["speed"]
     det = min(0.005, 0.1 * period)
@@ -370,6 +371,7 @@ class Scenario:
     drop2: int = 0  # every drop2 frames, two consecutive packets of every pilot are lost
     reorder: int = 0  # every reorder frames, a packet is delayed 1.5 frames, behind the next one
     no_decision: bool = False
+    mask_control: bool = False  # the control, channel 37, is relayed like a calibrated channel
     params: dict = dataclasses.field(default_factory=dict)
 
     @property
@@ -438,6 +440,8 @@ def scenarios() -> dict[str, Scenario]:
         s("reorder", "every 5th packet of every pilot delayed 1.5 frames, behind the next", reorder=5)
         s("no-decision", "the detector does not test one frame in 50 per channel, and a 1 s block every 20 s",
           no_decision=True)
+        s("mask-control", "the control masked (mask_control): channel 37 relayed like the others, no fault",
+          mask_control=True)
         for ms in (100, 200, 300):
             s(f"stall-{ms}", f"pipeline {p29}'s sender stalls {ms} ms every 5 s, then sends its backlog",
               stalls={p29: [(t, ms / 1e3) for t in range(5, 60, 5)]})
@@ -495,7 +499,7 @@ def run(sc: Scenario, out_dir: Path) -> dict:
     period = msg.FRAME_SECONDS / sc.speed
     t0 = time.monotonic() + 2.0
     t_end = t0 + sc.seconds
-    roles = msg.bundle_roles(bundle(sc.instrument))
+    roles = msg.bundle_roles(bundle(sc.instrument), mask_control=sc.mask_control)
     freqs = frequency_lists(sc.instrument, sc.nodes)
     local = [set(msg.local_channels(sc.instrument, roles, x)) for x in freqs]
     fanout = {str(c): [j for j in range(sc.nodes) if c in local[j]] for c in roles.words}
@@ -506,6 +510,7 @@ def run(sc: Scenario, out_dir: Path) -> dict:
                    seconds=sc.seconds, transport=sc.transport, copies=sc.copies, fanout=fanout,
                    up=dataclasses.asdict(sc.up), down=dataclasses.asdict(sc.down), outage=sc.outage,
                    path_down=sc.path_down, drop2=sc.drop2, reorder=sc.reorder, no_decision=sc.no_decision,
+                   mask_control=sc.mask_control,
                    out=str(out_dir / f"host{h}-{incarnation}.json"),
                    nodes=[dict(name=f"gpu{i}", index=i, freqs=freqs[i], skew=sc.skew.get(i, 0.0),
                                events=sc.events.get(i, []), stalls=sc.stalls.get(i, [])) for i in hosts[h]])
@@ -558,8 +563,10 @@ def analyse(sc: Scenario, out_dir: Path, params: dict, period: float) -> dict:
     write_late = [r["write_late_ms"].get("max", 0) for r in rows]
     return dict(
         scenario=sc.name, about=sc.about, layout=sc.layout, transport=sc.transport, copies=sc.copies,
-        seconds=sc.seconds, speed=sc.speed, nodes=sc.nodes, params=params, frame_ms=round(period * 1e3, 3),
-        sister_frames=total, should_keep=should, kept=add("kept"),
+        seconds=sc.seconds, speed=sc.speed, mask_control=sc.mask_control, nodes=sc.nodes, params=params,
+        frame_ms=round(period * 1e3, 3),
+        sister_frames=total, channel_frames=dict(sorted(merge("channels").items(), key=lambda x: int(x[0]))),
+        should_keep=should, kept=add("kept"),
         kept_share=add("kept_should") / should if should else None,
         reasons={k: v / total for k, v in sorted(codes.items())} if total else {}, codes=dict(codes),
         bits_arrived=add("arrived") / total if total else None,

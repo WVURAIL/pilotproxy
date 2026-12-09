@@ -154,7 +154,7 @@ choco set cx dtv_mask_enabled "{\"enabled\": true, \"valid_at_time_ns\": $at}"
 choco set cx dtv_write_enabled '{"enabled": true}'
 ```
 
-`tools/pathfinder_mask_schedule.sh` switches the mask through choco in this way, on a schedule.
+`tools/pathfinder_mask_schedule.sh` switches the mask through choco in this way, on a schedule. It appends each switch choco accepted to `mask_schedule.csv` (`valid_at_time_ns,enabled,posted_time_ns`). dtv-relay's `mask_onoff` and `gate_check` read it with `--schedule` where the N2 files lack `frac_dtv_mask_enabled`, as CHIME's archived N2 does.
 
 The recv node writes the products under `/mnt/cs00/data/dtv/acq_<start time>/`, with a new directory for each recv start, and one file for each half and window of about 43 s. The `coarse_freq` and `fpga_seq_num` attributes identify the half and the window, and `fpga_seq_time_nsec` gives the window's time. The tools order the files by that time. A recording split by restarts, even one that resets `fpga_seq_num`, keeps its order. A block missing from a window is a row of 0xFF bytes, and the reader skips it. `tools/combine_pathfinder_dtv_run.py` stacks an acquisition's files into one per product and half, and the tools read a window of a combined file as they read a per-window file. They read a file of several frames with per-frame metadata (kotekan#1925) by its frames. Reading these files needs `h5py` and `hdf5plugin`.
 

@@ -14,11 +14,13 @@ Design and prototype of the relay that carries one keep bit per frame from the p
 | `relay/test_receiver.py` | One test per release rule, on a simulated clock |
 | `relay/test_node.py` | Four pipelines over loopback multicast and unicast at the real frame rate |
 | `bench/` | One-way latency of the packet on one host, in C and in Python |
+| `analysis/` | Analysis of the test runs, with the input formats in `analysis/records.py`: `gate_check` (P1b), `shadow` (P2, C3), `replay_reference` (P3), `mask_onoff` (C4) |
 
-The relay needs only the standard library, and the tests need pytest:
+The relay needs only the standard library, and the tests need pytest. The analysis tools need numpy and h5py (and pilotproxy to read dtv_stat HDF5 files, matplotlib for figures):
 
 ```bash
-python3 -m pytest relay -q -s
+python3 -m pytest relay analysis -q -s
+python3 -m analysis.gate_check --help
 ```
 
 The multicast tests need loopback multicast, and are skipped without it. The latency benchmark:

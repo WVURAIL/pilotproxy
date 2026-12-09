@@ -91,8 +91,9 @@ before deployment.
   `docs/FIXED_WORD.md`), and runs with them start detect-only.
 
 "Node" below means one GPU pipeline: its own capture, voltage ring, correlators, accumulator and
-DTV input. A Pathfinder host runs two, one per NUMA half, in one process; the CHIME upgrade
-config runs one per host. The node whose detector decides channel `c` is `c`'s **pilot node**;
+DTV input. A Pathfinder host runs two, one per NUMA half, in one process. A CHIME upgrade host
+also runs two, one per NUMA domain, each with its own GPU and detector (`config/chime/chime_upgrade_2numa.j2`
+with `config/chime/dtv.j2`). The node whose detector decides channel `c` is `c`'s **pilot node**;
 every other node holding bins of `c` is a **sibling** for `c`. On the Pathfinder every node is a
 sibling for most channels.
 
@@ -113,8 +114,8 @@ bins over many nodes, and only one node holds the pilot.
   every channel reaches all 16 pipelines. **A pilot has 15 siblings**, one of them the other NUMA half
   of its own host. Every pipeline holds bins of every bound channel (up to 23).
 - **CHIME upgraded X-engine** (the engine the 41.94 ms detector frame targets). 16 local
-  frequencies per pipeline, 1024 global (`chime_upgrade_n2.j2:33-37`), one GPU used
-  (`:8-9`); *Inference*: 64 hosts as configured. The frequency map comes from coco at run time
+  frequencies per pipeline, 1024 global (`chime_upgrade_n2.j2:33-37`), two pipelines per host, one
+  per NUMA domain and GPU (`chime_upgrade_2numa.j2:5-8`); *Inference*: 64 pipelines on 32 hosts. The frequency map comes from coco at run time
   (`:76-79`) and is not in the repository. A channel lands on 1 or 2 pipelines under a contiguous
   map and on up to 16 under a strided one.
 - **CHIME present engine, for illustration only.** It integrates 12,288 samples, not aligned with

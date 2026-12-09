@@ -1,0 +1,244 @@
+"""P3 offline reference: the gate bytes and DTV skips a file-fed Kotekan replay of recorded pairs must reproduce.
+
+    python3 -m analysis.replay_reference --instrument pathfinder --bundle BUNDLE/pilot_profiles.json \
+        --stat 'P1_DIR/**/dtv_stat.*.h5' --layout layout.json --case clean --bin-frames 230 OUT_DIR \
+        [--mask-control] [--frames N] [--n2 'REPLAY_VIS/*.h5']
+    python3 -m analysis.replay_reference --list
+
+layout.json maps each replay pipeline's name to its coarse_freq list. The recorded pairs drive the pilots: each
+frame, a pipeline holding a pilot bin writes its local gate byte (0 where the pair at the word rejects the frame,
+1 elsewhere) and publishes the frame's decision with the one before it, as relay/node.py does. Every pipeline
+runs relay/receiver.py on a simulated clock: frame i is written at i T_f and its packets arrive 5 ms later,
+unless the case drops or delays them. The gate byte of a bin is the local byte, cleared when the receiver rejects
+the bin (DtvRelayReceiver::emit). A frame with no recorded pair for a pilot gets no packet.
+
+The cases are the offline rehearsal's faults that fix the outcome of every frame (relay/rehearsal.py):
+  clean        no fault
+  drop2        every 50 frames, two consecutive packets of every pilot lost
+  net-outage   no packet of frames 20 s to 22 s after the start reaches any receiver
+  reorder      every 5th packet of every pilot delayed 1.5 frames, behind the next
+  no-decision  the pilots do not test one frame in 50 per channel, and a 1 s block every 20 s
+The replay applies the same case to its sender; the dropped and delayed packets are listed in reference.json.
+
+Writes OUT_DIR/<pipeline>.npz: seq [T], coarse_freq [F], gate [T, F] (1 keep), codes [T, F] (decision_frame
+rows), bin_start [B] and dtv_pairs [B, F], the pairs N2Accumulate skips per bin of --bin-frames frames from the
+first frame; and OUT_DIR/reference.json, the totals and a SHA-256 of each gate array. The replay's visibilities
+and counts must match a replay that writes these gate bytes; the codes name the reason, which may differ
+(gap or timeout) where timing decides it.
+
+With --n2, the replay's N2 files are checked: the DTV-skipped ticks of every bin equal 2 N_f dtv_pairs (less
+the bin's lost samples). The exit status is 1 when that check fails.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import heapq
+import itertools
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+
+from relay import messages as msg
+from relay import rehearsal as rh
+from relay.receiver import Receiver
+
+from . import records as rec
+
+EPOCH, HASH = rh.EPOCH, rh.HASH
+DETECTOR = 0.005  # s from a frame's write to its packets
+CASES = {
+    "clean": "no fault",
+    "drop2": "every 50 frames, two consecutive packets of every pilot lost",
+    "net-outage": "no packet of frames 20 s to 22 s after the start reaches any receiver",
+    "reorder": "every 5th packet of every pilot delayed 1.5 frames, behind the next",
+    "no-decision": "the pilots do not test one frame in 50 per channel, and a 1 s block every 20 s",
+}
+
+
+def decisions(case: str, seqs: np.ndarray, pairs, pilots: dict[int, tuple[int, int]]) -> dict[int, np.ndarray]:
+    """Per pilot freq ID, the decision of each frame (msg.NONE where it has no recorded pair)."""
+    T = msg.FRAME_SECONDS
+    out = {}
+    for k, (c, word) in pilots.items():
+        d = np.full(seqs.size, msg.NONE, np.uint8)
+        if k in pairs:
+            seq, stat = pairs[k]
+            i = np.searchsorted(seqs, seq)
+            ok = (i < seqs.size) & (seqs[np.minimum(i, seqs.size - 1)] == seq)
+            for j, pair in zip(i[ok], stat[ok]):
+                pr = (int(pair[0]), int(pair[1]))
+                if case == "no-decision" and rh.untested(c, rh.START + int(j), T):
+                    pr = msg.UNTESTED_PAIR if j % 2 else (5, 0)
+                d[j] = msg.decide(pr, word)
+        out[k] = d
+    return out
+
+
+def faults(case: str, n: int) -> tuple[set[int], set[int]]:
+    """(frames whose packets are dropped, frames whose packets are delayed 1.5 frames)."""
+    i = np.arange(n)
+    T = msg.FRAME_SECONDS
+    if case == "drop2":
+        return set(i[(i % 50 < 2) & (i >= 50)].tolist()), set()
+    if case == "net-outage":
+        return set(range(round(20 / T), min(n, round(22 / T)))), set()
+    if case == "reorder":
+        return set(), set(i[i % 5 == 0].tolist())
+    return set(), set()
+
+
+def simulate(instrument: int, freqs: list[int], roles: msg.Roles, seqs: np.ndarray, dec: dict, pilots: dict,
+             dropped: set[int], delayed: set[int]) -> tuple[np.ndarray, np.ndarray]:
+    """(gate [T, F], codes [T, F]) of one pipeline."""
+    T, n = msg.FRAME_SECONDS, seqs.size
+    index = {s: i for i, s in enumerate(seqs.tolist())}
+    gate = np.ones((n, len(freqs)), np.uint8)
+    for col, k in enumerate(freqs):
+        if k in dec:
+            gate[:, col] = dec[k] == msg.KEEP
+    codes = np.zeros((n, len(freqs)), np.uint8)
+    rx = Receiver(instrument, EPOCH, freqs, roles, HASH, period=T)
+
+    def release(s, state, t_w, t_r):
+        row = np.array(rx.decision_frame(state), np.uint8)
+        i = index[s]
+        codes[i] = row
+        gate[i] &= (row & msg.REJECT_BIT) == 0
+    rx.on_release = release
+    local = set(rx.local)
+    bound = msg.bound_pilots(roles, freqs)  # channel -> local index; its decision is the local gate byte
+    remote = {c: roles.pilots[c] for c in local if c not in bound}
+    queue: list = []
+    order = itertools.count()
+
+    def deliver_until(t):
+        while queue and queue[0][0] <= t:
+            due, _, raw = heapq.heappop(queue)
+            rx.poll(due)
+            rx.packet(raw, due)
+        rx.poll(t)
+
+    for i, s in enumerate(seqs.tolist()):
+        t = i * T
+        deliver_until(t)
+        rx.write(s, t)
+        for c, col in bound.items():
+            rx.local_feed(msg.Packet(instrument, c, EPOCH, s, HASH, msg.KEEP if gate[i, col] else msg.FLAG), t)
+        if i in dropped:
+            continue
+        for c, k in remote.items():
+            this = int(dec[k][i])
+            if this == msg.NONE:
+                continue
+            prev = int(dec[k][i - 1]) if i and seqs[i - 1] == s - msg.FRAME_LENGTH[instrument] else msg.NONE
+            raw = msg.encode(msg.Packet(instrument, c, EPOCH, s, HASH, this, prev))
+            due = t + DETECTOR + (1.5 * T if i in delayed else 0.0)
+            heapq.heappush(queue, (due, next(order), raw))
+    deliver_until((n + 3) * T)
+    return gate, codes
+
+
+def dtv_pairs(gate: np.ndarray, bin_frames: int) -> np.ndarray:
+    """[B, F] pairs skipped per N2 bin: a pair (2j, 2j + 1) from the first frame with either gate byte 0."""
+    b = gate.shape[0] // bin_frames
+    g = gate[:b * bin_frames].reshape(b, bin_frames // 2, 2, -1)
+    return (g == 0).any(axis=2).sum(axis=1)
+
+
+def run(instrument: int, bundle: dict, stat_paths, layout: dict[str, list[int]], case: str, bin_frames: int,
+        out_dir: Path, mask_control=False, frames=None) -> dict:
+    if bin_frames % 2:
+        raise ValueError("an N2 bin holds whole pairs: --bin-frames must be even")
+    n_f = msg.FRAME_LENGTH[instrument]
+    roles = msg.bundle_roles(bundle)
+    pilots = rec.bundle_words(bundle, mask_control)
+    pairs = rec.load_pairs(stat_paths, n_f)
+    held = [pairs[k][0] for k in pilots if k in pairs]
+    if not held:
+        raise ValueError("no recorded pairs of the bundle's pilots")
+    first, last = min(int(s[0]) for s in held), max(int(s[-1]) for s in held)
+    seqs = np.arange(first, last + n_f, n_f, dtype=np.int64)[:frames]
+    dec = decisions(case, seqs, pairs, pilots)
+    dropped, delayed = faults(case, seqs.size)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    summary = dict(case=case, about=CASES[case], instrument=instrument, frames=int(seqs.size), first_seq=first,
+                   bin_frames=bin_frames, dropped_packet_seqs=[int(seqs[i]) for i in sorted(dropped)],
+                   delayed_packet_seqs=[int(seqs[i]) for i in sorted(delayed)], pipelines={})
+    for name, freqs in layout.items():
+        freqs = [int(k) for k in freqs]
+        gate, codes = simulate(instrument, freqs, roles, seqs, dec, pilots, dropped, delayed)
+        skips = dtv_pairs(gate, bin_frames)
+        starts = first + n_f * bin_frames * np.arange(skips.shape[0], dtype=np.int64)
+        np.savez(out_dir / f"{name}.npz", seq=seqs, coarse_freq=np.array(freqs), gate=gate, codes=codes,
+                 bin_start=starts, dtv_pairs=skips)
+        base = codes & 0x0F
+        summary["pipelines"][name] = dict(
+            gate_sha256=hashlib.sha256(np.ascontiguousarray(gate).tobytes()).hexdigest(),
+            rejected_frames={str(k): int((gate[:, j] == 0).sum()) for j, k in enumerate(freqs) if (gate[:, j] == 0).any()},
+            dtv_pairs={str(k): int(skips[:, j].sum()) for j, k in enumerate(freqs) if skips[:, j].any()},
+            codes={msg.CODE_NAMES.get(int(b), str(int(b))): int(n) for b, n in zip(*np.unique(base, return_counts=True))})
+    (out_dir / "reference.json").write_text(json.dumps(summary, indent=1))
+    return summary
+
+
+def check_n2(instrument: int, ref_dir: Path, n2_paths) -> dict:
+    """The replay's DTV-skipped ticks per (freq, bin) against the reference."""
+    n_f = msg.FRAME_LENGTH[instrument]
+    expected = {}
+    for path in sorted(ref_dir.glob("*.npz")):
+        z = np.load(path)
+        for j, k in enumerate(z["coarse_freq"].tolist()):
+            for b, s in enumerate(z["bin_start"].tolist()):
+                expected[(k, s)] = 2 * n_f * int(z["dtv_pairs"][b, j])
+    n2 = rec.load_n2(n2_paths, instrument, {k for k, _ in expected})
+    failed, compared = [], 0
+    for k, a in n2.items():
+        for t, s in enumerate(a["start"].tolist()):
+            if (k, s) not in expected:
+                continue
+            compared += 1
+            if not rec.tick_check("on", int(a["dtv"][t]), expected[(k, s)], int(a["pl"][t]), False):
+                failed.append(dict(freq_id=k, start=s, expected_ticks=expected[(k, s)], dtv_ticks=int(a["dtv"][t])))
+    return dict(compared=compared, failed=failed)
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("out", nargs="?", type=Path)
+    p.add_argument("--list", action="store_true")
+    p.add_argument("--instrument", choices=rec.INSTRUMENTS, default="pathfinder")
+    p.add_argument("--bundle", help="pilot_profiles.json of the replay's bundle")
+    p.add_argument("--stat", nargs="+", help="recorded dtv_stat .h5 or .npz files (globs allowed)")
+    p.add_argument("--layout", help="JSON: each replay pipeline's name and coarse_freq list")
+    p.add_argument("--case", choices=CASES, default="clean")
+    p.add_argument("--bin-frames", type=int, help="frames per N2 bin (even); bins start at the first frame")
+    p.add_argument("--frames", type=int, help="only the first N frames")
+    p.add_argument("--mask-control", action="store_true", help="the replay sets dtv_mask_control")
+    p.add_argument("--n2", nargs="+", help="the replay's N2 files, checked against the reference")
+    a = p.parse_args(argv)
+    if a.list or not a.out:
+        for name, about in CASES.items():
+            print(f"{name:12s} {about}")
+        return 0
+    inst = rec.INSTRUMENTS[a.instrument]
+    if a.stat:
+        with open(a.layout) as f:
+            layout = json.load(f)
+        s = run(inst, rec.read_bundle(a.bundle), a.stat, layout, a.case, a.bin_frames, a.out, a.mask_control,
+                a.frames)
+        for name, x in s["pipelines"].items():
+            print(f"{s['case']} {name}: codes {x['codes']}; DTV-skipped pairs {x['dtv_pairs']}")
+    if a.n2:
+        c = check_n2(inst, a.out, a.n2)
+        print(f"N2 check: {c['compared']} bins compared, {len(c['failed'])} differ")
+        with open(a.out / "n2_check.json", "w") as f:
+            json.dump(c, f, indent=1)
+        return 1 if c["failed"] or not c["compared"] else 0
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

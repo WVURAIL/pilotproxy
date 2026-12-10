@@ -730,7 +730,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     bind = _add_command(
         "bind-fixed-words",
-        "Bind the fixed words of a word table into an exported bundle, qualified for masking.",
+        "Bind the fixed words of a word table into an exported bundle: detect-only, or qualified for masking "
+        "with --qualify.",
     )
     bind.add_argument("--bundle-dir", type=Path, required=True,
                       help="Bundle from export-runtime-weight-bundle: the channels to mask and the control.")

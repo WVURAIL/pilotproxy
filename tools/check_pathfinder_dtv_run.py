@@ -160,7 +160,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--dtv-dir", required=True, help="Directory of dtv_*.h5 files, searched recursively.")
     parser.add_argument("--channels", type=int, nargs="+", default=list(PILOTS), help="freq_ids to check.")
-    parser.add_argument("--bundle-dir", help="Bundle of the run, for the anchor bins and its v3 words.")
+    parser.add_argument("--bundle-dir", help="Bundle of the run, for its v3 words.")
     parser.add_argument("--words", help="Words record of pilot-proxy pathfinder-words: its channels are decided at "
                                         "its words, and their rows of check.json carry its SHA-256.")
     parser.add_argument("--vis-dir", help="Visibility acquisition of the run.")

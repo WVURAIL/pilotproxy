@@ -46,7 +46,7 @@ exercise CLI routing, invalid inputs, and schema compatibility.
 | Physical RF placement | `core/test_chord_tone_injection.py`, `core/test_atsc_channels.py`, `core/test_predicted_designation.py` | Independently synthesized pilot/reference tones across channels 14–36, Nyquist zone, edge and DC placement |
 | Packing, stream layouts, and quantization | `core/test_frame_geometry_adapter.py`, `core/test_packing_contract.py`, `core/test_quantization_roundtrip.py`, `core/test_integration_contract.py` | Feed/channel/window order, overlapping batches, diagnostic layouts, per-stream scales, signed nibble limits, invalid numeric inputs |
 | PFB and receiver channelizer | `core/test_reference_pfb.py`, `core/test_reference_pfb_gpu.py` | Response, channel ordering, time and phase conventions, CPU/GPU agreement |
-| Coarse statistic, fine reductions, masks, and units | `core/test_mask_zero_point.py`, `core/test_dtv_units.py`, `core/test_fine_reduction.py`, `test_mask_boundary.py` | Norm correction, strict thresholds, zero references, exact retention, CFAR, dimensional conversions |
+| Fine reductions and units | `core/test_dtv_units.py`, `core/test_fine_reduction.py` | Fine-bin width and spreading loss, Parseval and energy of the fine reduction, the padded bin of a tone, the retired frame-power names |
 | ATSC generation | `testbench/test_generate_atsc_signal.py`, `testbench/test_audit_atsc_signal.py` | Waveform quality checks; real GNU Radio requires its interpreter |
 | CHIME readers and adapters | `chime/test_chime_frame_adapter.py` | Native offset-binary bytes, partial frames, metadata, bounded reading, malformed files |
 | Standalone detector | `core/test_detect_inputs.py` | Input contracts and frame results |

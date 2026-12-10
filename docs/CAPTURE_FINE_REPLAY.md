@@ -30,7 +30,7 @@ pilot-proxy validate-fine-capture-replay --replay-dir replay
 
 For validation, the capture files and the contracts must both stay available.
 The output directory must be new. Identity, geometry, and configuration errors
-stop the command before results are written. A mask, power or stat mismatch is
+stop the command before results are written. A mask or stat mismatch is
 preserved in the output and returns a nonzero exit status. Invalid fine support
 is a recorded outcome and is never treated as a file-format error. Those rows
 remain in the export, and the report states `invalid_support`. A successful

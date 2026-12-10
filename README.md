@@ -70,7 +70,7 @@ of earlier cores are mapped in
 | Location | Purpose |
 |---|---|
 | `cuda/` | Fixed-point detector, C ABI, CPU reference, native tests |
-| `src/pilot_proxy/` | Supported package, CLI, product reader and fixed words |
+| `src/pilot_proxy/` | Supported package, CLI, run-file readers and fixed words |
 | `configs/`, `weights/` | Receiver profiles, layouts and shipped packed weights |
 | `projects/chime_atsc/` | Frequency plan and dated era definitions |
 | `tests/` | Numerical contracts, product integrity, and runtime interface tests |

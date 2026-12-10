@@ -805,7 +805,8 @@ def _validate_mask_qualification(*, qualification: object, status: str, field: s
     """Check the record that a person qualified a bound (``calibrated``) channel for masking.
 
     Kotekan masks with a bundle only when every ``calibrated`` channel carries
-    this record. ``bind-fixed-words`` writes it with the SHA-256 of the word table.
+    this record. ``bind-fixed-words --qualify`` and ``bind-pathfinder-words --reviewer`` write it with the
+    SHA-256 of the report of the detect-only run.
     """
     if status != FINE_CALIBRATION_STATUS_CALIBRATED:
         _add_error(errors, field, "only a calibrated channel can be qualified for masking")

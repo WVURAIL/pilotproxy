@@ -5,7 +5,8 @@ Each relayed channel with local bins has its own decision for each frame, and th
 such channel is resolved. A channel's bins are kept only when its pilot's keep bit arrived; otherwise they are
 released masked, with the reason as the code. Every call takes the time as an argument, so the rules run the same
 under a real clock and in the tests. The network thread calls packet(), and the frame-clocked thread calls write()
-and poll(); a lock serialises them.
+and poll(); a lock serialises them. Each thread reads its clock before it takes the lock, so the times of two calls
+can be out of order; a release carries the arrivals taken before it under the lock, as in Kotekan's receiver.
 """
 from __future__ import annotations
 
@@ -37,11 +38,13 @@ class Receiver:
     def __init__(self, instrument: int, epoch: int, coarse_freq, roles: msg.Roles, bundle_hash: int,
                  permanent: frozenset[int] = frozenset(), params: msg.Params = msg.Params(), mode: str = "wait",
                  period: float = msg.FRAME_SECONDS,
-                 on_release: Callable[[int, dict, float, float], None] | None = None,
+                 on_release: Callable[[int, dict, float, float, dict], None] | None = None,
                  on_alarm: Callable[[str, int, float], None] | None = None, detector_list=None,
                  sister_freq_ids=None):
         """sister_freq_ids: when given, only these bins wait for the relay; every other bin keeps the local byte,
-        as without the relay (NOT_RELAYED)."""
+        as without the relay (NOT_RELAYED). on_release(s, codes, t_write, t_release, arrival) gets each frame as it
+        leaves, with arrival the time of the first packet that carried a decision for it, per channel, when that
+        packet was accepted before the release."""
         self.params = msg.check_params(params)
         if detector_list is not None:
             msg.check_detector_permanent(permanent, coarse_freq, detector_list)
@@ -66,6 +69,7 @@ class Receiver:
     def _reset(self):
         self.queue: deque[Frame] = deque()
         self.early: dict[tuple[int, int], int] = {}  # (c, f) -> decision, for frames not yet written
+        self.arrival: dict[tuple[int, int], float] = {}  # (c, f) -> first arrival of a decision, frames not released
         self.latest: dict[int, int | None] = {c: None for c in self.local}  # newest frame a packet named
         self.heard: set[int] = set()  # channels with a packet since the last write
         self.silent = {c: 0 for c in self.local}  # consecutive writes with no packet
@@ -122,6 +126,8 @@ class Receiver:
                 fr.state[c] = self._initial(c, f)
             for key in [k for k in self.early if k[1] <= f]:
                 del self.early[key]
+            for key in [k for k in self.arrival if k[1] < f and (self.newest is None or k[1] > self.newest)]:
+                del self.arrival[key]  # frames never written
             self.masked = {k for k in self.masked if k[1] > f - 8}
             self.queue.append(fr)
             self.newest = f
@@ -201,6 +207,10 @@ class Receiver:
             self.refused[reason] += 1
             return None
         c, f = p.channel, p.s // self.n_f
+        oldest = self.queue[0].f if self.queue else self.newest + 1
+        for g, d in ((f, p.this), (f - 1, p.prev)):
+            if d != msg.NONE and g >= oldest:
+                self.arrival.setdefault((c, g), now)  # the first arrival for each frame not yet released
         self.heard.add(c)
         self.silent[c] = 0
         if self.down[c] is not None:
@@ -238,13 +248,17 @@ class Receiver:
             self._emit(self.queue.popleft(), now)
 
     def _emit(self, fr: Frame, now: float):
+        arrival = {}
         for c, code in fr.state.items():
             if code & 0x0F in RULES:
                 self.masked.add((c, fr.f))
             self.counts[code & 0x0F] += 1
             self.by_channel[(c, code & 0x0F)] += 1
+            t = self.arrival.pop((c, fr.f), None)
+            if t is not None:
+                arrival[c] = t
         if self.on_release:
-            self.on_release(fr.f * self.n_f, dict(fr.state), fr.t, now)
+            self.on_release(fr.f * self.n_f, dict(fr.state), fr.t, now, arrival)
 
     def decision_frame(self, codes: dict[int, int]) -> list[int]:
         """The uint8 row of a frame in local order, the DTV input of N2Accumulate.

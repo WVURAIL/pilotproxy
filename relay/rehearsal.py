@@ -127,22 +127,24 @@ class HarnessPipeline(nd.Pipeline):
         self.frames = frames
         nan = float("nan")
         self.code = [bytearray(frames) for _ in self.local]
-        self.arrival = [array("d", [nan]) * frames for _ in self.local]
-        self.released = [array("d", [nan]) * frames for _ in self.local]
+        self.bit = [bytearray(frames) for _ in self.local]  # 1: a decision was accepted before the release
+        self.arrival = [array("d", [nan]) * frames for _ in self.local]  # first accepted decision, for the lag
         self.written = array("d", [nan]) * frames
         self.write_lag = array("d")
         self.slow_writes = 0  # write calls that took more than 1 ms
         self.blocked = 0
         self.receiver.on_release = self._on_release
 
-    def _on_release(self, s, state, t_write, t_release):
+    def _on_release(self, s, state, t_write, t_release, arrival):
+        """Under the receiver's lock, so `arrival` holds exactly the decisions accepted before this release. Each
+        thread reads its clock before it takes the lock, so t_release can be earlier than an arrival it follows."""
         i = s // self.n_f - START
         if 0 <= i < self.frames:
             self.written[i] = t_write
             for c, code in state.items():
                 j = self.idx[c]
                 self.code[j][i] = code
-                self.released[j][i] = t_release
+                self.bit[j][i] = c in arrival
 
     # pilot side
     def send(self, c: int, raw: bytes):
@@ -245,7 +247,7 @@ class HarnessPipeline(nd.Pipeline):
             for i in range(*window):
                 if not self.code[j][i] or i >= self.frames:
                     continue  # not released inside this incarnation's run
-                code, t_w, t_a, t_r = self.code[j][i], self.written[i], self.arrival[j][i], self.released[j][i]
+                code, t_w, t_a = self.code[j][i], self.written[i], self.arrival[j][i]
                 v = truth(c, START + i, nd_on, period)
                 total += 1
                 channels[str(c)] += 1
@@ -261,8 +263,7 @@ class HarnessPipeline(nd.Pipeline):
                     lags.append((t_a - t_w) * 1e3)
                     if not is_kept and v == msg.KEEP and t_a - t_w <= timeout_s:
                         masked_in_time[msg.CODE_NAMES[base]] += 1
-                if base == msg.KEPT and (math.isnan(t_a) or t_a > t_r):
-                    without_bit += 1
+                without_bit += base == msg.KEPT and not self.bit[j][i]
         win = [x for x in self.write_lag[:]]
         return dict(name=self.name, total=total, should=should, kept_should=kept_should, kept=kept,
                     without_bit=without_bit, wrong=wrong, arrived=arrived, codes=codes, channels=channels,

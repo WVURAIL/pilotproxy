@@ -104,7 +104,7 @@ def simulate(instrument: int, freqs: list[int], roles: msg.Roles, seqs: np.ndarr
     codes = np.zeros((n, len(freqs)), np.uint8)
     rx = Receiver(instrument, EPOCH, freqs, roles, HASH, period=T, sister_freq_ids=sister_freq_ids)
 
-    def release(s, state, t_w, t_r):
+    def release(s, state, t_w, t_r, arrival):
         row = np.array(rx.decision_frame(state), np.uint8)
         i = index[s]
         codes[i] = row

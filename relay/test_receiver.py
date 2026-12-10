@@ -31,10 +31,15 @@ class Rx:
         params.setdefault("c", 24)
         bins = {29: 2870, 18: 2532, 24: 2716}
         self.out = []
+        self.arrival = {}  # frame -> the arrivals its release carried, by channel
         self.alarms = []
         self.r = Receiver(msg.PATHFINDER, EPOCH, [bins[c] for c in channels], ROLES, HASH,
-                          params=msg.Params(**params), on_release=lambda s, st, tw, tr: self.out.append((s // N_F, st, tr)),
+                          params=msg.Params(**params), on_release=self._release,
                           on_alarm=lambda *a: self.alarms.append(a))
+
+    def _release(self, s, st, tw, tr, ta):
+        self.out.append((s // N_F, st, tr))
+        self.arrival[s // N_F] = ta
 
     def write(self, i, t=None):
         self.r.write(i * N_F, i * T if t is None else t)
@@ -367,6 +372,80 @@ def test_frame_is_never_kept_without_its_keep_bit():
                 assert bits[f] == K and seen[f] <= tr
 
 
+def test_release_carries_the_decisions_accepted_before_it():
+    """Each thread reads its clock before it takes the lock, so a call can carry an earlier time than the call before
+    it. A release carries the first arrival of each decision accepted before it, in lock order, as Kotekan's Release
+    does. A decision after the release is not carried, and the arrivals of a frame never written are dropped."""
+    rx = Rx(channels=(29, 18), timeout=2, k=10)
+    rx.write(0, 0.0)
+    rx.packet(0, K, t=0.30 * T, c=18)  # read its clock last, took the lock first
+    rx.packet(0, K, t=0.25 * T)  # releases frame 0 at 0.25 T
+    assert rx.out == [(0, {18: msg.KEPT, 29: msg.KEPT}, 0.25 * T)]
+    assert rx.arrival[0] == {18: 0.30 * T, 29: 0.25 * T}
+    rx.write(1, T)
+    rx.packet(1, K, K, t=1.1 * T, c=18)
+    rx.poll(3.0 * T)  # 29 times out
+    rx.packet(2, K, K, t=3.1 * T)  # frame 1's decision after its release, and frame 2 before its write
+    assert rx.codes() == {0: msg.KEPT, 1: msg.TIMEOUT | X} and rx.arrival[1] == {18: 1.1 * T} and rx.r.late == 1
+    assert set(rx.r.arrival) == {(29, 2)}
+    rx.write(3, 3.2 * T)  # frame 2 is never written
+    assert rx.r.arrival == {}
+
+
+def test_frame_is_never_kept_before_its_decision_under_stalls_loss_and_stale_clocks():
+    """pf-loss-10 at depth 24 on a loaded host, on a simulated clock: 10% loss on each side, a writer that stalls for
+    up to 1.2 s and then writes its backlog at once, 2% of packets up to 0.7 s late, and every call reading its clock
+    up to 2 ms before it takes the lock. Calls run in lock order. Every kept frame's keep decision was accepted at or before the call that released
+    it, and the release carries its arrival, though that arrival's time can be later than the release's."""
+    import random
+    rng = random.Random(24)
+    chans, n = (29, 18, 24), 1500
+    later = 0
+    for trial in range(4):
+        rx = Rx(channels=chans, c=24, timeout=2, k=3)
+        bits = {c: [rng.choice([K, K, K, F, D]) for _ in range(n)] for c in chans}
+        stalls, t = [], 0.0
+        while t < n * T:
+            t += rng.uniform(1.0, 5.0)
+            stalls.append((t, t + rng.uniform(0.05, 1.2)))
+
+        def writer(t):  # the frame thread does nothing while it stalls, then catches up in order
+            return next((b for a, b in stalls if a <= t < b), t)
+        events = []  # (time the call takes the lock, tie-break, kind, frame, channel)
+        for i in range(n):
+            events.append((writer(i * T), len(events), "write", i, None))
+            events += [(writer((i + (q + 0.5) / 4) * T), len(events) + q, "poll", i, None) for q in range(4)]
+            for c in chans:
+                if rng.random() < 1 - 0.9 ** 2:
+                    continue
+                lag = 0.005 + rng.expovariate(500) + (rng.uniform(0, 0.7) if rng.random() < 0.02 else 0)
+                events.append((i * T + lag, len(events), "packet", i, c))
+        accepted, released = {}, {}
+        for call, (t_lock, _, kind, i, c) in enumerate(sorted(events)):
+            now, before = t_lock - rng.uniform(0, 0.002), len(rx.out)
+            if kind == "write":
+                rx.write(i, now)
+            elif kind == "poll":
+                rx.poll(now)
+            elif rx.packet(i, bits[c][i], bits[c][i - 1] if i else N, t=now, c=c) is not None:
+                for f in (i, i - 1)[: 1 + bool(i)]:
+                    accepted.setdefault((c, f), call)
+            for f, _, _ in rx.out[before:]:
+                released[f] = call
+        kept = 0
+        for f, st, tr in rx.out:
+            for c in chans:
+                if st[c] == msg.KEPT:
+                    kept += 1
+                    assert bits[c][f] == K and accepted[(c, f)] <= released[f] and c in rx.arrival[f]
+                    later += rx.arrival[f][c] > tr
+        assert kept > 0.7 * sum(bits[c].count(K) for c in chans)
+        assert rx.r.refused["ahead"] and rx.r.counts[msg.GAP] and rx.r.counts[msg.TIMEOUT] and rx.r.counts[msg.LINK_DOWN]
+        oldest = rx.r.queue[0].f if rx.r.queue else rx.r.newest + 1
+        assert all(f >= oldest for _, f in rx.r.arrival)  # nothing left behind
+    assert later > 0
+
+
 def test_writer_never_blocks():
     rx = Rx(c=4, timeout=0, k=10**6)
     for i in range(1000):
@@ -440,7 +519,7 @@ def test_masked_control_is_relayed_like_a_calibrated_channel():
     roles = msg.bundle_roles(BUNDLE, mask_control=True)
     assert msg.bound_pilots(roles, (3115,)) == {37: 0}
     out = []
-    r = Receiver(msg.PATHFINDER, EPOCH, (3116, 3117), roles, HASH, on_release=lambda s, st, tw, tr: out.append(st))
+    r = Receiver(msg.PATHFINDER, EPOCH, (3116, 3117), roles, HASH, on_release=lambda s, st, tw, tr, ta: out.append(st))
     assert r.local == [37]
     for i, d in enumerate((K, F, D)):
         r.write(i * N_F, i * T)

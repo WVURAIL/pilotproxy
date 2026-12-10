@@ -46,7 +46,7 @@ def run(frames, multicast, events=None, port=35200, **kwargs):
     pipes = nd.cluster(msg.PATHFINDER, EPOCH, LISTS, ROLES, HASH, stat_of, multicast=multicast,
                        port=port + (0 if multicast else 50), **kwargs)
     for i, p in enumerate(pipes):
-        p.receiver.on_release = lambda s, st, tw, tr, i=i: released[i].append((s // N_F, st, tr - tw))
+        p.receiver.on_release = lambda s, st, tw, tr, ta, i=i: released[i].append((s // N_F, st, tr - tw))
     nd.run(pipes, frames, START, events)
     return pipes, released
 
@@ -87,7 +87,7 @@ def test_silent_pilot_puts_its_channel_in_link_down_and_never_holds_the_writer()
     pipes = nd.cluster(msg.PATHFINDER, EPOCH, LISTS, ROLES, HASH, stat_of, multicast=False, port=35400)
     pipes_box.append(pipes)
     for i, p in enumerate(pipes):
-        p.receiver.on_release = lambda s, st, tw, tr, i=i: released[i].append((s // N_F - START, st, tr - tw))
+        p.receiver.on_release = lambda s, st, tw, tr, ta, i=i: released[i].append((s // N_F - START, st, tr - tw))
     nd.run(pipes, 60, START, {1: {30: stop}})
     for i in (0, 2, 3):
         codes = {f: st[29] for f, st, _ in released[i]}
@@ -106,7 +106,7 @@ def test_permanent_list_masks_a_listed_pilot_s_channel():
                        permanent=permanent)
     rows = {i: [] for i in range(PIPELINES)}
     for i, p in enumerate(pipes):
-        p.receiver.on_release = lambda s, st, tw, tr, i=i, p=p: rows[i].append((s // N_F, st, p.receiver.decision_frame(st)))
+        p.receiver.on_release = lambda s, st, tw, tr, ta, i=i, p=p: rows[i].append((s // N_F, st, p.receiver.decision_frame(st)))
     nd.run(pipes, 30, START)
     assert not any(29 in p.bound for p in pipes)
     for i, p in enumerate(pipes):
@@ -181,7 +181,7 @@ def test_masked_control_reaches_its_sisters(multicast):
                        port=35700 + (0 if multicast else 50))
     assert [p.name for p in pipes if 37 in p.bound] == ["gpu3"]
     for i, p in enumerate(pipes):
-        p.receiver.on_release = lambda s, st, tw, tr, i=i: released[i].append((s // N_F, st))
+        p.receiver.on_release = lambda s, st, tw, tr, ta, i=i: released[i].append((s // N_F, st))
     nd.run(pipes, 40, START)
     want = {msg.KEEP: msg.KEPT, msg.FLAG: msg.DTV | msg.REJECT_BIT, msg.NO_DECISION: msg.UNDECIDED | msg.REJECT_BIT}
     for i, p in enumerate(pipes):

@@ -6,7 +6,8 @@
 
 For each channel: windows and gaps, missing blocks, valid tests, masked percent and the
 visibilities' frac_dtv_mask_enabled. The masked percent of every channel by UTC hour, from the
-window times recv writes (fpga_seq_time_nsec), goes to masked_by_hour.csv and a figure.
+window times recv writes (fpga_seq_time_nsec), goes to masked_by_hour.csv and a figure. A window
+without a recorded time is left out of it and counted (windows_without_time).
 A fine_decision_v3 channel of the bundle is decided from its dtv_stat rows at the word N2 applies
 (the control at its own word, so its false alarms show), since its dtv_mask rows hold 0. Such a
 channel with no dtv_stat rows is reported with an error, and the exit status is then 1.
@@ -66,13 +67,14 @@ def collect(dtv_dir, product, channels):
 
 
 def window_times(dtv_dir):
-    """Return {window seq: UNIX ns of its first block} from the dtv_mask files that record it."""
+    """Return {window seq: UNIX ns of its first block} from the dtv_mask and dtv_stat files that record it."""
     times = {}
-    for path in product_files(dtv_dir, "mask"):
-        for spec in windows(path):
-            attrs = read_attrs(spec)
-            if "fpga_seq_time_nsec" in attrs:
-                times[int(attrs["fpga_seq_num"])] = int(attrs["fpga_seq_time_nsec"])
+    for product in ("mask", "stat"):
+        for path in product_files(dtv_dir, product):
+            for spec in windows(path):
+                attrs = read_attrs(spec)
+                if "fpga_seq_time_nsec" in attrs:
+                    times[int(attrs["fpga_seq_num"])] = int(attrs["fpga_seq_time_nsec"])
     return times
 
 
@@ -208,6 +210,12 @@ def main():
     by_hour = {channel: masked_by_hour(masks.get(channel, {}), times) for channel in args.channels}
     for report in reports:
         counts = by_hour[report["channel"]]
+        untimed = sum(seq not in times for seq in masks.get(report["channel"], {}))
+        if report["windows"]:
+            report["windows_without_time"] = untimed
+        if untimed:
+            print(f"freq_id {report['channel']}: {untimed} of {report['windows']} windows have no recorded time and "
+                  "are left out of the by-hour table", file=sys.stderr)
         if counts:
             report["masked_percent_by_utc_hour"] = {h: round(100.0 * m / p, 3) for h, (m, p) in counts.items()}
     if args.output_dir:

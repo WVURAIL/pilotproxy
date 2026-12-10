@@ -116,6 +116,28 @@ def test_check_tool_reports_v3_decisions(run):
     assert reports[V1]["masked_percent"] == round(100 * 4 / BLOCKS, 3)
 
 
+def test_check_tool_times_a_window_from_its_statistic_and_counts_the_untimed(run):
+    pytest.importorskip("hdf5plugin")      # the tools read Kotekan's bitshuffled files
+    # the v3 channel's window is recorded in dtv_stat only, and a second window has no recorded time
+    (run["dtv"] / "dtv_mask.0.h5").unlink()
+    with h5py.File(run["dtv"] / "dtv_stat.0.h5", "r") as handle:
+        rows = handle["dtv_stat"][()]
+    with h5py.File(run["dtv"] / "dtv_stat.1.h5", "w") as handle:
+        handle.create_dataset("dtv_stat", data=rows).attrs.update(fpga_seq_num=BLOCKS * 8192,
+                                                                  coarse_freq=np.array([V3, V1]))
+    out = run["tmp"] / "check"
+    done = subprocess.run([sys.executable, str(ROOT / "tools" / "check_pathfinder_dtv_run.py"), "--dtv-dir",
+                           str(run["dtv"]), "--bundle-dir", str(run["bundle"]), "--channels", str(V3),
+                           "--output-dir", str(out)], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    assert f"freq_id {V3}: 1 of 2 windows have no recorded time" in done.stderr
+    report = json.loads((out / "check.json").read_text())[0]
+    assert report["windows"] == 2 and report["windows_without_time"] == 1
+    # the timed window alone is in the by-hour table: 6 of its 15 present blocks masked
+    assert list(report["masked_percent_by_utc_hour"].values()) == [round(100 * 6 / (BLOCKS - 1), 3)]
+    assert (out / "masked_by_hour.csv").read_text().splitlines()[1].split(",")[3] == str(BLOCKS - 1)
+
+
 def test_check_tool_refuses_a_v3_channel_recorded_without_its_statistic(run):
     pytest.importorskip("hdf5plugin")      # the tools read Kotekan's bitshuffled files
     (run["dtv"] / "dtv_stat.0.h5").unlink()

@@ -5,6 +5,10 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- `tools/check_pathfinder_dtv_run.py` takes the window times of the by-hour table from the `dtv_stat` files as
+  well as the `dtv_mask` files, and reports the windows without a time, which the table leaves out
+  (`windows_without_time`).
+
 - `tools/compare_pathfinder_dtv_mask.py` reads past a window with no `coarse_freq` (the half of the band with no
   bound channel). It stopped there with a `KeyError`. It stops when a block is read twice with different rows, as
   two acquisitions on either side of an F-engine resync give; the first one read replaced the other.

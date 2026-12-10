@@ -5,6 +5,12 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- `tools/report_chime_fixed_words.py` takes `kappa`, the cost and `within_budget` over the tested frames
+  (`pathfinder_words.tested_mask`). A row the detector did not test counted as a kept frame, so a channel the
+  detector never tested read `kappa` 1 and within budget. `report.json` and `nights.csv` carry `not_tested` and
+  `no_decision` counts, the control's flagged fraction is over its tested frames, and the tool exits 1 when a
+  channel has no tested frame.
+
 - `tools/pathfinder_baseband_replay.py` checks the live detector against the raw voltages of a Pathfinder
   baseband dump (kotekan#1954): each whole detector block of the dump goes through the stage's packing, with the
   bad feed mask of the block, and its `[n_peak, d_rho]` must equal the recorded `dtv_stat` row. Blocks the dump

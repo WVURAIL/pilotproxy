@@ -6,16 +6,18 @@
 
 For each channel within budget in words.json, and the control (channel 37) at its own word, per night and over
 the run: the frames present, the kept fraction kappa at the channel's word and the cost (1 + g)^2 / kappa in
-years, within budget when at most the archive's budget_years. (1 + g)^2 is the channel's archive cost times its
+years, within budget when at most the archive's budget_years. kappa is taken over the tested frames, those with a
+decision (pathfinder_words.tested_mask). The rows the detector did not test (not_tested) and the frames with
+d_rho = 0 (no_decision) are counted beside it. (1 + g)^2 is the channel's archive cost times its
 archive kappa (archive.json, as in tables/fixed_word_outcome.tex). A night runs from local mean solar noon at
 DRAO to the next and is named by the date of its evening; frames whose time is not recorded are under "unknown".
 
-For the control, also its flagged fraction (one minus kept) at each bound channel's word, beside that word's model
-noise flag rate (noise_flag_rate in words.json).
+For the control, also its flagged fraction (one minus kept) of the tested frames at each bound channel's word,
+beside that word's model noise flag rate (noise_flag_rate in words.json).
 
 The pilot of channel c is read from the coarse frequency that holds it (14: 844, 21: 736, 23: 706, 25: 675,
-29: 614, 37: 491). Writes report.json, nights.csv and control.csv. The words of words.json and archive.json
-must agree. Needs numpy and pilot-proxy.
+29: 614, 37: 491). Writes report.json, nights.csv and control.csv, and exits 1 when a channel has no tested
+frame. The words of words.json and archive.json must agree. Needs numpy and pilot-proxy.
 """
 import argparse
 import json
@@ -25,7 +27,8 @@ from pathlib import Path
 
 
 from pilot_proxy.chime import raw_files
-from pilot_proxy.word_sweep import MISSING, keep_words, kept_counts, nights
+from pilot_proxy.pathfinder_words import tested_mask
+from pilot_proxy.word_sweep import MISSING, NEVER, NOT_TESTED, keep_words, kept_counts, nights
 
 ROOT = Path(__file__).resolve().parents[1]
 WORDS = ROOT / "projects" / "chime_atsc" / "fixed_word" / "words.json"
@@ -49,11 +52,12 @@ def channel_inputs(words, archive):
 
 
 def kept_row(words, word, gain, budget):
-    kept, present = kept_counts(words, [word])
-    kappa = kept[0] / present if present else None
+    kept, tested = kept_counts(words[tested_mask(words)], [word])
+    kappa = kept[0] / tested if tested else None
     cost = gain / kappa if kappa else None
-    return dict(frames=present, kept=int(kept[0]), kappa=kappa, cost_years=cost,
-                within_budget=None if kappa is None else bool(cost is not None and cost <= budget))
+    return dict(frames=int((words != MISSING).sum()), kept=int(kept[0]), kappa=kappa, cost_years=cost,
+                within_budget=None if kappa is None else bool(cost is not None and cost <= budget),
+                not_tested=int((words == NOT_TESTED).sum()), no_decision=int((words == NEVER).sum()))
 
 
 def report(chime_dir, words, archive):
@@ -71,9 +75,9 @@ def report(chime_dir, words, archive):
         channels.append(entry)
         if channel == CONTROL:
             bound = [c for c in inputs if c != CONTROL]
-            kept, present = kept_counts(frame_words, [inputs[c][0] for c in bound])
-            control = [dict(word_of_channel=c, word=inputs[c][0], frames=present,
-                            flagged_fraction=(1 - k / present) if present else None,
+            kept, tested = kept_counts(frame_words[tested_mask(frame_words)], [inputs[c][0] for c in bound])
+            control = [dict(word_of_channel=c, word=inputs[c][0], frames=tested,
+                            flagged_fraction=(1 - k / tested) if tested else None,
                             model_noise_flag_rate=words["channels"][str(c)]["noise_flag_rate"])
                        for c, k in zip(bound, kept)]
     return dict(budget_years=budget, channels=channels, control_at_bound_words=control)
@@ -95,13 +99,15 @@ def main():
     with open(os.path.join(args.output_dir, "report.json"), "w") as out:
         json.dump(result, out, indent=1)
     with open(os.path.join(args.output_dir, "nights.csv"), "w") as out:
-        out.write("atsc_channel,freq_id,word,night,frames,kept,kappa,cost_years,within_budget\n")
+        out.write("atsc_channel,freq_id,word,night,frames,kept,kappa,cost_years,within_budget,not_tested,"
+                  "no_decision\n")
         for entry in result["channels"]:
             for night, row in [*entry["nights"].items(), ("run", entry["run"])]:
                 kappa = "" if row["kappa"] is None else f"{row['kappa']:.6f}"
                 cost = "" if row["cost_years"] is None else f"{row['cost_years']:.3f}"
                 out.write(f"{entry['channel']},{entry['freq_id']},{entry['word']},{night},{row['frames']},"
-                          f"{row['kept']},{kappa},{cost},{'' if row['within_budget'] is None else row['within_budget']}\n")
+                          f"{row['kept']},{kappa},{cost},{'' if row['within_budget'] is None else row['within_budget']},"
+                          f"{row['not_tested']},{row['no_decision']}\n")
     with open(os.path.join(args.output_dir, "control.csv"), "w") as out:
         out.write("word_of_channel,word,frames,flagged_fraction,model_noise_flag_rate\n")
         for row in result["control_at_bound_words"] or []:
@@ -111,7 +117,11 @@ def main():
     for entry in result["channels"]:
         run = entry["run"]
         print(f"ch {entry['channel']} (freq_id {entry['freq_id']}, word {entry['word']}): {run['frames']} frames, "
+              f"{run['not_tested']} not tested, {run['no_decision']} without a decision, "
               f"kappa {run['kappa']}, cost {run['cost_years']} yr, {len(entry['nights'])} nights")
+    untested = [str(entry["channel"]) for entry in result["channels"] if entry["run"]["kappa"] is None]
+    if untested:
+        sys.exit(f"no tested frame on channel {', '.join(untested)}: the detector did not test it in these files")
 
 
 if __name__ == "__main__":

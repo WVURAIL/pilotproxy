@@ -547,7 +547,7 @@ Kotekan ships its bundles in \code{config/chime/dtv_bundles/} and \code{config/c
 
 A bundle that masks carries one fixed word per DTV channel. The word is computed from the instrument and the forecast: the checked power limit, the coupling, the second test, the pilot passband and the null level of the weights. No capture or measured frame power enters it. The path has five steps (Figure~\ref{fig:loop}). Calibrating words on recorded data is future work, and this release has no tool for it.
 
-No forecast applies to the CHORD Pathfinder, and its channels have no fixed word. PilotProxy makes no Pathfinder bundle that masks.
+No forecast applies to the CHORD Pathfinder, and its channels have no fixed word. Their words come from a detect-only record. \code{pathfinder-words} takes the 0.99 quantile of the channel-37 control's keep words over its night frames (the Sun below the horizon at DRAO), and scales it by \(\mu_{0,c}/\mu_{0,37}\), rounded up. \code{bind-pathfinder-words} binds the words into a fresh export, with \code{summed_inputs} and, given \code{--reviewer}, \code{mask_qualification}. \code{docs/RUNNING_THE_DETECTOR.md} gives the commands.
 
 \begin{figure}[H]
 \centering

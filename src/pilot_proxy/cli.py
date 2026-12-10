@@ -309,6 +309,40 @@ def _cmd_bind_fixed_words(args: argparse.Namespace) -> None:
                                allow_over_budget=args.allow_over_budget)
     print(json.dumps(summary, indent=2))
 
+def _cmd_pathfinder_words(args: argparse.Namespace) -> None:
+    from pilot_proxy.pathfinder_words import pathfinder_words
+
+    runs = []
+    for item in args.run:
+        label, _, directory = item.partition("=")
+        if not label or not directory:
+            raise SystemExit(f"--run {item!r} must be LABEL=DIR")
+        runs.append((label, Path(directory)))
+    try:
+        record = pathfinder_words(runs=runs, exported=args.exported, output=args.output)
+    except ValueError as exc:
+        raise SystemExit(f"FAIL: {exc}") from exc
+    print(f"control quantile q = {record['control_quantile_q16']:.3f} over {record['control_night_frames']} "
+          "night control frames")
+    for label, row in record["per_run_rule"].items():
+        print(f"  run {label} alone: q = {row['control_quantile_q16']}, words {row['words_q16']}")
+    print(json.dumps({c: row["word_q16"] for c, row in record["channels"].items()}))
+
+
+def _cmd_bind_pathfinder_words(args: argparse.Namespace) -> None:
+    from pilot_proxy.pathfinder_words import bind_pathfinder_words
+
+    try:
+        summary = bind_pathfinder_words(exported=args.exported, words=args.words, report=args.report,
+                                        epoch=args.epoch, purpose=args.purpose, out_parent=args.out_parent,
+                                        reviewer=args.reviewer, summed_inputs=args.summed_inputs,
+                                        input_counts=args.input_counts, rehearsal=args.rehearsal)
+    except ValueError as exc:
+        raise SystemExit(f"FAIL: {exc}") from exc
+    print(json.dumps(summary, indent=2))
+    print(Path(summary["bundle_dir"]).name)
+
+
 def _cmd_list_channels(args: argparse.Namespace) -> None:
     weights = DetectorWeightBank(explicit_path=args.weights_path)
     layouts: list[Mapping[str, Any]] = []
@@ -715,6 +749,44 @@ def build_parser() -> argparse.ArgumentParser:
                       help="Bind channels over budget, without an archive result, or whose word keeps under 1/B of "
                            "noise-only frames; recorded in each fixed_word record.")
     bind.set_defaults(func=_cmd_bind_fixed_words)
+
+    pf_words = _add_command(
+        "pathfinder-words",
+        "Set the Pathfinder words from a detect-only record: the 0.99 quantile of the channel-37 control's night "
+        "keep words, scaled by mu0.",
+    )
+    pf_words.add_argument("--run", action="append", required=True, metavar="LABEL=DIR",
+                          help="A recording: its label and a directory of dtv_stat files, one acquisition or a "
+                               "folder of acquisitions (acq_*). Repeat for each run; the runs are pooled.")
+    pf_words.add_argument("--exported", type=Path, required=True,
+                          help="Pending bundle from export-runtime-weight-bundle; its null_power_ratio is mu0.")
+    pf_words.add_argument("--output", type=Path, required=True, help="New words record (JSON).")
+    pf_words.set_defaults(func=_cmd_pathfinder_words)
+
+    pf_bind = _add_command(
+        "bind-pathfinder-words",
+        "Bind the words of pathfinder-words into a pending Pathfinder export, named <purpose>-<digest>.",
+    )
+    pf_bind.add_argument("--exported", type=Path, required=True,
+                         help="Pending bundle from export-runtime-weight-bundle (channels 18, 24, 29 and 37), the "
+                              "one the words were set from.")
+    pf_bind.add_argument("--words", type=Path, required=True, help="Words record from pilot-proxy pathfinder-words.")
+    pf_bind.add_argument("--report", type=Path, required=True,
+                         help="Report of the record's check; its SHA-256 is recorded on every channel and in "
+                              "mask_qualification.")
+    pf_bind.add_argument("--epoch", required=True, help="Label of the record the words come from.")
+    pf_bind.add_argument("--reviewer", default="",
+                         help="Person who qualifies channels 18, 24 and 29 for masking. Without it the bundle is "
+                              "detect-only.")
+    pf_inputs = pf_bind.add_mutually_exclusive_group(required=True)
+    pf_inputs.add_argument("--summed-inputs", type=int, help="summed_inputs of every channel, a given value.")
+    pf_inputs.add_argument("--input-counts", type=Path, nargs="+",
+                           help=".npz files of tools/pathfinder_input_counts.py; summed_inputs is the median "
+                                "good-input count per frame.")
+    pf_bind.add_argument("--purpose", required=True, help="Bundle name before the digest, e.g. pathfinder-p1-sweep.")
+    pf_bind.add_argument("--out-parent", type=Path, required=True, help="Directory the new bundle is written in.")
+    pf_bind.add_argument("--rehearsal", action="store_true", help="Mark the bundle a rehearsal, not for use.")
+    pf_bind.set_defaults(func=_cmd_bind_pathfinder_words)
 
     fine_capture = _add_command(
         "replay-fine-capture",

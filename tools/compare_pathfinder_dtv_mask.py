@@ -67,7 +67,7 @@ def masked_freq_ids(dtv_dir, words=None):
     present, masked = set(), set()
     for path in _files(dtv_dir, "mask"):
         for attrs, data in iter_windows(path):
-            coarse = [int(c) for c in attrs["coarse_freq"]]
+            coarse = [int(c) for c in attrs.get("coarse_freq", [])]     # none for a half with no bound channel
             present.update(coarse)
             hit = np.any(data == 1, axis=0)
             masked.update(f for f, h in zip(coarse, hit) if h and f not in words)
@@ -87,7 +87,7 @@ def read_masks(dtv_dir, words=None, freq_ids=None):
         for path in _files(dtv_dir, product):
             for attrs, data in iter_windows(path):
                 seqs = None
-                for column, freq_id in enumerate(int(c) for c in attrs["coarse_freq"]):
+                for column, freq_id in enumerate(int(c) for c in attrs.get("coarse_freq", [])):
                     if (freq_id in words) != (product == "stat") or (wanted is not None and freq_id not in wanted):
                         continue
                     if seqs is None:

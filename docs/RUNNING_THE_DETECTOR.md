@@ -229,7 +229,42 @@ python tools/report_chime_fixed_words.py --chime-dir <copy of dtv_output_dir> \
 - the map from the F-engine input order of a capture to the detector's stream order after the transpose, and the inputs that `bufferBadInputs` flagged in each frame, which the detector zeroes;
 - whether CHIME baseband works after the upgrade.
 
-To compare the stage with the reference bit for bit, a baseband dump taken during the run is passed through `pilot-proxy replay-fine-capture`. That command reads only CHORD `rawFileWrite` captures in the layout of Kotekan `c81def55`. It cannot yet replay a CHIME run or a run of a current build ([capture replay guide](CAPTURE_FINE_REPLAY.md#supported-capture-format)).
+To compare the stage with the reference bit for bit, a baseband dump taken during the run is passed through `pilot-proxy replay-fine-capture`. That command reads only CHORD `rawFileWrite` captures in the layout of Kotekan `c81def55`. It cannot yet replay a CHIME run or a run of a current build ([capture replay guide](CAPTURE_FINE_REPLAY.md#supported-capture-format)). On the Pathfinder, use the baseband check below.
+
+### Baseband check on the Pathfinder
+
+A triggered baseband dump (kotekan#1954) holds the voltages the detector read. `tools/pathfinder_baseband_replay.py` runs each detector block of a dump through the stage's packing and the CPU reference, and compares the pair `[n_peak, d_rho]` with the `dtv_stat` row Kotekan recorded for that block. The two must be equal bit for bit. The detector, and recording with `/dtv_write_enabled`, must be on while the dumped data arrives.
+
+**Trigger a dump at DM 0.** Post to `/baseband` on the Kotekan REST server (port 12048) of each X-engine node that binds a pilot. The node logs `bound ATSC physical channel` at startup.
+
+```bash
+curl -X POST http://<node>:12048/baseband -H 'Content-Type: application/json' -d '{"event_id": <new id>,
+  "start_unix_seconds": <s>, "start_unix_nano": <ns>, "duration_nano": 1500000000,
+  "dm": 0, "dm_error": 0, "file_path": "/mnt/cs00/data/baseband_raw"}'
+```
+
+- At DM 0 every frequency gets the same window, `[start, start + duration)`.
+- The node keeps 1650 frames (69.2 s) of voltages. The window must start within the last 1634 frames (68.5 s) and end no more than 68.5 s ahead.
+- A dump keeps at most 292969 samples (1.5 s) per frequency, the middle of a longer request. A 1.5 s window holds 34 or 35 whole detector blocks of 8192 samples (41.9 ms). The blocks it cuts at either end are dropped.
+- Use a new `event_id` for each dump. The writer appends to a file that already exists.
+- A node dumps all of its 928 frequencies, or none. `GET /baseband` shows the progress. The writer ignores `file_path`.
+
+**Where the files land.** `BasebandWriter` on recv1 (`recv_baseband.j2`) writes `/mnt/cs00/data/baseband_raw/baseband_raw_<event_id>/baseband_<event_id>_<freq_id>.data`. The pilots are freq_ids 2531, 2715, 2869 and 3115 (channels 18, 24, 29, and 37, the control). A file is a run of slots. Each slot is the 96-byte `BasebandMetadata` and 4096 samples of 128 bytes. The bytes are `int4x2_swapped_withoffset` in `[P, D]` order, as in the detector's voltage ring. A 1.5 s file is 72 slots, or 37,755,648 bytes. A node's 928 frequencies make 35.0 GB per event, and all eight nodes (7424 frequencies) make 280 GB. The check needs only the four pilot files.
+
+**Run the check.**
+
+```bash
+python tools/pathfinder_baseband_replay.py --dumps <copy of baseband_raw_<event_id>> \
+  --dtv /mnt/cs00/data/dtv/acq_<...> --bundle-dir <bundle of the run> \
+  --vis '/mnt/cs00/data/kotekan_vis_files/subset/acq_<...>/*.h5' --output report.json
+```
+
+- The detector packs the inputs that `bufferBadInputs` marks bad as zero. `--vis` reads each block's mask from the `bad_feed_mask` group of the visibility files. `--bad-inputs` takes a constant list of inputs `p * 64 + d`, and `--all-inputs` sums every input.
+- Detector blocks start where the recorded `dtv_stat` blocks start, which is not always on a multiple of 8192.
+- The report lists the blocks compared, matched and mismatched, with both pairs, and the partial blocks dropped, with how many of their samples the dump holds. A block is listed but not compared if it has no recorded row, a missing row (0xFF), a row the detector did not evaluate (`[0, 2^64 - 1]`), or no mask row.
+- The exit status is 0 when every compared block matches, 1 on any mismatch, and 2 when no block could be compared.
+
+`docs/evidence/pathfinder_baseband_gpu_2026-12-09` runs the check on dumps and GPU `dtv_stat` from a Kotekan build.
 
 
 ## Common failures

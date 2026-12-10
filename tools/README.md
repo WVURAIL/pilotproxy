@@ -14,6 +14,8 @@ Run each command with --help. Store new outputs separately from existing data.
   pathfinder_preflight.py (read-only check of the nodes before a detect-only run: the detector runs, and mask and stat are sent and written),
   pathfinder_mask_schedule.sh (the mask switched in blocks through choco),
   pathfinder_input_counts.py (good inputs the detector summed, from the visibility files' bad feed mask).
+  pathfinder_baseband_replay.py (each whole detector block of a triggered baseband dump through the stage's
+  packing and the CPU reference, compared bit for bit with the dtv_stat Kotekan recorded).
   With a fine_decision_v3 bundle (--bundle-dir), check_pathfinder_dtv_run.py and compare_pathfinder_dtv_mask.py
   decide the v3 channels from their dtv_stat rows at the word N2 applies.
 - Detect-only runs: sweep_dtv_words.py (each frame's keep word ceil(2^16 n / d), and the kept fraction at every

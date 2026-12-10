@@ -5,6 +5,13 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- `tools/pathfinder_baseband_replay.py` checks the live detector against the raw voltages of a Pathfinder
+  baseband dump (kotekan#1954): each whole detector block of the dump goes through the stage's packing, with the
+  bad feed mask of the block, and its `[n_peak, d_rho]` must equal the recorded `dtv_stat` row. Blocks the dump
+  cuts are dropped and listed. `pilot_proxy.pathfinder_baseband` reads the dump files, and
+  `input_counts.read_bad_feed_masks` the mask of each block from the visibility files. The record
+  `docs/evidence/pathfinder_baseband_gpu_2026-12-09` runs it on dumps and GPU `dtv_stat` from Kotekan.
+
 - `tools/compare_pathfinder_dtv_mask.py` keeps only the compared frequencies' rows, as copies. On Run 2's dtv files
   the masks it reads peak at 1.3 GB, against over 19 GB before (stopped there), and are unchanged.
 

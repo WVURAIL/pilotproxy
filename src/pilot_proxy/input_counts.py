@@ -58,6 +58,42 @@ def read_good_inputs(vis_paths: Iterable[str], freq_ids: Iterable[int]) -> dict[
     return out
 
 
+def read_bad_feed_masks(vis_paths: Iterable[str], freq_ids: Iterable[int]) -> dict[int, dict[int, np.ndarray]]:
+    """Return {freq_id: {fpga_seq_num: mask}} over the visibility files, mask int8 [polarization * dish], 1 = good.
+
+    A frequency takes the mask of the stream that carries it, one row per detector block, keyed by the block's first
+    sample. Rows the stream's mask frame did not reach (-1) are dropped. A row that two files hold must be the same.
+    """
+    import h5py
+
+    wanted = [int(f) for f in freq_ids]
+    out: dict[int, dict[int, np.ndarray]] = {f: {} for f in wanted}
+    for path in _expand(list(vis_paths)):
+        try:
+            handle = h5py.File(path, "r")
+        except OSError:            # a partial file left by a stopped writer
+            continue
+        with handle:
+            if "bad_feed_mask" not in handle:
+                continue
+            group = handle["bad_feed_mask"]
+            seq = group["fpga_seq_num"][()].astype(np.int64)
+            streams = group["stream_freq_id"][()]
+            for freq_id in wanted:
+                hit = np.flatnonzero((streams == freq_id).any(axis=1))
+                if not hit.size:
+                    continue
+                mask = group["mask"][:, int(hit[0])].reshape(len(seq), -1).astype(np.int8)
+                for s, row in zip(seq, mask):
+                    if (row < 0).any():
+                        continue
+                    held = out[freq_id].setdefault(int(s), row)
+                    if not np.array_equal(held, row):
+                        raise ValueError(f"{path}: the bad feed mask of {freq_id} at fpga_seq_num {s} differs "
+                                         "from another file's")
+    return {f: rows for f, rows in out.items() if rows}
+
+
 def save_good_inputs(counts: dict[int, tuple[np.ndarray, np.ndarray]], path: Path) -> None:
     np.savez_compressed(path, **{f"t{f}": t for f, (t, _) in counts.items()}, **{f"g{f}": g for f, (_, g) in counts.items()})
 

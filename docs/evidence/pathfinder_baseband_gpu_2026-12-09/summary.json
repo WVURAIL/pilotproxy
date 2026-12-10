@@ -1,0 +1,113 @@
+{
+ "replay": {
+  "exit": 0,
+  "dumps": 4,
+  "blocks_compared": 140,
+  "blocks_matched": 140,
+  "blocks_mismatched": 0,
+  "partial_blocks_dropped": 8,
+  "blocks_not_compared": {},
+  "partial": [
+   [
+    2531,
+    245760,
+    5192
+   ],
+   [
+    2531,
+    540672,
+    1057
+   ],
+   [
+    2715,
+    245760,
+    5192
+   ],
+   [
+    2715,
+    540672,
+    1057
+   ],
+   [
+    2869,
+    245760,
+    5192
+   ],
+   [
+    2869,
+    540672,
+    1057
+   ],
+   [
+    3115,
+    245760,
+    5192
+   ],
+   [
+    3115,
+    540672,
+    1057
+   ]
+  ],
+  "dump_files": [
+   {
+    "freq_id": 2531,
+    "start_seq": 248760,
+    "stop_seq": 541729,
+    "slots": 72,
+    "problems": []
+   },
+   {
+    "freq_id": 2715,
+    "start_seq": 248760,
+    "stop_seq": 541729,
+    "slots": 72,
+    "problems": []
+   },
+   {
+    "freq_id": 2869,
+    "start_seq": 248760,
+    "stop_seq": 541729,
+    "slots": 72,
+    "problems": []
+   },
+   {
+    "freq_id": 3115,
+    "start_seq": 248760,
+    "stop_seq": 541729,
+    "slots": 72,
+    "problems": []
+   }
+  ]
+ },
+ "faults": {
+  "every input summed": {
+   "exit": 1,
+   "mismatched": 140
+  },
+  "dump one sample late": {
+   "exit": 1,
+   "mismatched": 140
+  },
+  "real and imaginary swapped": {
+   "exit": 1,
+   "mismatched": 140
+  }
+ },
+ "dump_equals_generated_voltages": {
+  "2531": true,
+  "2715": true,
+  "2869": true,
+  "3115": true
+ },
+ "cpu_reference_vs_gpu": {
+  "blocks": 544,
+  "matched": 544
+ },
+ "test_writer_equals_kotekan_writer": {
+  "2531": true,
+  "2715": true,
+  "2869": true,
+  "3115": true
+ }
+}

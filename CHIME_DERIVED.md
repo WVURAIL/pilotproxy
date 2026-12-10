@@ -50,6 +50,7 @@ entry of `docs/evidence/` is listed either here or under Code-only cut, and a te
 
 ```
 docs/evidence/core_timing_ab_laptop_2026-12-09/
+docs/evidence/pathfinder_baseband_gpu_2026-12-09/
 docs/evidence/v3_timing_laptop_2026-11-21/
 ```
 

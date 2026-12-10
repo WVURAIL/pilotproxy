@@ -1,0 +1,331 @@
+# Kotekan run behind docs/evidence/pathfinder_baseband_gpu_2026-12-09 (see README.md there).
+#
+# One synthetic CHORD Pathfinder node half: testDataGen voltages [T, F, P, D] on the four freq_ids the P1 sweep
+# bundle binds, the GPU detector as config/chord/dtv.j2 runs it (bad feed mask from bufferBadInputs), the DTV
+# statistic concatenated and written as recv writes it (NDArrayTimeConcat, hdf5FileWrite with per-frame metadata),
+# and triggered baseband dumps as pathfinder.j2 and recv_baseband.j2 make them (basebandReadout, BasebandWriter).
+# The bundle sits in bundle/, run.sh posts the dump request, and output goes to out/.
+type: config
+log_level: info
+cpu_affinity: [0, 1, 2, 3, 4, 5, 6, 7]
+
+buffer_depth: 8
+num_local_freq: 4
+num_polarizations: 2
+num_dishes: 64
+num_elements: 128
+samples_per_data_set: 8192
+num_times: 8192
+frame_arrival_period: 5.12e-6 * num_times
+num_gen_frames: 140
+# one bad feed mask element per detector block, as in pathfinder.j2
+bf_mask_lifetime_in_samples: 8192
+
+telescope:
+    name: CHORDTelescope
+    log_level: warn
+    sampling_rate_MHz: 3200.0
+    fft_length: 16384
+    nyquist_zone: 1
+    min_science_freq_MHz: 150
+    max_science_freq_MHz: 1599.8046875
+    dish_grid_size_x: 8
+    dish_grid_size_y: 8
+    dish_separation_x_m: 6.3
+    dish_separation_y_m: 8.5
+    grid_x_axis: [1.0, 0.0, 0.0]
+    grid_y_axis: [0.0, 1.0, 0.0]
+    dish_elev_axis: [1.0, 0.0, 0.0]
+    dish_vert_axis: [0.0, 0.0, 1.0]
+    eop_updatable_config: /earth_rotation_data
+    require_eop: false
+    require_gps: false
+    dish_inputs: [
+        {dish_idx:  0, grid_x_idx: 0, grid_y_idx: 0, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S00},
+        {dish_idx:  1, grid_x_idx: 1, grid_y_idx: 0, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S01},
+        {dish_idx:  2, grid_x_idx: 2, grid_y_idx: 0, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S02},
+        {dish_idx:  3, grid_x_idx: 3, grid_y_idx: 0, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S03},
+        {dish_idx:  4, grid_x_idx: 4, grid_y_idx: 0, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S04},
+        {dish_idx:  5, grid_x_idx: 5, grid_y_idx: 0, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S05},
+        {dish_idx:  6, grid_x_idx: 6, grid_y_idx: 0, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S06},
+        {dish_idx:  7, grid_x_idx: 7, grid_y_idx: 0, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S07},
+        {dish_idx:  8, grid_x_idx: 0, grid_y_idx: 1, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S08},
+        {dish_idx:  9, grid_x_idx: 1, grid_y_idx: 1, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S09},
+        {dish_idx: 10, grid_x_idx: 2, grid_y_idx: 1, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S10},
+        {dish_idx: 11, grid_x_idx: 3, grid_y_idx: 1, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S11},
+        {dish_idx: 12, grid_x_idx: 4, grid_y_idx: 1, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S12},
+        {dish_idx: 13, grid_x_idx: 5, grid_y_idx: 1, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S13},
+        {dish_idx: 14, grid_x_idx: 6, grid_y_idx: 1, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S14},
+        {dish_idx: 15, grid_x_idx: 7, grid_y_idx: 1, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S15},
+        {dish_idx: 16, grid_x_idx: 0, grid_y_idx: 2, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S16},
+        {dish_idx: 17, grid_x_idx: 1, grid_y_idx: 2, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S17},
+        {dish_idx: 18, grid_x_idx: 2, grid_y_idx: 2, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S18},
+        {dish_idx: 19, grid_x_idx: 3, grid_y_idx: 2, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S19},
+        {dish_idx: 20, grid_x_idx: 4, grid_y_idx: 2, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S20},
+        {dish_idx: 21, grid_x_idx: 5, grid_y_idx: 2, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S21},
+        {dish_idx: 22, grid_x_idx: 6, grid_y_idx: 2, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S22},
+        {dish_idx: 23, grid_x_idx: 7, grid_y_idx: 2, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S23},
+        {dish_idx: 24, grid_x_idx: 0, grid_y_idx: 3, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S24},
+        {dish_idx: 25, grid_x_idx: 1, grid_y_idx: 3, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S25},
+        {dish_idx: 26, grid_x_idx: 2, grid_y_idx: 3, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S26},
+        {dish_idx: 27, grid_x_idx: 3, grid_y_idx: 3, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S27},
+        {dish_idx: 28, grid_x_idx: 4, grid_y_idx: 3, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S28},
+        {dish_idx: 29, grid_x_idx: 5, grid_y_idx: 3, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S29},
+        {dish_idx: 30, grid_x_idx: 6, grid_y_idx: 3, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S30},
+        {dish_idx: 31, grid_x_idx: 7, grid_y_idx: 3, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S31},
+        {dish_idx: 32, grid_x_idx: 0, grid_y_idx: 4, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S32},
+        {dish_idx: 33, grid_x_idx: 1, grid_y_idx: 4, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S33},
+        {dish_idx: 34, grid_x_idx: 2, grid_y_idx: 4, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S34},
+        {dish_idx: 35, grid_x_idx: 3, grid_y_idx: 4, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S35},
+        {dish_idx: 36, grid_x_idx: 4, grid_y_idx: 4, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S36},
+        {dish_idx: 37, grid_x_idx: 5, grid_y_idx: 4, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S37},
+        {dish_idx: 38, grid_x_idx: 6, grid_y_idx: 4, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S38},
+        {dish_idx: 39, grid_x_idx: 7, grid_y_idx: 4, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S39},
+        {dish_idx: 40, grid_x_idx: 0, grid_y_idx: 5, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S40},
+        {dish_idx: 41, grid_x_idx: 1, grid_y_idx: 5, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S41},
+        {dish_idx: 42, grid_x_idx: 2, grid_y_idx: 5, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S42},
+        {dish_idx: 43, grid_x_idx: 3, grid_y_idx: 5, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S43},
+        {dish_idx: 44, grid_x_idx: 4, grid_y_idx: 5, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S44},
+        {dish_idx: 45, grid_x_idx: 5, grid_y_idx: 5, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S45},
+        {dish_idx: 46, grid_x_idx: 6, grid_y_idx: 5, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S46},
+        {dish_idx: 47, grid_x_idx: 7, grid_y_idx: 5, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S47},
+        {dish_idx: 48, grid_x_idx: 0, grid_y_idx: 6, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S48},
+        {dish_idx: 49, grid_x_idx: 1, grid_y_idx: 6, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S49},
+        {dish_idx: 50, grid_x_idx: 2, grid_y_idx: 6, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S50},
+        {dish_idx: 51, grid_x_idx: 3, grid_y_idx: 6, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S51},
+        {dish_idx: 52, grid_x_idx: 4, grid_y_idx: 6, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S52},
+        {dish_idx: 53, grid_x_idx: 5, grid_y_idx: 6, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S53},
+        {dish_idx: 54, grid_x_idx: 6, grid_y_idx: 6, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S54},
+        {dish_idx: 55, grid_x_idx: 7, grid_y_idx: 6, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S55},
+        {dish_idx: 56, grid_x_idx: 0, grid_y_idx: 7, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S56},
+        {dish_idx: 57, grid_x_idx: 1, grid_y_idx: 7, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S57},
+        {dish_idx: 58, grid_x_idx: 2, grid_y_idx: 7, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S58},
+        {dish_idx: 59, grid_x_idx: 3, grid_y_idx: 7, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S59},
+        {dish_idx: 60, grid_x_idx: 4, grid_y_idx: 7, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S60},
+        {dish_idx: 61, grid_x_idx: 5, grid_y_idx: 7, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S61},
+        {dish_idx: 62, grid_x_idx: 6, grid_y_idx: 7, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S62},
+        {dish_idx: 63, grid_x_idx: 7, grid_y_idx: 7, feed_pos_disp_m: [0.0, 0.0, 0.0], coelev_disp_deg: 0.0, type: ArrayDish, label: S63},
+    ]
+
+earth_rotation_data:
+    kotekan_update_endpoint: json
+    earth_orientation_parameter_table: []
+
+# FPGA sample 0 at 2026-01-01 00:00 UTC, so run.sh can name a dump window by fpga_seq_num
+gps_time:
+    frame0_nano: 1767225600000000000
+
+updatable_config:
+    bad_inputs:
+        kotekan_update_endpoint: json
+        bad_inputs: [3, 12, 46, 64, 99, 127]
+        start_time: 1535048997.
+        update_id: "initial_flags"
+
+main_pool:
+    kotekan_metadata_pool: chordMetadata
+    num_metadata_objects: 512
+baseband_pool:
+    kotekan_metadata_pool: BasebandMetadata
+    num_metadata_objects: 512
+bad_feed_mask_pool:
+    kotekan_metadata_pool: chordMetadata
+    num_metadata_objects: 128
+
+# The voltage buffer is also the baseband ring, as host_voltage_buffer_<n> in pathfinder.j2.
+host_voltage_buffer:
+    kotekan_buffer: ndarray
+    peek_hold: true
+    num_frames: 96
+    value_type: int4x2_swapped_withoffset
+    extents: [samples_per_data_set, num_local_freq, 2, num_elements / 2]
+    metadata_pool: main_pool
+
+host_voltage_ringbuffer:
+    kotekan_buffer: ring
+    ring_buffer_size: buffer_depth * samples_per_data_set * num_local_freq * num_elements
+    metadata_pool: main_pool
+
+host_bf_mask_buffer:
+    kotekan_buffer: ndarray
+    peek_hold: true
+    num_frames: 32
+    value_type: int8
+    extents: [1, num_polarizations, num_dishes]
+    quantity_name: "bf_mask"
+    dimnames: ["Tbf", "P", "D"]
+    dimscalings: [bf_mask_lifetime_in_samples, 1, 1]
+    metadata_pool: bad_feed_mask_pool
+
+host_bf_mask_ringbuffer:
+    kotekan_buffer: ring
+    ring_buffer_size: buffer_depth * num_polarizations * num_dishes
+    metadata_pool: main_pool
+
+host_dtv_mask_buffer:
+    kotekan_buffer: ndarray
+    num_frames: buffer_depth
+    value_type: int8
+    extents: [1, num_local_freq]
+    quantity_name: "dtv_mask"
+    dimnames: ["T", "F"]
+    dimscalings: [8192, 1]
+    metadata_pool: main_pool
+
+host_dtv_stat_buffer:
+    kotekan_buffer: ndarray
+    num_frames: buffer_depth
+    value_type: uint64
+    extents: [1, num_local_freq, 2]
+    quantity_name: "dtv_stat"
+    dimnames: ["T", "F", "S"]
+    dimscalings: [8192, 1, 1]
+    metadata_pool: main_pool
+
+# 8 blocks per recorded window here; dtv_blocks_per_frame is 1024 on the Pathfinder
+host_dtv_stat_concat_buffer:
+    kotekan_buffer: ndarray
+    num_frames: buffer_depth
+    value_type: uint64
+    extents: [8, num_local_freq, 2]
+    quantity_name: "dtv_stat"
+    dimnames: ["T", "F", "S"]
+    dimscalings: [8192, 1, 1]
+    metadata_pool: main_pool
+
+# basebandReadout output, as baseband_output_buffer_<n> in pathfinder.j2
+baseband_output_buffer:
+    kotekan_buffer: ndarray
+    num_frames: 512
+    value_type: int4x2_swapped_withoffset
+    extents: [1, 4096, 2, num_elements / 2]
+    dimnames: ["F", "T", "P", "D"]
+    metadata_pool: baseband_pool
+
+gen_voltage:
+    kotekan_stage: testDataGen
+    out_buf: host_voltage_buffer
+    type: random_signed_offset
+    seed: 20261209
+    num_frames: num_gen_frames
+    name: "E"
+    array_shape: [8192, 4, 2, 64]
+    dim_name: ["T", "F", "P", "D"]
+    dim_scaling: [1, 1, 1, 1]
+    manual_freq_ids: [2531, 2715, 2869, 3115]
+    # real time, 41.9 ms a frame, so the dump request lands before its window
+    wait: true
+    end_interrupt: true
+
+dump_voltage:
+    kotekan_stage: rawFileWrite
+    in_buf: host_voltage_buffer
+    base_dir: out/voltage
+    file_name: "voltage"
+    file_ext: "raw"
+    prefix_hostname: false
+    num_frames_per_file: 1
+    allow_ndarray: true
+
+set_bf_mask:
+    kotekan_stage: bufferBadInputs
+    input_order: CHORDBeamformer
+    output_order: CHORDBeamformer
+    updatable_config:
+        bad_inputs: /updatable_config/bad_inputs
+    metadata_source: host_voltage_buffer
+    out_buf: host_bf_mask_buffer
+
+run_send_voltage:
+    gpu_0:
+        kotekan_stage: cudaProcess
+        gpu_id: 0
+        in_buffers:
+            host_voltage_buffer_in: host_voltage_buffer
+        out_buffers:
+            host_voltage_ringbuffer_out: host_voltage_ringbuffer
+        commands:
+            - name: cudaCopyToRingbuffer
+              input_size: samples_per_data_set * num_elements * num_local_freq
+              ring_buffer_size: buffer_depth * input_size
+              in_buf: host_voltage_buffer_in
+              signal_buf: host_voltage_ringbuffer_out
+              gpu_mem_output: voltage_buffer
+
+run_send_bf_mask:
+    gpu_0:
+        kotekan_stage: cudaProcess
+        gpu_id: 0
+        cuda_stream_base: 3
+        in_buffers:
+            host_bf_mask_buffer_in: host_bf_mask_buffer
+        out_buffers:
+            host_bf_mask_ringbuffer: host_bf_mask_ringbuffer
+        commands:
+            - name: cudaCopyToRingbuffer
+              input_size: num_polarizations * num_dishes
+              ring_buffer_size: buffer_depth * input_size
+              in_buf: host_bf_mask_buffer_in
+              signal_buf: host_bf_mask_ringbuffer
+              gpu_mem_output: bf_mask_buffer
+
+run_dtv_detector:
+    gpu_0:
+        kotekan_stage: cudaProcess
+        gpu_id: 0
+        cuda_stream_base: 6
+        in_buffers:
+            host_voltage_ringbuffer: host_voltage_ringbuffer
+            host_bf_mask_ringbuffer: host_bf_mask_ringbuffer
+        out_buffers:
+            host_dtv_mask: host_dtv_mask_buffer
+            host_dtv_stat: host_dtv_stat_buffer
+        commands:
+            - name: cudaPilotProxyDetector
+              num_frequencies: num_local_freq
+              voltage_name: voltage
+              detector_window_samples: 64
+              dtv_mask_name: dtv_mask
+              dtv_stat_name: dtv_stat
+              pilot_profiles_path: bundle/pilot_profiles.json
+              weights_path: bundle/weights.bin
+              bf_mask_name: bf_mask
+            - name: cudaSyncOutput
+            - name: cudaOutputData
+              gpu_mem: dtv_mask_buffer
+              out_buf: host_dtv_mask
+            - name: cudaOutputData
+              gpu_mem: dtv_stat_buffer
+              out_buf: host_dtv_stat
+
+drop_dtv_mask:
+    kotekan_stage: dropAllFrames
+    in_buf: host_dtv_mask_buffer
+
+concat_dtv_stat:
+    kotekan_stage: NDArrayTimeConcat
+    in_buf: host_dtv_stat_buffer
+    out_buf: host_dtv_stat_concat_buffer
+
+write_dtv_stat:
+    kotekan_stage: hdf5FileWrite
+    in_buf: host_dtv_stat_concat_buffer
+    base_dir: out/dtv
+    file_name: dtv_stat
+    prefix_hostname: false
+    frames_per_file: 4
+    record_per_frame_metadata: true
+
+baseband:
+    max_dump_samples: 292969
+    num_frames_buffer: 80
+    readout:
+        kotekan_stage: basebandReadout
+        in_buf: host_voltage_buffer
+        out_buf: baseband_output_buffer
+
+write_baseband:
+    kotekan_stage: BasebandWriter
+    in_buf: baseband_output_buffer
+    root_path: out/baseband_raw
+    samples_per_data_set: 4096

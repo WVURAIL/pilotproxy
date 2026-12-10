@@ -1,7 +1,16 @@
 import h5py
 import numpy as np
 
-from pilot_proxy.input_counts import changes, load_good_inputs, read_good_inputs, save_good_inputs, span_counts
+import pytest
+
+from pilot_proxy.input_counts import (
+    changes,
+    load_good_inputs,
+    read_bad_feed_masks,
+    read_good_inputs,
+    save_good_inputs,
+    span_counts,
+)
 
 FRAME0, SEQ_NS, FRAME = 1_000_000_000_000, 5120, 8192
 
@@ -44,3 +53,21 @@ def test_good_inputs_follow_the_mask_of_each_stream(tmp_path):
     loaded = load_good_inputs(tmp_path / "inputs.npz")
     assert all(np.array_equal(loaded[f][i], counts[f][i]) for f in counts for i in (0, 1))
     assert first != second
+
+
+def test_bad_feed_mask_of_each_block(tmp_path):
+    streams = [[2531, 2547], [2715, 3115]]
+    mask = np.ones((4, 2, 2, 4), np.int8)
+    mask[0, 0] = -1               # not received: no row
+    mask[2:, 0, 1, 3] = 0
+    write_vis(tmp_path / "vis_1.h5", 10, mask, streams)
+    write_vis(tmp_path / "vis_2.h5", 12, mask[2:], streams)       # the same two rows again
+    rows = read_bad_feed_masks([str(tmp_path / "vis_*.h5")], [2531, 3115, 9999])
+    assert sorted(rows) == [2531, 3115]
+    assert sorted(rows[2531]) == [11 * FRAME, 12 * FRAME, 13 * FRAME]
+    assert rows[2531][13 * FRAME].tolist() == [1] * 7 + [0] and rows[3115][10 * FRAME].tolist() == [1] * 8
+    changed = mask[2:].copy()
+    changed[0, 0] = 1
+    write_vis(tmp_path / "vis_3.h5", 12, changed, streams)
+    with pytest.raises(ValueError, match="differs"):
+        read_bad_feed_masks([str(tmp_path / "vis_*.h5")], [2531])

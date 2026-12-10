@@ -5,6 +5,9 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- `tools/compare_pathfinder_dtv_mask.py` keeps only the compared frequencies' rows, as copies. On Run 2's dtv files
+  the masks it reads peak at 1.3 GB, against over 19 GB before (stopped there), and are unchanged.
+
 - `pilot-proxy pathfinder-words` and `bind-pathfinder-words` set the Pathfinder words from a detect-only record and bind them into a
   fresh export (`pilot_proxy.pathfinder_words`; `pilot_proxy.sun` is back). They replace the scripts that made
   `pathfinder-p1-sweep-75ba842d`, which they reproduce byte for byte. `run_files.pathfinder_pairs` is the reader of

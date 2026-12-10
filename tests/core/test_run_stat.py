@@ -182,3 +182,17 @@ def test_check_tool_keeps_only_the_channel_rows(run):
     for channel in (V3, V1):
         for rows in stats[channel].values():
             assert rows.base is None and rows.shape == (BLOCKS, 2)
+
+
+def test_compare_tool_keeps_only_the_compared_rows(run):
+    pytest.importorskip("hdf5plugin")      # the tools read Kotekan's bitshuffled files
+    tool = _tool("compare_pathfinder_dtv_mask")
+    words = v3_words(run["bundle"])
+    every = tool.read_masks(str(run["dtv"]), words)
+    # a view of a window's column would keep the whole window (every frequency of the half) in memory
+    one = tool.read_masks(str(run["dtv"]), words, [V1])
+    assert list(one) == [V1] and one[V1][1].base is None
+    assert one[V1][0].tolist() == every[V1][0].tolist() and one[V1][1].tolist() == every[V1][1].tolist()
+    # the default frequencies: V1 masks in dtv_mask; V3's dtv_mask rows are not read, as it is decided from dtv_stat
+    present, masked = tool.masked_freq_ids(str(run["dtv"]), words)
+    assert present == {V3, V1} and masked == {V1}

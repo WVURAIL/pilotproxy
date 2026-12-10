@@ -79,6 +79,8 @@ def read_masks(dtv_dir, words=None, freq_ids=None):
 
     A freq_id in `words` (a fine_decision_v3 channel) is decided from its dtv_stat rows at its word instead. With
     `freq_ids`, only those are read; a run of a day holds about 15 GB of dtv_mask rows over all frequencies.
+    A block read twice with different rows, as two acquisitions on either side of an F-engine resync give, stops
+    the comparison: one would silently replace the other.
     """
     words = words or {}
     wanted = None if freq_ids is None else {int(f) for f in freq_ids}
@@ -104,6 +106,11 @@ def read_masks(dtv_dir, words=None, freq_ids=None):
         seqs, rows = seqs[order], np.concatenate([c[1] for c in chunks])[order]
         # a block read twice, from a per-window file and a combined file of the same window, counts once
         first = np.r_[True, seqs[1:] != seqs[:-1]]
+        differ = ~first[1:] & (rows[1:] != rows[:-1])
+        if differ.any():
+            raise SystemExit(f"freq_id {freq_id}: the blocks at fpga_seq_num {int(seqs[1:][differ][0])} differ between "
+                             f"two files of {dtv_dir} (an F-engine resync?); compare each acquisition with its own "
+                             "--dtv-dir")
         masks[freq_id] = (seqs[first], rows[first])
     return masks
 

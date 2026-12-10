@@ -147,6 +147,31 @@ def test_compare_tool_counts_a_block_read_twice_once(run):
         assert twice[freq_id][1].tolist() == once[freq_id][1].tolist()
 
 
+def test_compare_tool_stops_on_two_windows_with_one_sequence_number(run):
+    pytest.importorskip("hdf5plugin")      # the tools read Kotekan's bitshuffled files
+    tool = _tool("compare_pathfinder_dtv_mask")
+    words = v3_words(run["bundle"])
+    # a second acquisition after an F-engine resync starts again at fpga_seq_num 0, with other data
+    acq = run["dtv"] / "acq_2"
+    acq.mkdir()
+    mask = np.zeros((BLOCKS, 2), np.int8)
+    mask[:, 1] = 1                                        # the v1 channel: blocks 4 on differ from the first window
+    _write(acq / "dtv_mask.0.h5", "mask", mask, [V3, V1])
+    with pytest.raises(SystemExit, match=f"freq_id {V1}: the blocks at fpga_seq_num {4 * 8192} differ"):
+        tool.read_masks(str(run["dtv"]), words)
+    # the v3 channel is decided from dtv_stat: a second window with other pairs and other decisions
+    (acq / "dtv_mask.0.h5").unlink()
+    stat = np.zeros((BLOCKS, 2, 2), np.uint64)
+    stat[:, :, 1] = 100
+    stat[:, 0, 0] = 100 * 3                               # every block rejected; the first window keeps blocks 7 on
+    _write(acq / "dtv_stat.0.h5", "stat", stat, [V3, V1])
+    with pytest.raises(SystemExit, match=f"freq_id {V3}: the blocks at fpga_seq_num {6 * 8192} differ"):
+        tool.read_masks(str(run["dtv"]), words)
+    done = _run_tool("compare_pathfinder_dtv_mask", "--dtv-dir", run["dtv"], "--vis-dir", run["tmp"],
+                     "--bundle-dir", run["bundle"])
+    assert done.returncode == 1 and "an F-engine resync?" in done.stderr
+
+
 def test_compare_tool_reads_past_the_windows_of_a_half_with_no_bound_channel(run):
     pytest.importorskip("hdf5plugin")      # the tools read Kotekan's bitshuffled files
     tool = _tool("compare_pathfinder_dtv_mask")

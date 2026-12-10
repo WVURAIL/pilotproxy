@@ -6,7 +6,8 @@ All notable changes to PilotProxy are recorded here. The project follows
 ## Unreleased
 
 - `tools/compare_pathfinder_dtv_mask.py` reads past a window with no `coarse_freq` (the half of the band with no
-  bound channel). It stopped there with a `KeyError`.
+  bound channel). It stopped there with a `KeyError`. It stops when a block is read twice with different rows, as
+  two acquisitions on either side of an F-engine resync give; the first one read replaced the other.
 
 - `bind-pathfinder-words` takes as `--report` the `check.json` of `tools/check_pathfinder_dtv_run.py --words
   words.json`. The new `--words` option decides each channel at its word of the record and writes the record's

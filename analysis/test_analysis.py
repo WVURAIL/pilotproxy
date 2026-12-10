@@ -102,8 +102,9 @@ def test_archive_sample_length_is_the_step_of_fpga_count():
 PF_BUNDLE = syn.bundle({18: 2531, 29: 2869}, control=3115)
 
 
-def p1b_run(tmp_path, bins=8, frames_per_bin=10, corrupt=None, other_dtv=False, stall=0):
-    """Pilots 2531 and 2869 on one pipeline with 2532; N2 bins alternate mask off and on."""
+def p1b_run(tmp_path, bins=8, frames_per_bin=10, corrupt=None, other_dtv=False, stall=0, dead=None, pl=0):
+    """Pilots 2531 and 2869 on one pipeline with 2532; N2 bins alternate mask off and on. dead: the gate of 2869
+    skips nothing in these bins; pl: the ticks 2869 loses in each of them."""
     n = bins * frames_per_bin
     seq = SEQ0 + N_PF * np.arange(n)
     stat = np.stack([syn.pairs(n, 1), syn.pairs(n, 2), syn.pairs(n, 3)], axis=1)
@@ -119,7 +120,11 @@ def p1b_run(tmp_path, bins=8, frames_per_bin=10, corrupt=None, other_dtv=False, 
         dtv[freqs.index(2869), corrupt] += 2 * N_PF
     if other_dtv:
         dtv[freqs.index(2532), 1] = 2 * N_PF
-    syn.write_n2(tmp_path / "n2.h5", PF, freqs, start, [frames_per_bin * N_PF] * bins, dtv, enabled)
+    lost = np.zeros((len(freqs), bins), np.int64)
+    if dead is not None:
+        dtv[freqs.index(2869), dead] = 0
+        lost[freqs.index(2869), dead] = pl
+    syn.write_n2(tmp_path / "n2.h5", PF, freqs, start, [frames_per_bin * N_PF] * bins, dtv, enabled, pl=lost)
     syn.write_bundle(tmp_path / "b.json", PF_BUNDLE)
     with open(tmp_path / "m.csv", "w", newline="") as f:
         w = csv.writer(f)
@@ -136,22 +141,57 @@ def test_gate_check_passes_when_skips_equal_flagged_pairs(tmp_path):
     assert p1b_run(tmp_path) == 0
 
 
-@pytest.mark.parametrize("fault", [dict(corrupt=3), dict(corrupt=2), dict(other_dtv=True), dict(stall=1)])
+@pytest.mark.parametrize("fault", [dict(corrupt=3), dict(corrupt=2), dict(other_dtv=True), dict(stall=1),
+                                   dict(dead=[3], pl=2 * N_PF - 1)])
 def test_gate_check_fails(tmp_path, fault):
-    """An extra skipped pair in a mask-on bin, any skip in a mask-off bin, a skip on another bin, a stall."""
+    """An extra skipped pair in a mask-on bin, any skip in a mask-off bin, a skip on another bin, a stall, a mask-on
+    bin with no skip that lost less than a pair's ticks."""
     assert p1b_run(tmp_path, **fault) == 1
+
+
+def test_gate_check_leaves_out_a_mask_on_bin_that_lost_a_pair_s_ticks(tmp_path):
+    """The gate of 2869 skips nothing. Packet loss of the flagged pairs' ticks hides that under the lower bound,
+    expected - pl: such a bin is unchecked, not passed, and with every mask-on bin unchecked the check fails."""
+    on = [1, 3, 5, 7]
+    assert not rec.unchecked(dict(dtv=[0.0], pl=[2 * N_PF - 1], excision=[False]), 0, "on", 4 * N_PF, {}, 2 * N_PF)
+    assert p1b_run(tmp_path, dead=on[:1], pl=10 * N_PF) == 0  # a whole bin lost: one bin left out, the others pass
+    assert p1b_run(tmp_path, dead=on[:1], pl=2 * N_PF) == 0  # one pair's ticks lost is enough to leave it out
+    r = gate_check.run(PF, PF_BUNDLE, [str(tmp_path / "stat.npz")], [str(tmp_path / "n2.h5")])["pilots"]["2869"]
+    assert r["unchecked"] == r["lossy"] == 1 and r["on"]["bins"] == 3 and r["on"]["failed"] == 0
+    assert p1b_run(tmp_path, dead=on, pl=10 * N_PF) == 1
+    r = gate_check.run(PF, PF_BUNDLE, [str(tmp_path / "stat.npz")], [str(tmp_path / "n2.h5")])
+    assert r["pilots"]["2869"]["lossy"] == 4 and r["pilots"]["2869"]["on"]["bins"] == 0
+    assert not r["checks"]["every pilot: mask-on skips equal flagged pairs, mask-off none"]
+    # more DTV ticks than the flagged pairs' is a failure whatever the loss
+    assert not rec.unchecked(dict(dtv=[6.0 * N_PF], pl=[10 * N_PF], excision=[False]), 0, "on", 4 * N_PF, {}, 2 * N_PF)
+
+
+def test_gate_check_skips_a_metrics_check_without_samples(tmp_path):
+    """No stall counter, and the skip series without a freq_id: neither check passes, both are reported skipped."""
+    assert p1b_run(tmp_path) == 0
+    with open(tmp_path / "m.csv", "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["time_ns", "metric", "freq_id", "reason", "value"])
+        w.writerow([1, "kotekan_N2accumulate_skipped_frames", "", "dtv", 7])
+    r = gate_check.run(PF, PF_BUNDLE, [str(tmp_path / "stat.npz")], [str(tmp_path / "n2.h5")], str(tmp_path / "m.csv"))
+    names = {"other bins never DTV-skipped (metrics)", "dtv_gate_correlation_buffer_full_total stays 0"}
+    assert names <= set(r["skipped"]) and not names & set(r["checks"])
+    assert r["metric_samples"] == dict(other_bins=0, stall_counter=0)
+    m = gate_check.check_metrics([dict(time_ns=1, metric="kotekan_N2accumulate_skipped_frames", freq_id=2532,
+                                       reason="dtv", value=7.0)], {2531})
+    assert m["checks"] == {"other bins never DTV-skipped (metrics)": False}
 
 
 # ---------------------------------------------------------------- P3
 
-def replay(tmp_path, case="clean", n=1200, frames_per_bin=20, mask_control=False, sister_freq_ids=None):
+def replay(tmp_path, case="clean", n=1200, frames_per_bin=20, mask_control=False, sister_freq_ids=None, depth=None):
     tmp_path.mkdir(parents=True, exist_ok=True)
     seq = SEQ0 + N_PF * np.arange(n)
     stat = np.stack([syn.pairs(n, 4), syn.pairs(n, 5), syn.pairs(n, 6)], axis=1)
     syn.write_pairs(tmp_path / "stat.npz", seq, [2531, 2869, 3115], stat)
     layout = {"pilots": [2531, 2869, 3115], "sister": [2532, 2870, 2900, 1000, 3116]}
     s = replay_reference.run(PF, PF_BUNDLE, [str(tmp_path / "stat.npz")], layout, case, frames_per_bin,
-                             tmp_path / "ref", mask_control, sister_freq_ids=sister_freq_ids)
+                             tmp_path / "ref", mask_control, sister_freq_ids=sister_freq_ids, depth=depth)
     return s, stat, np.load(tmp_path / "ref" / "sister.npz"), np.load(tmp_path / "ref" / "pilots.npz")
 
 
@@ -188,7 +228,7 @@ def test_replay_masked_control_gates_its_sisters(tmp_path):
 
 
 def test_replay_drop2_masks_the_frames_of_both_lost_packets(tmp_path):
-    s, stat, sister, pilots = replay(tmp_path, "drop2")
+    s, stat, sister, pilots = replay(tmp_path, "drop2", depth=4)
     keep29 = ~rec.flags(stat[:, 1], syn.WORD)
     lost = np.zeros(keep29.size, bool)
     for i in range(50, keep29.size, 50):  # packets i and i + 1 lost; packet i + 2 comes after frame i + 1 leaves
@@ -201,7 +241,7 @@ def test_replay_drop2_masks_the_frames_of_both_lost_packets(tmp_path):
 
 def test_replay_reorder_masks_each_delayed_frame_and_n2_check(tmp_path):
     clean = replay(tmp_path / "a")[2]["gate"]
-    _, _, sister, _ = replay(tmp_path / "b", "reorder")
+    _, _, sister, _ = replay(tmp_path / "b", "reorder", depth=4)
     delayed = np.arange(clean.shape[0]) % 5 == 0  # its packet comes after the next write, behind the next packet
     expected = clean.copy()
     expected[delayed, :2] = 0  # 2532 and 2870, sisters of 18 and 29
@@ -215,6 +255,29 @@ def test_replay_reorder_masks_each_delayed_frame_and_n2_check(tmp_path):
     dtv[1, 3] += 2 * N_PF
     syn.write_n2(path, PF, freqs, starts, [20 * N_PF] * starts.size, dtv, np.ones(dtv.shape))
     assert len(replay_reference.check_n2(PF, tmp_path / "b" / "ref", [str(path)])["failed"]) == 1
+
+
+def test_replay_depth_defaults_to_the_instrument_s_correlation_buffer(tmp_path):
+    """The Pathfinder's 24 frames: a frame waits out the 2-frame timeout, so of two lost packets the next packet's
+    repeat saves the second frame, and a packet 1.5 frames late is in time. --depth 4 gives CHIME's queue."""
+    s, stat, sister, _ = replay(tmp_path / "pf", "drop2")
+    assert s["depth"] == msg.QUEUE_DEPTH[PF] == 24 and msg.QUEUE_DEPTH[CH] == 4
+    keep29 = ~rec.flags(stat[:, 1], syn.WORD)
+    first = np.zeros(keep29.size, bool)
+    first[50::50] = True
+    assert sister["gate"][:, 1].tolist() == (keep29 & ~first).tolist()
+    codes = s["pipelines"]["sister"]["codes"]
+    assert codes.get("timeout", 0) == 2 * first.sum() and "end-of-queue" not in codes
+    clean = replay(tmp_path / "clean")[2]["gate"]
+    assert replay(tmp_path / "late", "reorder")[2]["gate"].tolist() == clean.tolist()
+    syn.write_bundle(tmp_path / "b.json", PF_BUNDLE)
+    (tmp_path / "layout.json").write_text('{"sister": [2532, 2870, 2900, 1000, 3116]}')
+    args = ["--bundle", str(tmp_path / "b.json"), "--stat", str(tmp_path / "pf" / "stat.npz"), "--layout",
+            str(tmp_path / "layout.json"), "--case", "drop2", "--bin-frames", "20"]
+    assert replay_reference.main([str(tmp_path / "d4"), "--depth", "4"] + args) == 0
+    assert replay_reference.main([str(tmp_path / "d24")] + args) == 0
+    d4, d24 = (np.load(tmp_path / d / "sister.npz")["gate"] for d in ("d4", "d24"))
+    assert d24.tolist() == sister["gate"].tolist() and (d4[:, 1] == 0).sum() - (d24[:, 1] == 0).sum() > 0
 
 
 # ---------------------------------------------------------------- P2 / C3
@@ -276,6 +339,26 @@ def test_shadow_checks_only_the_listed_bins(tmp_path):
 def test_shadow_fails(tmp_path, kw, failed):
     r = shadow_records(tmp_path, **kw)
     assert [k for k, ok in r["checks"].items() if not ok] == [failed]
+
+
+@pytest.mark.parametrize("stat", ["other-window", "no-pilot-columns"])
+def test_shadow_fails_when_the_stat_files_lack_the_pilot_rows(tmp_path, stat):
+    """A sister that keeps every frame, against stat files of another time window or without the pilots' columns."""
+    _, pairs, sister, _ = replay(tmp_path)
+    n = sister["seq"].size
+    codes = sister["codes"].copy()
+    codes[:, :2] = msg.KEPT
+    t_write = T * np.arange(n)
+    rec.save_receiver(tmp_path / "sister.npz", "sister", sister["coarse_freq"], sister["seq"], codes, [18, 29],
+                      t_write, np.stack([t_write + 0.005] * 2, axis=1))
+    if stat == "other-window":
+        syn.write_pairs(tmp_path / "other.npz", sister["seq"] + 10**6 * N_PF, [2531, 2869, 3115], pairs)
+    else:
+        syn.write_pairs(tmp_path / "other.npz", sister["seq"], [3115], pairs[:, 2:])
+    r = shadow.run(PF, PF_BUNDLE, [str(tmp_path / "other.npz")], [str(tmp_path / "sister.npz")])
+    assert all(x["compared"] == 0 and x["no_pilot_row"] == n for x in r["channels"].values())
+    assert [k for k, ok in r["checks"].items() if not ok] == ["every received bit equals the pilot's decision",
+                                                             "every decided frame has a pilot row"]
 
 
 # ---------------------------------------------------------------- C4
@@ -443,14 +526,15 @@ def test_gate_check_takes_the_schedule(tmp_path):
     assert gate_check.main(args) == 1
 
 
-def metric_run(active, metric="kotekan_N2accumulate_frac_flagged_fpga_ticks_dtv", reason=None):
+def metric_run(active, metric="kotekan_N2accumulate_frac_flagged_fpga_ticks_dtv", reason=None,
+               seconds=range(0, 301, 10)):
     """A schedule with the mask on over [100 s, 200 s) and off from 0 s to 300 s; the DTV gauge every 10 s is
     active(t), a number (1 for True)."""
     t0 = syn.FRAME0_NS + 10**12
     sched = rec.Schedule([(t0, False), (t0 + 100 * 10**9, True), (t0 + 200 * 10**9, False)], syn.FRAME0_NS, syn.SEQ_NS)
     n2 = {614: dict(schedule=np.array(["off"], object), dtv=np.zeros(1, np.int64), length=np.array([N_CH]))}
     rows = [dict(time_ns=t0 + s * 10**9, metric=metric, freq_id=614,
-                 reason=reason, value=float(active(s))) for s in range(0, 301, 10)]
+                 reason=reason, value=float(active(s))) for s in seconds]
     return rec.schedule_checks(n2, sched, rows, lag_ns=10 * 10**9)
 
 
@@ -460,6 +544,19 @@ def test_metrics_follow_the_schedule():
     assert not metric_run(lambda s: 110 <= s <= 200 or s == 250)[1]["metrics: no DTV skips while the schedule has "
                                                                      "the mask off"]
     assert not metric_run(lambda s: False)[1]["metrics: DTV skips in every mask-on period of the schedule"]
+
+
+def test_metrics_checks_without_samples_are_skipped_not_passed():
+    on, off = "metrics: DTV skips in every mask-on period of the schedule", ("metrics: no DTV skips while the "
+                                                                             "schedule has the mask off")
+    report, checks = metric_run(lambda s: 1, metric="kotekan_something_else")  # no series of either gauge
+    assert on not in checks and off not in checks and set(report["skipped"]) == {on, off}
+    assert report["metrics"]["samples"] == 0
+    report, checks = metric_run(lambda s: 0, seconds=range(0, 91, 10))  # ends before the mask-on period
+    assert checks == {"no DTV skips where the schedule has the mask off": True, off: True}
+    assert set(report["skipped"]) == {on} and report["metrics"]["on_blocks_covered"] == 0
+    report, checks = metric_run(lambda s: 0, seconds=())  # a metrics file with no rows
+    assert on not in checks and off not in checks and set(report["skipped"]) == {on, off}
 
 
 @pytest.mark.parametrize("on, off", [(37, 12), (0.3, 0.2)])  # pairs per frame (develop), fraction (chord)

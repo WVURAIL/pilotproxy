@@ -65,14 +65,12 @@ def test_packet_is_32_bytes_and_round_trips():
             assert msg.decode(msg.encode(q)) == q
 
 
-@pytest.mark.parametrize("offset, value", [(0, 0), (2, 4), (4, 9), (5, 0x10), (6, 1), (3, 13), (3, 38)],
-                         ids=["magic", "version", "instrument", "bits-4-7", "reserved", "channel-13", "channel-38"])
+@pytest.mark.parametrize("offset, value", [(0, 0), (2, 4), (3, 9), (5, 0x10), (6, 1), (4, 9), (4, 13), (4, 38)],
+                         ids=["magic", "version", "instrument", "bits-4-7", "reserved", "channel-9", "channel-13",
+                              "channel-38"])
 def test_format_check(offset, value):
     raw = bytearray(msg.encode(msg.Packet(msg.PATHFINDER, 29, EPOCH, 1000 * N_F, HASH, K, F)))
-    if offset == 3:
-        raw[4] = value  # the channel byte
-    else:
-        raw[offset] = value
+    raw[offset] = value
     assert msg.decode(bytes(raw)) is None
     assert msg.decode(bytes(raw[:31])) is None
 

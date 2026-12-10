@@ -9,13 +9,14 @@ d_rho = 0, or fails n_peak 2^16 <= u d_rho. N2Accumulate pairs even and odd fram
 frame is flagged. Per N2 bin, labelled by frac_dtv_mask_enabled or, where the files lack it, by --schedule (the
 posted mask switches; see mask_onoff and records.py):
   - mask on: the DTV-skipped ticks of the pilot bin (frame_length - valid - pl - rfi_only) equal 2 N_f times its
-    flagged pairs, less at most the bin's lost samples;
+    flagged pairs, less at most the bin's lost samples. A bin with flagged pairs that lost one pair's ticks (2 N_f)
+    or more cannot tell a skipped pair from lost samples: it is left out and counted;
   - mask off: zero;
   - every other bin: zero DTV-skipped ticks in every bin.
 Bins that switch state inside, or that the pairs do not cover, are left out and counted. The pairs start at
 --pair-origin, the fpga_start_tick of the run's first N2 bin (default: the earliest bin in the files).
 With --metrics: skipped_frames{reason="dtv"} and frac_flagged_fpga_ticks_dtv stay 0 on every other bin, and
-dtv_gate_correlation_buffer_full_total stays 0.
+dtv_gate_correlation_buffer_full_total stays 0. A metrics check with no sample is skipped and reported.
 
 CHIME's archive and raw vis files (records.py) do not record the DTV-skipped ticks apart from the lost ones: on
 them the tick checks are skipped and reported, and the mask-on bins whose lost ticks fall short of the flagged
@@ -36,7 +37,7 @@ from . import records as rec
 
 def check_pilot(n2: dict, frames: rec.Frames, n_f: int) -> dict:
     out = dict(on=dict(bins=0, failed=0, skipped_pairs=0, dtv_ticks=0), off=dict(bins=0, failed=0, dtv_ticks=0),
-               switched=0, unscheduled=0, uncovered=0, unchecked=0, lost_below_flagged=0, failures=[])
+               switched=0, unscheduled=0, uncovered=0, unchecked=0, lossy=0, lost_below_flagged=0, failures=[])
     for t in range(n2["start"].size):
         st = n2["state"][t]
         p = frames.pairs(n2["start"][t], n2["length"][t])
@@ -47,7 +48,7 @@ def check_pilot(n2: dict, frames: rec.Frames, n_f: int) -> dict:
             out["uncovered"] += 1
             continue
         expected = 2 * n_f * p[1]
-        if rec.unchecked(n2, t, st, expected, out):
+        if rec.unchecked(n2, t, st, expected, out, 2 * n_f):
             continue
         dtv = int(n2["dtv"][t])
         ok = rec.tick_check(st, dtv, expected, int(n2["pl"][t]), bool(n2["excision"][t]))
@@ -64,13 +65,22 @@ def check_pilot(n2: dict, frames: rec.Frames, n_f: int) -> dict:
 
 
 def check_metrics(rows: list[dict], gated: set[int]) -> dict:
+    """The metrics checks: checks, the ones skipped for want of a sample (with the reason), and the sample counts."""
     other = [r for r in rows if r["freq_id"] is not None and r["freq_id"] not in gated and (
         (r["metric"].endswith("skipped_frames") and r["reason"] == "dtv")
         or r["metric"].endswith("frac_flagged_fpga_ticks_dtv"))]
     stalls = [r["value"] for r in rows if r["metric"].endswith("dtv_gate_correlation_buffer_full_total")]
-    return {"other bins never DTV-skipped (metrics)": all(r["value"] == 0 for r in other),
-            "dtv_gate_correlation_buffer_full_total stays 0": max(stalls, default=0) == 0,
-            "samples": dict(other_bins=len(other), stall_counter=len(stalls))}
+    out = dict(checks={}, skipped={}, samples=dict(other_bins=len(other), stall_counter=len(stalls)))
+    for name, n, ok, what in (
+            ("other bins never DTV-skipped (metrics)", len(other), all(r["value"] == 0 for r in other),
+             'skipped_frames{reason="dtv"} or frac_flagged_fpga_ticks_dtv with the freq_id of another bin'),
+            ("dtv_gate_correlation_buffer_full_total stays 0", len(stalls), max(stalls, default=0) == 0,
+             "dtv_gate_correlation_buffer_full_total")):
+        if n:
+            out["checks"][name] = ok
+        else:
+            out["skipped"][name] = f"the metrics have no sample of {what}"
+    return out
 
 
 def run(instrument: int, bundle: dict, stat_paths, n2_paths, metrics_path=None, mask_control=False,
@@ -110,8 +120,9 @@ def run(instrument: int, bundle: dict, stat_paths, n2_paths, metrics_path=None, 
     metrics = rec.load_metrics(metrics_path) if metrics_path else None
     if metrics_path:
         m = check_metrics(metrics, set(pilots))
-        report["metric_samples"] = m.pop("samples")
-        checks.update(m)
+        report["metric_samples"] = m["samples"]
+        checks.update(m["checks"])
+        skipped.update(m["skipped"])
     if schedule is not None:
         has_file = any(np.isfinite(a["enabled"]).any() for a in n2.values())
         sr, sc = rec.schedule_checks(n2, schedule, metrics, lag_ns, labels["disagreements"] if has_file else None)
@@ -144,8 +155,10 @@ def main(argv=None) -> int:
               f"{x['on']['bins']} bins, {x['on']['skipped_pairs']} pairs expected, {x['on']['failed']} failed; "
               f"mask off {x['off']['bins']} bins, {x['off']['failed']} failed; {x['switched']} switched, "
               f"{x['unscheduled']} unscheduled, "
-              f"{x['uncovered']} uncovered, {x['unchecked']} without DTV counts"
-              + (f" ({x['lost_below_flagged']} mask-on with fewer lost ticks than flagged)" if x['unchecked'] else ""))
+              f"{x['uncovered']} uncovered, {x['lossy']} with a pair's ticks or more lost, "
+              f"{x['unchecked'] - x['lossy']} without DTV counts"
+              + (f" ({x['lost_below_flagged']} mask-on with fewer lost ticks than flagged)"
+                 if x['unchecked'] > x['lossy'] else ""))
     print(f"other bins: {r['other_bins']['bins']}, with DTV skips: {r['other_bins']['with_dtv_skips'] or 'none'}")
     if a.out:
         with open(a.out, "w") as f:

@@ -34,9 +34,11 @@ def test_clean_run_keeps_every_keep_frame(transport, tmp_path):
     sc = rh.Scenario("short", "Pathfinder layout, 8 s", transport=transport, seconds=8)
     s = rh.run(sc, tmp_path)
     print(rh.line(s))
+    assert s["params"]["c"] == msg.QUEUE_DEPTH[msg.PATHFINDER] == 24  # the Pathfinder's correlation buffer
     assert s["kept_share"] == 1.0 and s["sister_frames"] > 50_000
     assert s["kept_without_bit"] == 0 and s["wrong_keep"] == 0
     assert s["lag_ms"]["max"] < 2 * s["frame_ms"]
+    assert "writer_blocked" not in s  # receiver.write frees the GPU's slot by rule: the model cannot count a wait
     assert "37" not in s["channel_frames"] and len(s["channel_frames"]) == 23
 
 
@@ -56,3 +58,10 @@ def test_killed_host_masks_its_channels_link_down(tmp_path):
     print(rh.line(s))
     assert s["codes"]["link-down"] > 0 and s["kept_without_bit"] == 0 and s["wrong_keep"] == 0
     assert s["pipelines_reported"] == 64
+    assert s["params"]["c"] == msg.QUEUE_DEPTH[msg.CHIME_UPGRADE] == 4
+
+
+def test_scenario_text_names_the_rule_that_acts_at_the_layout_s_depth():
+    known = rh.scenarios()
+    assert known["pf-drop2-t3"].about.endswith("so the gap rule acts first")
+    assert known["chime-drop2-t3"].about.endswith("and the end of the queue still acts first")

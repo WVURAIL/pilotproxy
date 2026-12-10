@@ -39,10 +39,14 @@ the whole allocation needs each decision relayed to the nodes that hold the othe
 CHIME upgrade that queue is `gpu_buffer_depth` = 4 frames, kept as it is, and a frame waits one
 frame period for its bit. Carry the packets by UDP multicast, one group per channel, with no broker.
 
-**Status.** The relay is not implemented in kotekan; a prototype is in `relay/`. The detector runs in
-every Pathfinder X-engine node, where only the pilot bin is masked. Under fine decision v3 the
-detector makes no decision itself and publishes the statistic that the pilot node decides (Section
-1). It runs detect only on the CHIME upgrade. Its first Pathfinder run was in November 2026.
+**Status.** The relay is implemented in Kotekan on the WVURAIL branch `dtv-sender`:
+`DtvRelaySender` sends the keep bits of a node's pilots, and `DtvRelayReceiver` writes the gate
+that `N2Accumulate` reads (Section 4.2). `config/chord/dtv.j2` wires both under `dtv_gate` and
+`dtv_relay`, which default to false. `relay/` is the Python model of the protocol. The detector
+runs in every Pathfinder X-engine node; without `dtv_relay` only the pilot bin is masked. Under fine
+decision v3 the detector makes no decision itself and publishes the statistic that the pilot node
+decides (Section 1). It runs detect only on the CHIME upgrade. Its first Pathfinder run was in
+November 2026.
 
 **What must be measured first** (Section 6). Each item needs the production X-engine at full load,
 which the collaborations operate:
@@ -80,8 +84,17 @@ before deployment.
 - A detector for the CHIME upgrade geometry (`config/chime/dtv.j2`, 16384 samples, K = 128),
   detect only, with no visibility or weight consumer.
 
+**What exists** on the WVURAIL/kotekan branch `dtv-sender`:
+- `DtvRfiMask` in gate mode (`out_dtv_gate_buf`): it writes its decision as the `dtv_gate` frame,
+  one uint8 per (sub-integration, local bin), 1 to keep and 0 to skip, and leaves the RFI mask
+  unchanged.
+- The `in_dtv_gate_buf` input of `N2Accumulate`, which skips a pair of frames at a bin when either
+  frame's gate byte is 0.
+- `DtvRelaySender` and `DtvRelayReceiver`, the relay of this guide. The receiver sits between
+  `DtvRfiMask` and `N2Accumulate` and clears the gate byte of every bin it rejects.
+- The options `dtv_gate` and `dtv_relay` of `config/chord/dtv.j2`, both false by default.
+
 **What does not exist.**
-- The cross-node relay, so the sibling bins of a pilot stay unmasked.
 - A count of the samples the DTV mask removed apart from other RFI in the N2 metadata and vis
   files (Section 3.9). Only `n_rfi_fpga_ticks` of the combined mask is recorded.
 - A metric for Pathfinder packet drops when the capture has no prefetched frame (a TODO at
@@ -340,7 +353,7 @@ the #1924 head cbe3e5144 a `dtv_buf` byte of 1 masks and any byte other than 0 o
 
 | code | value | assigned when | reject bit |
 |---|---|---|---|
-| (never written) | 0 | reserved; the consumer stops with a fatal error if it reads 0 | |
+| (never written) | 0 | reserved | |
 | `NOT_RELAYED` | 1 | the bin is in no relayed channel (at once) | never |
 | `KEPT` | 2 | the keep bit arrived | no |
 | `DTV` | 3 | the flag arrived | yes |
@@ -353,10 +366,14 @@ the #1924 head cbe3e5144 a `dtv_buf` byte of 1 masks and any byte other than 0 o
 | `OFF` | 10 | the operator switch | under mask |
 | `MASKED` | 11 | the bin is in `P`, or its channel's pilot bin is (at once) | yes |
 
-**Reference layout of the (B) DTV input element**, one uint8 per (sub-integration, local bin):
-bits 0 to 3 hold the code value above, and bit 7 is the reject bit. Bits 4 to 6 are 0. The consumer
-zeroes the bin when bit 7 is set. `N2Accumulate` stops with a fatal error on any other value. The
-architects may choose other values, within the rule that no code is a decision value.
+**The gate byte and the code.** The (B) DTV input of `N2Accumulate`, `in_dtv_gate_buf`, is the
+`dtv_gate` frame: one uint8 per (sub-integration, local bin), 1 to keep the bin and 0 to skip it.
+`DtvRfiMask` writes the local gate from the node's own decisions. `DtvRelayReceiver` copies it and
+writes 0 at every bin whose code has the reject bit; under `relay_mode: shadow` it copies the local
+gate unchanged. The codes do not reach `N2Accumulate`. The
+receiver counts them by channel (`kotekan_dtvrelayreceiver_released_total`) and, with `record_dir`
+set, writes them to its record file, one uint8 per (frame, local bin): bits 0 to 3 hold the code
+value above, bit 7 is the reject bit, and bits 4 to 6 are 0 (`analysis/records.py`).
 
 ### 3.8 Failure modes and declared responses
 
@@ -442,10 +459,14 @@ not a DTV detection: its samples are counted under its code.
   a DTV mask breaks "never counted as a detector mask" at the boundary where it matters. The
   recv-node writer and the archive belong to other teams, so the names and layout are theirs, but
   the counts must reach the file.
-- **Under (B), the `/dtv_mask_enabled` path stays off.** The correlators read the SK mask
-  (`rfi_RFImask`), and `DtvRfiMask` is not wired. Otherwise the pilot bin is masked twice, at the
-  correlator and at accumulation, and booked as RFI. The pilot node's own bins of `c`, the pilot bin
-  included, get their decision through the local feed into the DTV input.
+- **Under (B), `/dtv_mask_enabled` is the on switch.** `DtvRfiMask` is wired in gate mode: it
+  writes its decision to the local gate and leaves the RFI mask unchanged, so the correlators read
+  the SK mask (`rfi_RFImask`) and the pilot bin is masked once, at accumulation, and not booked as
+  RFI. `DtvRfiMask` and `DtvRelayReceiver` subscribe to the switch, and a POST applies on both from
+  the first frame at or after its `valid_at_time_ns`. While it is off every local gate byte is 1
+  and the receiver passes the local gate unchanged. `DtvRelaySender` sends its decisions whatever
+  the switch. The pilot node's own bins of `c`, the pilot bin included, get their decision through
+  the local feed into the DTV input.
 
 ### 3.10 Parameters and their constraints
 
@@ -478,35 +499,38 @@ Neither choice has a single point of failure beyond the switch itself. Where los
 pilot node can send each packet twice, on two paths; receivers use the first decision for each frame.
 
 **Precedents.** `rfiBroadcast` sends UDP to an external host (`lib/stages/rfiBroadcast.hpp:3`).
-No cross-host input into `N2Accumulate` exists today. The bad-feed mask it consumes is generated
+`N2Accumulate` has no other cross-host input. The bad-feed mask it consumes is generated
 locally on each half by `bufferBadInputs` (`chord_pathfinder.j2:967-981`); only an archival copy
 crosses hosts, to the recv node, through `bufferSend` with `drop_frames: true` (`:1575-1599`). The
-relay's DTV input would be the first cross-host input, though its writer is local.
+relay's DTV input is the first cross-host input, though its writer is local.
 
 ### 4.2 Where the mask is applied
 
 Both options act before visibility accumulation and give the same sums and counts if built as in
-Section 3.9. Neither exists today.
+Section 3.9. (B) is implemented on the Kotekan branch `dtv-sender`; (A) is not.
 
 **(B) Accumulation: recommended.** The design fixes the following.
-- **Input.** A new input `in_dtv_buf` to `N2Accumulate`, consumed 1:1 with the correlation frames
-  like the RFI frame mask (`N2Accumulate.cpp:122,257-259`).
+- **Input.** The input `in_dtv_gate_buf` of `N2Accumulate`, consumed 1:1 with the correlation
+  frames like the RFI frame mask (`N2Accumulate.cpp:122,257-259`).
 - **Type.** uint8 `[Tc, F]`, with dimension scalings `[sub_integration_ntime, 1]`.
   `Tc = samples_per_data_set / sub_integration_ntime` is 1 on both instruments
-  (`chord_pathfinder.j2:31,36`; `chime_upgrade_n2.j2:39,850`). Each element is laid out as in
-  Section 3.7.
+  (`chord_pathfinder.j2:31,36`; `chime_upgrade_n2.j2:39,850`). Each element is the gate byte
+  of Section 3.7, 1 to keep and 0 to skip.
 - **Metadata.** `fpga_seq_num`, `coarse_freq` and `time_downsampling_fpga` equal those of the
   correlation frame, and the period equals `sub_integration_ntime`. These are checked like the
   other five streams (`:435-521`), and frames must be consecutive (`:531-536`).
-- **Action** per (frame, `f`), from bit 7 of the code (Section 3.7):
-  - bit 7 clear (`KEPT`, `NOT_RELAYED`, and `OFF` under pass): no change;
-  - bit 7 set: zero that frame's visibility and counts at `f`, and add its would-be-valid count to
-    `n_dtv_fpga_ticks` under `DTV`, or count it under its code otherwise (Section 3.9).
+- **Action** per (frame, `f`), from the gate byte (Section 3.7):
+  - 1 (`KEPT`, `NOT_RELAYED`, and `OFF` under pass): no change;
+  - 0 (every code with the reject bit): the frame's even/odd pair is skipped at `f`. It adds
+    nothing to the visibilities, the variance or the valid count. Its received ticks are left out
+    of `n_rfi_only_fpga_ticks` and reported in the metric
+    `kotekan_N2accumulate_frac_flagged_fpga_ticks_dtv`; the release counts by code are the
+    receiver's (Section 3.7).
 - **The existing frame mask is not a substitute.** It drops the whole *pair* of frames it
   accumulates together and books the loss as RFI (`N2Accumulate.cpp:645-683`).
-- **`/dtv_mask_enabled` stays off** (Section 3.9).
-- **Depth.** The correlation buffer is the receiver's queue (Section 3.5), and the new DTV input
-  has the same depth `C`.
+- **`/dtv_mask_enabled` is the on switch** of `DtvRfiMask` and of the receiver (Section 3.9).
+- **Depth.** The correlation buffer is the receiver's queue (Section 3.5), and the gate buffers
+  have the same depth `C`.
   - Pathfinder: 24 (`chord_pathfinder.j2:482-485,505-508,524-527,544-552,573-578`); the bad-feed
     mask is 48 (`:259,599-602`).
   - CHIME upgrade: its five inputs (`chime_upgrade_n2.j2:663-665,870-872,881-883,892-894,900-902`)

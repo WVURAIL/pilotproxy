@@ -261,7 +261,11 @@ class Receiver:
             self.on_release(fr.f * self.n_f, dict(fr.state), fr.t, now, arrival)
 
     def decision_frame(self, codes: dict[int, int]) -> list[int]:
-        """The uint8 row of a frame in local order, the DTV input of N2Accumulate.
+        """The uint8 code row of a frame in local order: bits 0 to 3 the code, bit 7 the reject bit.
+
+        Kotekan's DtvRelayReceiver writes 0 to the gate byte of each bin whose code has the reject bit; that
+        gate, 1 to keep and 0 to skip, is the DTV input of N2Accumulate. The row itself goes only to the
+        receiver's record file.
 
         A bin in P, or in a channel whose pilot is in P, is MASKED and rejected. A bin that straddles an edge keeps
         only when both channels keep, and carries the code of the first channel that rejects it, or of the lower

@@ -150,6 +150,9 @@ def test_bundle_roles():
         msg.bundle_roles(dict(profiles=[old]))
     with pytest.raises(ValueError, match="receiver_channel_id"):
         msg.bundle_roles(dict(profiles=[profile(18, None)]))
+    only = profile(18, 2531, power_limit_multiplier_q16=90000)  # the word without cfar_multiplier_q16, as in Kotekan
+    del only["fine_calibration"]["cfar_multiplier_q16"]
+    assert msg.bundle_roles(dict(profiles=[only])).words == {18: 90000}
 
 
 def test_bundle_roles_with_mask_control():

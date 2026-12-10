@@ -522,24 +522,36 @@ def state_of(enabled: float) -> str:
 def tick_check(st: str, dtv: int, expected: int, pl: int, excision: bool) -> bool:
     """A bin's DTV-skipped ticks against the ticks of its skipped pairs. Mask off: none. Mask on: all of them, less
     the lost samples (they stay in the packet-loss count); under RFI frame excision a pair skipped by the RFI mask
-    counts as RFI, so only the upper bound holds."""
+    counts as RFI, so only the upper bound holds. The lower bound, expected - pl, counts every skipped pair only
+    while pl is under one pair's ticks: `unchecked` takes the other mask-on samples out before this check."""
     if st == "off":
         return dtv == 0
     low = 0 if excision else expected - pl
     return low <= dtv <= expected
 
 
-def unchecked(a: dict, t: int, st: str, expected: int, out: dict) -> bool:
-    """True when sample t does not record its DTV-skipped ticks (CHIME's files): it counts in out["unchecked"], and
-    a mask-on sample whose lost ticks, pl_dtv = length - valid - rfi_only, fall short of the flagged pairs' in
-    out["lost_below_flagged"]. Without RFI frame excision (which CHIME's files do not record) pl_dtv is the DTV
-    ticks plus the kept pairs' lost samples, so it cannot be below them."""
-    if np.isfinite(a["dtv"][t]):
-        return False
-    out["unchecked"] += 1
-    if st == "on" and a["pl_dtv"][t] < expected:
-        out["lost_below_flagged"] += 1
-    return True
+def unchecked(a: dict, t: int, st: str, expected: int, out: dict, pair_ticks: int) -> bool:
+    """True when sample t cannot confirm the gate; it counts in out["unchecked"].
+
+    A sample that does not record its DTV-skipped ticks (CHIME's files): a mask-on one whose lost ticks,
+    pl_dtv = length - valid - rfi_only, fall short of the flagged pairs' also counts in out["lost_below_flagged"].
+    Without RFI frame excision (which CHIME's files do not record) pl_dtv is the DTV ticks plus the kept pairs'
+    lost samples, so it cannot be below them.
+
+    A mask-on sample with flagged pairs that lost at least one pair's ticks (pl >= pair_ticks = 2 N_f), without
+    RFI frame excision: tick_check's lower bound would pass a gate that skipped a pair fewer, and with
+    pl >= expected a gate that skipped none. It also counts in out["lossy"]. A sample with more DTV ticks than
+    expected is not taken out: tick_check fails it."""
+    if not np.isfinite(a["dtv"][t]):
+        out["unchecked"] += 1
+        if st == "on" and a["pl_dtv"][t] < expected:
+            out["lost_below_flagged"] += 1
+        return True
+    if st == "on" and expected and a["pl"][t] >= pair_ticks and not a["excision"][t] and a["dtv"][t] <= expected:
+        out["unchecked"] += 1
+        out["lossy"] += 1
+        return True
+    return False
 
 
 # ---------------------------------------------------------------- mask schedule
@@ -657,6 +669,8 @@ def schedule_checks(n2: dict, schedule: Schedule, metrics: list[dict] | None = N
       sets for each output frame (skipped_frames is a count of pairs on develop and a fraction on chord), not
       running counters. Activity seen at time t comes from N2 samples that ended up to lag_ns before t. No
       activity may fall wholly in a mask-off period, and each mask-on period the metrics cover shows some.
+      Without a sample of either gauge both checks are skipped, and the second when the metrics cover no whole
+      mask-on period (named in report["skipped"]).
     """
     report, checks = {}, {}
     if disagreements is not None:
@@ -673,7 +687,7 @@ def schedule_checks(n2: dict, schedule: Schedule, metrics: list[dict] | None = N
         checks[name] = not report["schedule_off_samples_with_dtv_skips"]
     else:
         report["skipped"] = {name: UNKNOWN_DTV}
-    if metrics:
+    if metrics is not None:
         if lag_ns is None:
             longest = max((int(a["length"].max()) for a in n2.values() if a["length"].size), default=0)
             lag_ns = 2 * longest * schedule.seq_ns + 5_000_000_000
@@ -690,10 +704,19 @@ def schedule_checks(n2: dict, schedule: Schedule, metrics: list[dict] | None = N
         covered = [(lo, hi) for lo, hi in schedule.on_blocks()
                    if times and min(times) <= lo and (hi is not None and hi <= max(times))]
         quiet = [b for b in covered if not any(lo < b[1] and hi > b[0] for lo, hi in active)]
-        report["metrics"] = dict(lag_ns=lag_ns, active_samples=len(active), active_in_mask_off=in_off[:20],
-                                 on_blocks_covered=len(covered), on_blocks_without_dtv_skips=quiet)
-        checks["metrics: no DTV skips while the schedule has the mask off"] = not in_off
-        checks["metrics: DTV skips in every mask-on period of the schedule"] = not quiet
+        samples = sum(len(pts) for pts in series.values())
+        report["metrics"] = dict(lag_ns=lag_ns, samples=samples, active_samples=len(active),
+                                 active_in_mask_off=in_off[:20], on_blocks_covered=len(covered),
+                                 on_blocks_without_dtv_skips=quiet)
+        no_samples = 'the metrics have no sample of frac_flagged_fpga_ticks_dtv or skipped_frames{reason="dtv"}'
+        for name, ok, why in (
+                ("metrics: no DTV skips while the schedule has the mask off", not in_off, None),
+                ("metrics: DTV skips in every mask-on period of the schedule", not quiet,
+                 None if covered else "the metrics cover no whole mask-on period of the schedule")):
+            if samples and why is None:
+                checks[name] = ok
+            else:
+                report.setdefault("skipped", {})[name] = why if samples else no_samples
     return report, checks
 
 

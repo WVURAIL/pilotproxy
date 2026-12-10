@@ -2,17 +2,18 @@
 
     python3 -m analysis.replay_reference --instrument pathfinder --bundle BUNDLE/pilot_profiles.json \
         --stat 'P1_DIR/**/dtv_stat.*.h5' --layout layout.json --case clean --bin-frames 230 OUT_DIR \
-        [--mask-control] [--sister-freq-ids K ...] [--frames N] [--n2 'REPLAY_VIS/*.h5']
+        [--mask-control] [--sister-freq-ids K ...] [--depth C] [--frames N] [--n2 'REPLAY_VIS/*.h5']
     python3 -m analysis.replay_reference --list
 
 layout.json maps each replay pipeline's name to its coarse_freq list. The recorded pairs drive the pilots: each
 frame, a pipeline holding a pilot bin writes its local gate byte (0 where the pair at the word rejects the frame,
 1 elsewhere) and publishes the frame's decision with the one before it, as relay/node.py does. Every pipeline
 runs relay/receiver.py on a simulated clock: frame i is written at i T_f and its packets arrive 5 ms later,
-unless the case drops or delays them. The gate byte of a bin is the local byte, cleared when the receiver rejects
-the bin (DtvRelayReceiver::emit). A frame with no recorded pair for a pilot gets no packet. With
---sister-freq-ids (relay_sister_freq_ids), only those bins wait for the relay, and every other bin keeps its local
-byte.
+unless the case drops or delays them. The receiver's queue has the depth C of the replay's correlation buffer
+(--depth; default 4 on CHIME and 24 on the Pathfinder), which decides the frames a lost or late packet costs.
+The gate byte of a bin is the local byte, cleared when the receiver rejects the bin (DtvRelayReceiver::emit). A
+frame with no recorded pair for a pilot gets no packet. With --sister-freq-ids (relay_sister_freq_ids), only
+those bins wait for the relay, and every other bin keeps its local byte.
 
 The cases are the offline rehearsal's faults that fix the outcome of every frame (relay/rehearsal.py):
   clean        no fault
@@ -29,7 +30,8 @@ and counts must match a replay that writes these gate bytes; the codes name the 
 (gap or timeout) where timing decides it.
 
 With --n2, the replay's N2 files are checked: the DTV-skipped ticks of every bin equal 2 N_f dtv_pairs (less
-the bin's lost samples). The exit status is 1 when that check fails.
+the bin's lost samples; a bin with skipped pairs that lost one pair's ticks or more is left out and counted).
+The exit status is 1 when that check fails or no bin is compared.
 """
 from __future__ import annotations
 
@@ -93,8 +95,8 @@ def faults(case: str, n: int) -> tuple[set[int], set[int]]:
 
 
 def simulate(instrument: int, freqs: list[int], roles: msg.Roles, seqs: np.ndarray, dec: dict, pilots: dict,
-             dropped: set[int], delayed: set[int], sister_freq_ids=None) -> tuple[np.ndarray, np.ndarray]:
-    """(gate [T, F], codes [T, F]) of one pipeline."""
+             dropped: set[int], delayed: set[int], sister_freq_ids=None, depth=None) -> tuple[np.ndarray, np.ndarray]:
+    """(gate [T, F], codes [T, F]) of one pipeline, at queue depth C = depth (default: the instrument's)."""
     T, n = msg.FRAME_SECONDS, seqs.size
     index = {s: i for i, s in enumerate(seqs.tolist())}
     gate = np.ones((n, len(freqs)), np.uint8)
@@ -102,7 +104,8 @@ def simulate(instrument: int, freqs: list[int], roles: msg.Roles, seqs: np.ndarr
         if k in dec:
             gate[:, col] = dec[k] == msg.KEEP
     codes = np.zeros((n, len(freqs)), np.uint8)
-    rx = Receiver(instrument, EPOCH, freqs, roles, HASH, period=T, sister_freq_ids=sister_freq_ids)
+    rx = Receiver(instrument, EPOCH, freqs, roles, HASH, params=msg.Params(c=depth or msg.QUEUE_DEPTH[instrument]),
+                  period=T, sister_freq_ids=sister_freq_ids)
 
     def release(s, state, t_w, t_r, arrival):
         row = np.array(rx.decision_frame(state), np.uint8)
@@ -152,7 +155,7 @@ def dtv_pairs(gate: np.ndarray, bin_frames: int) -> np.ndarray:
 
 
 def run(instrument: int, bundle: dict, stat_paths, layout: dict[str, list[int]], case: str, bin_frames: int,
-        out_dir: Path, mask_control=False, frames=None, sister_freq_ids=None) -> dict:
+        out_dir: Path, mask_control=False, frames=None, sister_freq_ids=None, depth=None) -> dict:
     if bin_frames % 2:
         raise ValueError("an N2 bin holds whole pairs: --bin-frames must be even")
     n_f = msg.FRAME_LENGTH[instrument]
@@ -166,13 +169,16 @@ def run(instrument: int, bundle: dict, stat_paths, layout: dict[str, list[int]],
     seqs = np.arange(first, last + n_f, n_f, dtype=np.int64)[:frames]
     dec = decisions(case, seqs, pairs, pilots)
     dropped, delayed = faults(case, seqs.size)
+    depth = depth or msg.QUEUE_DEPTH[instrument]
     out_dir.mkdir(parents=True, exist_ok=True)
     summary = dict(case=case, about=CASES[case], instrument=instrument, frames=int(seqs.size), first_seq=first,
-                   bin_frames=bin_frames, sister_freq_ids=sister_freq_ids, dropped_packet_seqs=[int(seqs[i]) for i in sorted(dropped)],
+                   bin_frames=bin_frames, depth=depth, sister_freq_ids=sister_freq_ids,
+                   dropped_packet_seqs=[int(seqs[i]) for i in sorted(dropped)],
                    delayed_packet_seqs=[int(seqs[i]) for i in sorted(delayed)], pipelines={})
     for name, freqs in layout.items():
         freqs = [int(k) for k in freqs]
-        gate, codes = simulate(instrument, freqs, roles, seqs, dec, pilots, dropped, delayed, sister_freq_ids)
+        gate, codes = simulate(instrument, freqs, roles, seqs, dec, pilots, dropped, delayed, sister_freq_ids,
+                               depth)
         skips = dtv_pairs(gate, bin_frames)
         starts = first + n_f * bin_frames * np.arange(skips.shape[0], dtype=np.int64)
         np.savez(out_dir / f"{name}.npz", seq=seqs, coarse_freq=np.array(freqs), gate=gate, codes=codes,
@@ -197,17 +203,19 @@ def check_n2(instrument: int, ref_dir: Path, n2_paths) -> dict:
             for b, s in enumerate(z["bin_start"].tolist()):
                 expected[(k, s)] = 2 * n_f * int(z["dtv_pairs"][b, j])
     n2 = rec.load_n2(n2_paths, instrument, {k for k, _ in expected})
-    failed, compared = [], 0
+    failed, compared, out = [], 0, dict(unchecked=0, lossy=0)
     for k, a in n2.items():
         for t, s in enumerate(a["start"].tolist()):
             if (k, s) not in expected:
                 continue
             if not np.isfinite(a["dtv"][t]):
                 raise ValueError("the replay's N2 files do not record the DTV-skipped ticks (CHIME archive or raw?)")
+            if rec.unchecked(a, t, "on", expected[(k, s)], out, 2 * n_f):
+                continue
             compared += 1
             if not rec.tick_check("on", int(a["dtv"][t]), expected[(k, s)], int(a["pl"][t]), False):
                 failed.append(dict(freq_id=k, start=s, expected_ticks=expected[(k, s)], dtv_ticks=int(a["dtv"][t])))
-    return dict(compared=compared, failed=failed)
+    return dict(compared=compared, lossy=out["lossy"], failed=failed)
 
 
 def main(argv=None) -> int:
@@ -224,6 +232,8 @@ def main(argv=None) -> int:
     p.add_argument("--mask-control", action="store_true", help="the replay sets dtv_mask_control: the control is relayed")
     p.add_argument("--sister-freq-ids", nargs="+", type=int,
                    help="the replay sets relay_sister_freq_ids: only these bins wait for the relay")
+    p.add_argument("--depth", type=int, help="frames of the replay's correlation buffer, C (default: 4 on CHIME, "
+                   "24 on the Pathfinder)")
     p.add_argument("--n2", nargs="+", help="the replay's N2 files, checked against the reference")
     a = p.parse_args(argv)
     if a.list or not a.out:
@@ -235,12 +245,13 @@ def main(argv=None) -> int:
         with open(a.layout) as f:
             layout = json.load(f)
         s = run(inst, rec.read_bundle(a.bundle), a.stat, layout, a.case, a.bin_frames, a.out, a.mask_control,
-                a.frames, a.sister_freq_ids)
+                a.frames, a.sister_freq_ids, a.depth)
         for name, x in s["pipelines"].items():
             print(f"{s['case']} {name}: codes {x['codes']}; DTV-skipped pairs {x['dtv_pairs']}")
     if a.n2:
         c = check_n2(inst, a.out, a.n2)
-        print(f"N2 check: {c['compared']} bins compared, {len(c['failed'])} differ")
+        print(f"N2 check: {c['compared']} bins compared, {len(c['failed'])} differ, {c['lossy']} left out with a "
+              f"pair's ticks or more lost")
         with open(a.out / "n2_check.json", "w") as f:
             json.dump(c, f, indent=1)
         return 1 if c["failed"] or not c["compared"] else 0

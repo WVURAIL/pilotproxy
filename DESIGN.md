@@ -138,7 +138,7 @@ An optional list of bins (`relay_sister_freq_ids` in Kotekan, `sister_freq_ids` 
 
 The rehearsal of 2026-12-08 is in `~/work/relay-bit-2026-12-08/results.md`. On one host, in both layouts with the 4-slot queue:
 - The lag from a sister's write to the bit's arrival had p99 8 ms by multicast and 14 ms by the fan-out list, and a maximum of 26 ms over the 10-minute soaks, including the simulated detector time of 5 ms. Every bit came within the one-frame wait.
-- No frame was kept without its keep bit in any run, and no GPU write found the queue without a free slot.
+- No frame was kept without its keep bit in any run.
 
 The C benchmark puts the loopback transport at 6 us on the hot path and about 250 us for a receiver woken from sleep on the test laptop. A Kotekan stage should add well under 1 ms to the detector's latency.
 

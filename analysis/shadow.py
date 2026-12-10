@@ -11,7 +11,9 @@ With --sister-freq-ids (the run's relay_sister_freq_ids) only those bins are che
 The pilot's decision is its dtv_stat row at the channel's word. Per channel, over every
 sister pipeline:
   - a received decision (kept, dtv, no-decision) is compared as a bit: kept must be the pilot's keep, and dtv or
-    no-decision its reject. A bin on a channel edge must be kept exactly when both channels keep;
+    no-decision its reject. A bin on a channel edge must be kept exactly when both channels keep. A channel with
+    no frame compared fails;
+  - every decided frame has a pilot row: a decision whose frame the --stat files lack cannot be compared;
   - frames masked by a rule (gap, timeout, end-of-queue, and link-down, which is a timeout while the channel
     is silent) are counted, at most --max-rule 1e-5 of the channel's frames;
   - no frame is kept without its bit: a kept frame must carry the arrival of an accepted decision;
@@ -60,6 +62,7 @@ def run(instrument: int, bundle: dict, stat_paths, record_paths, max_rule=1e-5, 
     codes = defaultdict(Counter)
     lags = defaultdict(list)
     wrong = Counter()
+    compared = Counter()
     no_pilot = Counter()
     inconsistent = Counter()
     edge = Counter()
@@ -84,6 +87,7 @@ def run(instrument: int, bundle: dict, stat_paths, record_paths, max_rule=1e-5, 
             t = truth[c](seq)
             decided = np.isin(base, list(DECIDED))
             no_pilot[c] += int((decided & (t < 0)).sum())
+            compared[c] += int((decided & (t >= 0)).sum())
             wrong[c] += int((decided & (t >= 0) & (kept != (t == 1))).sum())
             arrived = np.isfinite(r["t_arrival"][:, j])
             without_bit[c] += int((kept & (base == msg.KEPT) & ~arrived).sum())
@@ -104,14 +108,18 @@ def run(instrument: int, bundle: dict, stat_paths, record_paths, max_rule=1e-5, 
         channels[str(c)] = dict(frames=total, codes=dict(codes[c]),
                                 reasons={k: n / total for k, n in sorted(codes[c].items())} if total else {},
                                 rule_masked=ruled, rule_fraction=ruled / total if total else None,
-                                wrong_bit=wrong[c], kept_without_bit=without_bit[c], no_pilot_row=no_pilot[c],
+                                compared=compared[c], wrong_bit=wrong[c], kept_without_bit=without_bit[c],
+                                no_pilot_row=no_pilot[c],
                                 inconsistent_bins=inconsistent[c],
                                 lag_ms=rec.quantiles(lags[c]))
     all_lags = [x for c in lags for x in lags[c]]
     lag = rec.quantiles(all_lags)
     checks = {
         "every received bit equals the pilot's decision": bool(channels) and all(
-            x["wrong_bit"] == 0 and x["inconsistent_bins"] == 0 for x in channels.values()) and not sum(edge.values()),
+            x["compared"] > 0 and x["wrong_bit"] == 0 and x["inconsistent_bins"] == 0
+            for x in channels.values()) and not sum(edge.values()),
+        "every decided frame has a pilot row": bool(channels) and all(
+            x["no_pilot_row"] == 0 for x in channels.values()),
         "no frame kept without its bit": bool(channels) and all(
             x["kept_without_bit"] == 0 for x in channels.values()),
         f"rule-masked frames at most {max_rule:g} per channel": bool(channels) and all(
@@ -126,7 +134,7 @@ def line(c: str, x: dict) -> str:
     lag = x["lag_ms"]
     reasons = ", ".join(f"{k} {100 * v:.4f}%" for k, v in x["reasons"].items())
     return (f"ch{c}: {x['frames']} sister frames; {reasons}; rule-masked {x['rule_fraction']}; wrong bit "
-            f"{x['wrong_bit']}; kept without bit {x['kept_without_bit']}; lag p50 {lag.get('p50')} p99 {lag.get('p99')} p99.9 {lag.get('p999')} max "
+            f"{x['wrong_bit']} of {x['compared']} compared; no pilot row {x['no_pilot_row']}; kept without bit {x['kept_without_bit']}; lag p50 {lag.get('p50')} p99 {lag.get('p99')} p99.9 {lag.get('p999')} max "
             f"{lag.get('max')} ms")
 
 

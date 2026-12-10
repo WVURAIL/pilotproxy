@@ -14,6 +14,9 @@ Faults are injected on the pilot side (delay, jitter and loss, a second copy of 
 packets lost, reordered packets, a pilot that lags or stalls, wrong frame numbers, frames the detector did not
 test) and on the receiver side (delay, jitter, loss, an outage), and by the parent (a host killed and restarted).
 
+The receiver queue has the depth C of the layout's correlation buffer (msg.QUEUE_DEPTH: 24 frames on the
+Pathfinder, 4 on the CHIME upgrade) unless --depth or the scenario sets it.
+
 Each scenario writes OUT_DIR/SCENARIO/summary.json and the per-host files, and prints one line.
 """
 from __future__ import annotations
@@ -132,7 +135,6 @@ class HarnessPipeline(nd.Pipeline):
         self.written = array("d", [nan]) * frames
         self.write_lag = array("d")
         self.slow_writes = 0  # write calls that took more than 1 ms
-        self.blocked = 0
         self.receiver.on_release = self._on_release
 
     def _on_release(self, s, state, t_write, t_release, arrival):
@@ -232,8 +234,6 @@ class HarnessPipeline(nd.Pipeline):
         self.write_lag.append(start - t_frame)
         super().write(s, t_frame)
         self.slow_writes += time.monotonic() - start > 1e-3
-        # the GPU would wait if the write left no free slot for its next frame
-        self.blocked += len(self.receiver.queue) > self.receiver.params.c - self.receiver.params.spare
 
     # summary of this pipeline's sister records
     def summary(self, window: tuple[int, int], timeout_s: float) -> tuple[dict, array]:
@@ -270,7 +270,7 @@ class HarnessPipeline(nd.Pipeline):
                     masked_in_time=masked_in_time, refused=self.receiver.refused, late=self.receiver.late,
                     alarms=len(self.receiver.alarms), sent=self.sent, send_dropped=self.dropped,
                     write_late_ms=_quantiles([x * 1e3 for x in win]), write_call_ms=self.write_seconds * 1e3,
-                    slow_writes=self.slow_writes, blocked=self.blocked), lags
+                    slow_writes=self.slow_writes), lags
 
 
 def run_host(cfg: dict) -> None:
@@ -436,8 +436,9 @@ def scenarios() -> dict[str, Scenario]:
           events={p29: [dict(frame=int(15 * f), action="lag", frames=3), dict(frame=int(30 * f), action="lag", frames=8),
                         dict(frame=int(45 * f), action="lag", frames=0)]})
         s("drop2", "every 50 frames, two consecutive packets of every pilot lost", drop2=50)
-        s("drop2-t3", "as drop2, with the timeout at 3 frames, so the gap rule acts first", drop2=50,
-          params=dict(timeout=3.0))
+        s("drop2-t3", "as drop2, with the timeout at 3 frames, " + (
+            "so the gap rule acts first" if msg.QUEUE_DEPTH[LAYOUTS[lay][0]] > 5
+            else "and the end of the queue still acts first"), drop2=50, params=dict(timeout=3.0))
         s("reorder", "every 5th packet of every pilot delayed 1.5 frames, behind the next", reorder=5)
         s("no-decision", "the detector does not test one frame in 50 per channel, and a 1 s block every 20 s",
           no_decision=True)
@@ -495,7 +496,7 @@ def run(sc: Scenario, out_dir: Path) -> dict:
     out_dir.mkdir(parents=True, exist_ok=True)
     for old in out_dir.glob("host*"):
         old.unlink()
-    params = dataclasses.asdict(msg.check_params(msg.Params(**sc.params)))
+    params = dataclasses.asdict(msg.check_params(msg.Params(**{"c": msg.QUEUE_DEPTH[sc.instrument], **sc.params})))
     port = 36000 + 100 * random.randrange(200)
     period = msg.FRAME_SECONDS / sc.speed
     t0 = time.monotonic() + 2.0
@@ -574,7 +575,7 @@ def analyse(sc: Scenario, out_dir: Path, params: dict, period: float) -> dict:
         lag_ms=_quantiles(lags), over_timeout=sum(x > params["timeout"] * period * 1e3 for x in lags),
         masked_with_keep_bit_in_time=dict(merge("masked_in_time")),
         kept_without_bit=add("without_bit"), wrong_keep=add("wrong"),
-        writer_blocked=add("blocked"), slow_writes=add("slow_writes"), write_late_ms_max=round(max(write_late, default=0), 3),
+        slow_writes=add("slow_writes"), write_late_ms_max=round(max(write_late, default=0), 3),
         write_call_ms_max=round(max((r["write_call_ms"] for r in rows), default=0), 3),
         refused=dict(merge("refused")), late_decisions=add("late"), alarms=add("alarms"), sent=add("sent"),
         send_dropped=add("send_dropped"), pipelines_reported=len(rows))
@@ -586,7 +587,7 @@ def line(s: dict) -> str:
     return (f"{s['scenario']}: kept {100 * (s['kept_share'] or 0):.3f}% of {s['should_keep']} keep frames "
             f"({s['sister_frames']} sister frames); lag p50 {lag.get('p50')} p99 {lag.get('p99')} p99.9 "
             f"{lag.get('p999')} max {lag.get('max')} ms; {reasons}; kept without bit {s['kept_without_bit']}, "
-            f"wrong keep {s['wrong_keep']}, writer blocked {s['writer_blocked']}, write late max "
+            f"wrong keep {s['wrong_keep']}, write late max "
             f"{s['write_late_ms_max']} ms; refused {s['refused']}; host CPU {s.get('host_cpu_percent_mean')}%")
 
 
@@ -596,8 +597,8 @@ def main(argv=None) -> int:
     parser.add_argument("names", nargs="*")
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--seconds", type=float, help="override each scenario's length")
-    parser.add_argument("--depth", type=int, help="override the correlation buffer depth C "
-                        "(4 on the CHIME upgrade, 24 on the Pathfinder)")
+    parser.add_argument("--depth", type=int, help="the correlation buffer depth C "
+                        "(default: 4 on the CHIME upgrade, 24 on the Pathfinder)")
     parser.add_argument("--host-config", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     if args.host_config:

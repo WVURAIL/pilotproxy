@@ -17,7 +17,8 @@ Row 4. A bin's frames are flagged when the pilot of any relayed channel it lies 
 timeout, end-of-queue, link-down, epoch) are flagged as well. Under the pair gate a flagged frame skips its
 pair. Per N2 bin, the excised fraction, (frame_length - valid - pl - rfi_only) / frame_length, is set against
 the flagged fraction, 2 N_f flagged pairs / frame_length. Mask on: the DTV-excised ticks equal the ticks of the
-flagged pairs, less at most the bin's lost samples. Mask off: zero.
+flagged pairs, less at most the bin's lost samples. A mask-on bin with flagged pairs that lost one pair's ticks
+(2 N_f) or more cannot tell a skipped pair from lost samples: it is left out and counted. Mask off: zero.
 
 Row 5. Power is the median autocorrelation over the good inputs. Per channel, the spectrogram (power against bin
 and time) and the time-averaged spectrum in each state. The pilot line test: E = pilot-bin power over the median
@@ -77,7 +78,7 @@ def bin_flags(k: int, instrument: int, channel_flags: dict, records: list[dict])
 
 def row4(n2: dict, frames: rec.Frames | None, n_f: int) -> dict:
     out = {s: dict(bins=0, failed=0, excised=0.0, flagged=0.0) for s in ("on", "off")}
-    out.update(switched=0, unscheduled=0, uncovered=0, unchecked=0, lost_below_flagged=0, failures=[])
+    out.update(switched=0, unscheduled=0, uncovered=0, unchecked=0, lossy=0, lost_below_flagged=0, failures=[])
     for t in range(n2["start"].size):
         st = n2["state"][t]
         if st not in ("on", "off"):
@@ -91,7 +92,7 @@ def row4(n2: dict, frames: rec.Frames | None, n_f: int) -> dict:
                 out["uncovered"] += 1
                 continue
             expected = 2 * n_f * p[1]
-        if rec.unchecked(n2, t, st, expected, out):
+        if rec.unchecked(n2, t, st, expected, out, 2 * n_f):
             continue
         length, dtv = int(n2["length"][t]), int(n2["dtv"][t])
         s = out[st]
@@ -221,7 +222,7 @@ def run(instrument: int, bundle: dict, stat_paths, n2_paths, record_paths=(), ma
             frames = rec.Frames(*bf, origin, n_f) if bf is not None else None
             r["row4"][str(k)] = row4(n2[k], frames, n_f)
         checked = any(x["on"]["bins"] + x["off"]["bins"] for x in r["row4"].values())
-        r["row4_pass"] = None if not checked and any(x["unchecked"] for x in r["row4"].values()) else \
+        r["row4_pass"] = None if not checked and any(x["unchecked"] > x["lossy"] for x in r["row4"].values()) else \
             all(x["on"]["failed"] == 0 and x["off"]["failed"] == 0 for x in r["row4"].values()) \
             and any(x["on"]["bins"] for x in r["row4"].values())
         sisters = [k for k in bins if k != pilot and msg.bin_channels(instrument, k) == (c,)]
@@ -281,7 +282,8 @@ def main(argv=None) -> int:
         row4 = "not checkable" if x["row4_pass"] is None else "pass" if x["row4_pass"] else "FAIL"
         short = sum(v["lost_below_flagged"] for v in x["row4"].values())
         print(f"ch{c}: {len(x['bins'])} bins, row 4 {row4} ({failed} N2 bins differ, mask-on N2 bins "
-              f"{sum(v['bins'] for v in on)}, {short} mask-on bins with fewer lost ticks than flagged); "
+              f"{sum(v['bins'] for v in on)}, {sum(v['lossy'] for v in x['row4'].values())} left out with a pair's "
+              f"ticks or more lost, {short} mask-on bins with fewer lost ticks than flagged); "
               f"row 5 {x['row5']}")
     if a.out:
         with open(a.out / "mask_onoff.json", "w") as f:

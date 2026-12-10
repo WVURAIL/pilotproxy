@@ -38,6 +38,8 @@ Pair = tuple[int, int]
 BIN_WIDTH = {PATHFINDER: Fraction(25, 128), CHIME_UPGRADE: Fraction(25, 64)}  # MHz, the bin spacing
 FRAME_LENGTH = {PATHFINDER: 8192, CHIME_UPGRADE: 16384}  # N_f, samples per frame
 FRAME_SECONDS = 0.04194304  # T_f, the frame period on both instruments
+# C, frames of the correlation buffer: CHIME gpu_buffer_depth, the Pathfinder's host_side_buffer_depth
+QUEUE_DEPTH = {CHIME_UPGRADE: 4, PATHFINDER: 24}
 
 
 @dataclasses.dataclass(frozen=True)
@@ -169,7 +171,8 @@ def bundle_roles(pilot_profiles: dict, permanent: frozenset[int] = frozenset(),
             continue
         if cal.get("decision_version") != "fine_decision_v3":
             raise ValueError(f"channel {c} is {cal.get('decision_version')}, and the relay needs fine_decision_v3")
-        word = int(cal.get("power_limit_multiplier_q16", cal["cfar_multiplier_q16"]))
+        word = int(cal["power_limit_multiplier_q16"] if "power_limit_multiplier_q16" in cal
+                   else cal["cfar_multiplier_q16"])
         if not 0 < word < 2**64:
             raise ValueError(f"channel {c} word must be in [1, 2**64 - 1]")
         words[c] = word

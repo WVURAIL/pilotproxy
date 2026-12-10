@@ -1,7 +1,7 @@
 """Offline rehearsal of the relay: pipelines in separate processes at the real frame rate, with injected faults.
 
     python3 -m relay.rehearsal --list
-    python3 -m relay.rehearsal OUT_DIR SCENARIO [SCENARIO ...] [--seconds S]
+    python3 -m relay.rehearsal OUT_DIR SCENARIO [SCENARIO ...] [--seconds S] [--depth C]
 
 Each host process runs pipelines of relay/node.py: a frame-clocked thread that writes one frame per period into
 the receiver queue and publishes the pilot's packets, and a network thread. Pilots send straight to the sister
@@ -595,6 +595,8 @@ def main(argv=None) -> int:
     parser.add_argument("names", nargs="*")
     parser.add_argument("--list", action="store_true")
     parser.add_argument("--seconds", type=float, help="override each scenario's length")
+    parser.add_argument("--depth", type=int, help="override the correlation buffer depth C "
+                        "(4 on the CHIME upgrade, 24 on the Pathfinder)")
     parser.add_argument("--host-config", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     if args.host_config:
@@ -609,6 +611,8 @@ def main(argv=None) -> int:
         sc = known[name]
         if args.seconds:
             sc.seconds = args.seconds
+        if args.depth:
+            sc.params = {**sc.params, "c": args.depth}
         print(line(run(sc, Path(args.out) / name)), flush=True)
     return 0
 

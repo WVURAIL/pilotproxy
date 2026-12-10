@@ -1199,7 +1199,7 @@ them (\code{CHIME_DERIVED.md}).
 \code{src/pilot_proxy/run_files.py} & Readers of recorded run files, and their combination.\\ \hline
 \code{src/pilot_proxy/capture_replay.py} & \code{replay-fine-capture}.\\ \hline
 \code{src/pilot_proxy/characterization/data/} & The packaged channel table that gives each channel's power scale.\\ \hline
-\code{src/pilot_proxy/chime/} & CHIME run-directory products, validation and plots; the archive scan of record is at the tag \code{pre-purge-2026-11-23}.\\ \hline
+\code{src/pilot_proxy/chime/} & Readers of the CHIME \code{dtv_mask} and \code{dtv_stat} files and of CHIME baseband captures; the archive scan of record is at the tag \code{pre-purge-2026-11-23}.\\ \hline
 \code{src/pilot_proxy/testbench/} & GNU Radio ATSC bench and synthetic validation.\\ \hline
 \code{src/pilot_proxy/cli.py} & The \code{pilot-proxy} command.\\ \hline
 \code{configs/} & Receiver profiles, core profile, stream maps.\\ \hline
@@ -1244,9 +1244,10 @@ only then the mask switched on.}
 
 \begin{itemize}
   \item \textbf{Vendored core.} Kotekan \code{develop} vendors PilotProxy
-        commit \code{d34ae7d} (kotekan\#1914, merged 2026-11-20, which also
-        carried the re-vendor of kotekan\#1905). Re-vendor again at each change
-        to the core, after the change is merged in PilotProxy.
+        commit \code{0c4f613}, core 4.2.1 (kotekan\#1924, merged 2026-11-23).
+        The open kotekan\#1995 vendors \code{15e5fac} (core 5.0.0), and the
+        open kotekan\#2004 vendors \code{0017dd7} (core 6.0.0). Re-vendor at
+        each change to the core, after the change is merged in PilotProxy.
   \item \textbf{CHIME has no voltage capture path} of its own on the upgrade,
         so first captures come from the CHIME/FRB baseband system.
   \item \textbf{First CHIME masked run.} Bind the fixed words of the chosen
@@ -1276,6 +1277,8 @@ only then the mask switched on.}
 
 \subsection{Repositories and pull requests}
 
+The states are those of 2026-12-10.
+
 \begin{longtable}{|L{0.30\linewidth}|L{0.62\linewidth}|}
 \hline
 \textbf{Item} & \textbf{State}\\ \hline
@@ -1299,7 +1302,13 @@ kotekan\#1919 & Merged 2026-11-23. Pathfinder DTV values in \code{telescope.j2};
 kotekan\#1924 & Merged 2026-11-23. Fine decision v3: core 4.2.1, \code{dtv_stat} always written, and \code{DtvRfiMask} applying the words.\\ \hline
 kotekan\#1925 & Merged 2026-11-23. Recv files of many frames with \code{frame_metadata}, which PilotProxy reads.\\ \hline
 kotekan\#1930 & Merged 2026-11-23. An unused fine-power row is labelled $-2$, not $-1$, so a half that binds no channel keeps its \code{coarse_freq}.\\ \hline
-kotekan\#1991 & Open. Removes \code{dtv_calibration_mode} and \code{dtv_powers}; core 5.0.0.\\ \hline
+kotekan\#1995 & Open. Removes \code{dtv_calibration_mode} and \code{dtv_powers}; core 5.0.0.\\ \hline
+kotekan\#2004 & Open. Core 6.0.0, fine decision v3 only, vendored at \code{0017dd7}.\\ \hline
+kotekan\#2005 & Open. \code{N2Accumulate} DTV gate fed by \code{DtvRfiMask}.\\ \hline
+kotekan\#2006 & Open. \code{DtvRelaySender} and \code{DtvRelayReceiver}.\\ \hline
+kotekan\#2007 & Open. The CHIME fixed-word and Pathfinder sweep bundles, and the CHIME DTV writer.\\ \hline
+kotekan\#2008 & Open. \code{N2Accumulate} optional DTV gate input, on \code{develop}.\\ \hline
+kotekan\#2012 & Open. The detect-only detector on \code{chime/upgrade}.\\ \hline
 \end{longtable}
 
 \subsection{Dissertation}

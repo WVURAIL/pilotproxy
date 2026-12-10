@@ -67,7 +67,7 @@ def masked_freq_ids(dtv_dir, words=None):
     present, masked = set(), set()
     for path in _files(dtv_dir, "mask"):
         for attrs, data in iter_windows(path):
-            coarse = [int(c) for c in attrs["coarse_freq"]]
+            coarse = [int(c) for c in attrs.get("coarse_freq", [])]     # none for a half with no bound channel
             present.update(coarse)
             hit = np.any(data == 1, axis=0)
             masked.update(f for f, h in zip(coarse, hit) if h and f not in words)
@@ -79,6 +79,8 @@ def read_masks(dtv_dir, words=None, freq_ids=None):
 
     A freq_id in `words` (a fine_decision_v3 channel) is decided from its dtv_stat rows at its word instead. With
     `freq_ids`, only those are read; a run of a day holds about 15 GB of dtv_mask rows over all frequencies.
+    A block read twice with different rows, as two acquisitions on either side of an F-engine resync give, stops
+    the comparison: one would silently replace the other.
     """
     words = words or {}
     wanted = None if freq_ids is None else {int(f) for f in freq_ids}
@@ -87,7 +89,7 @@ def read_masks(dtv_dir, words=None, freq_ids=None):
         for path in _files(dtv_dir, product):
             for attrs, data in iter_windows(path):
                 seqs = None
-                for column, freq_id in enumerate(int(c) for c in attrs["coarse_freq"]):
+                for column, freq_id in enumerate(int(c) for c in attrs.get("coarse_freq", [])):
                     if (freq_id in words) != (product == "stat") or (wanted is not None and freq_id not in wanted):
                         continue
                     if seqs is None:
@@ -104,6 +106,11 @@ def read_masks(dtv_dir, words=None, freq_ids=None):
         seqs, rows = seqs[order], np.concatenate([c[1] for c in chunks])[order]
         # a block read twice, from a per-window file and a combined file of the same window, counts once
         first = np.r_[True, seqs[1:] != seqs[:-1]]
+        differ = ~first[1:] & (rows[1:] != rows[:-1])
+        if differ.any():
+            raise SystemExit(f"freq_id {freq_id}: the blocks at fpga_seq_num {int(seqs[1:][differ][0])} differ between "
+                             f"two files of {dtv_dir} (an F-engine resync?); compare each acquisition with its own "
+                             "--dtv-dir")
         masks[freq_id] = (seqs[first], rows[first])
     return masks
 

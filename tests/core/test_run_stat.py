@@ -9,6 +9,7 @@ import h5py
 import numpy as np
 import pytest
 
+from kotekan_files import write_frames_file
 from pilot_proxy.fine_decision import MISSING_ROW, MULTIPLIER_ONE, fine_keep_v3, masks_from_stat
 from pilot_proxy.run_files import v3_words
 
@@ -115,6 +116,28 @@ def test_check_tool_reports_v3_decisions(run):
     assert reports[V1]["masked_percent"] == round(100 * 4 / BLOCKS, 3)
 
 
+def test_check_tool_times_a_window_from_its_statistic_and_counts_the_untimed(run):
+    pytest.importorskip("hdf5plugin")      # the tools read Kotekan's bitshuffled files
+    # the v3 channel's window is recorded in dtv_stat only, and a second window has no recorded time
+    (run["dtv"] / "dtv_mask.0.h5").unlink()
+    with h5py.File(run["dtv"] / "dtv_stat.0.h5", "r") as handle:
+        rows = handle["dtv_stat"][()]
+    with h5py.File(run["dtv"] / "dtv_stat.1.h5", "w") as handle:
+        handle.create_dataset("dtv_stat", data=rows).attrs.update(fpga_seq_num=BLOCKS * 8192,
+                                                                  coarse_freq=np.array([V3, V1]))
+    out = run["tmp"] / "check"
+    done = subprocess.run([sys.executable, str(ROOT / "tools" / "check_pathfinder_dtv_run.py"), "--dtv-dir",
+                           str(run["dtv"]), "--bundle-dir", str(run["bundle"]), "--channels", str(V3),
+                           "--output-dir", str(out)], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    assert f"freq_id {V3}: 1 of 2 windows have no recorded time" in done.stderr
+    report = json.loads((out / "check.json").read_text())[0]
+    assert report["windows"] == 2 and report["windows_without_time"] == 1
+    # the timed window alone is in the by-hour table: 6 of its 15 present blocks masked
+    assert list(report["masked_percent_by_utc_hour"].values()) == [round(100 * 6 / (BLOCKS - 1), 3)]
+    assert (out / "masked_by_hour.csv").read_text().splitlines()[1].split(",")[3] == str(BLOCKS - 1)
+
+
 def test_check_tool_refuses_a_v3_channel_recorded_without_its_statistic(run):
     pytest.importorskip("hdf5plugin")      # the tools read Kotekan's bitshuffled files
     (run["dtv"] / "dtv_stat.0.h5").unlink()
@@ -144,6 +167,54 @@ def test_compare_tool_counts_a_block_read_twice_once(run):
     for freq_id in (V3, V1):
         assert twice[freq_id][0].tolist() == once[freq_id][0].tolist()
         assert twice[freq_id][1].tolist() == once[freq_id][1].tolist()
+
+
+def test_compare_tool_stops_on_two_windows_with_one_sequence_number(run):
+    pytest.importorskip("hdf5plugin")      # the tools read Kotekan's bitshuffled files
+    tool = _tool("compare_pathfinder_dtv_mask")
+    words = v3_words(run["bundle"])
+    # a second acquisition after an F-engine resync starts again at fpga_seq_num 0, with other data
+    acq = run["dtv"] / "acq_2"
+    acq.mkdir()
+    mask = np.zeros((BLOCKS, 2), np.int8)
+    mask[:, 1] = 1                                        # the v1 channel: blocks 4 on differ from the first window
+    _write(acq / "dtv_mask.0.h5", "mask", mask, [V3, V1])
+    with pytest.raises(SystemExit, match=f"freq_id {V1}: the blocks at fpga_seq_num {4 * 8192} differ"):
+        tool.read_masks(str(run["dtv"]), words)
+    # the v3 channel is decided from dtv_stat: a second window with other pairs and other decisions
+    (acq / "dtv_mask.0.h5").unlink()
+    stat = np.zeros((BLOCKS, 2, 2), np.uint64)
+    stat[:, :, 1] = 100
+    stat[:, 0, 0] = 100 * 3                               # every block rejected; the first window keeps blocks 7 on
+    _write(acq / "dtv_stat.0.h5", "stat", stat, [V3, V1])
+    with pytest.raises(SystemExit, match=f"freq_id {V3}: the blocks at fpga_seq_num {6 * 8192} differ"):
+        tool.read_masks(str(run["dtv"]), words)
+    done = _run_tool("compare_pathfinder_dtv_mask", "--dtv-dir", run["dtv"], "--vis-dir", run["tmp"],
+                     "--bundle-dir", run["bundle"])
+    assert done.returncode == 1 and "an F-engine resync?" in done.stderr
+
+
+def test_compare_tool_reads_past_the_windows_of_a_half_with_no_bound_channel(run):
+    pytest.importorskip("hdf5plugin")      # the tools read Kotekan's bitshuffled files
+    tool = _tool("compare_pathfinder_dtv_mask")
+    words = v3_words(run["bundle"])
+    before = tool.read_masks(str(run["dtv"]), words)
+    # the other half of the band: a several-frame file whose rows are all unused (label -1), which has no
+    # coarse_freq for its window, and a one-frame file recorded without the attribute
+    other = run["dtv"] / "other"
+    other.mkdir()
+    _write(other / "one.h5", "mask", np.zeros((BLOCKS, 2), np.int8), [-1, -1])
+    write_frames_file([other / "one.h5"], other / "dtv_mask.1.h5")
+    (other / "one.h5").unlink()
+    with h5py.File(other / "dtv_mask.2.h5", "w") as handle:
+        handle.create_dataset("dtv_mask", data=np.zeros((BLOCKS, 2), np.int8)).attrs.update(
+            fpga_seq_num=0, fpga_seq_time_nsec=1_800_000_000 * 10**9)
+    assert tool.masked_freq_ids(str(run["dtv"]), words) == ({V3, V1}, {V1})
+    after = tool.read_masks(str(run["dtv"]), words)
+    assert list(after) == list(before)
+    for freq_id in before:
+        assert after[freq_id][0].tolist() == before[freq_id][0].tolist()
+        assert after[freq_id][1].tolist() == before[freq_id][1].tolist()
 
 
 def _run_tool(name, *args):

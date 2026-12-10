@@ -49,12 +49,10 @@ BANNED = {
     "ref_norm_" + "sum_sq": "reference_norm_sum_sq",
     "norm_corrected_" + "mu0": "null_power_ratio_from_weight_norms",
     "v1_" + "fstat": "coarse_power_ratio_from_powers",
-    # Retired in kernel core 3.0.0, where the frame powers are the all-bin
-    # sums of the fine powers.
-    "exact_coarse_" + "power_by_term": "fine_reduction.frame_powers_from_fine_u64",
-    "check_coarse_power_" + "marginal_identity": (
-        "the v6 frame-power invariant (product_contract.frame_powers_from_fine)"
-    ),
+    # Retired in kernel core 3.0.0. The frame powers are retired as well, so
+    # these have no successor.
+    "exact_coarse_" + "power_by_term": "nothing (the frame powers are retired)",
+    "check_coarse_power_" + "marginal_identity": "nothing (the frame powers are retired)",
     "coarse_power_ratio_from_" + "marginal": "coarse_power_ratio_from_powers",
     "norm_corrected_" + "positive_excess": "normalized_positive_excess",
     "emit_row_" + "sums": "emit_row_projections",
@@ -97,10 +95,8 @@ def _iter_files():
 def main() -> int:
     failures: list[str] = []
     gate_path = Path(__file__).resolve()
-    # the one designated home for the archive's historical key names
-    exempt = {ROOT / "src" / "pilot_proxy" / "archived_product_keys.py"}
     for path in _iter_files():
-        if path.resolve() == gate_path or path in exempt:
+        if path.resolve() == gate_path:
             continue
         try:
             text = path.read_text(encoding="utf-8")

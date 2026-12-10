@@ -5,6 +5,28 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- `bind-pathfinder-words` writes the bundle directory with mode 0755. It kept the 0700 of its temporary directory.
+
+- `tools/check_pathfinder_dtv_run.py` takes the window times of the by-hour table from the `dtv_stat` files as
+  well as the `dtv_mask` files, and reports the windows without a time, which the table leaves out
+  (`windows_without_time`).
+
+- `tools/compare_pathfinder_dtv_mask.py` reads past a window with no `coarse_freq` (the half of the band with no
+  bound channel). It stopped there with a `KeyError`. It stops when a block is read twice with different rows, as
+  two acquisitions on either side of an F-engine resync give; the first one read replaced the other.
+
+- `bind-pathfinder-words` takes as `--report` the `check.json` of `tools/check_pathfinder_dtv_run.py --words
+  words.json`. The new `--words` option decides each channel at its word of the record and writes the record's
+  SHA-256 in the channel's row. The binder refused that list and accepted any JSON object, `{}` included. It
+  refuses a report without the words digest, of other words, or without blocks for one of the four channels. An
+  object with `words_sha256` and one check per acquisition is still read.
+
+- `tools/report_chime_fixed_words.py` takes `kappa`, the cost and `within_budget` over the tested frames
+  (`pathfinder_words.tested_mask`). A row the detector did not test counted as a kept frame, so a channel the
+  detector never tested read `kappa` 1 and within budget. `report.json` and `nights.csv` carry `not_tested` and
+  `no_decision` counts, the control's flagged fraction is over its tested frames, and the tool exits 1 when a
+  channel has no tested frame.
+
 - `tools/pathfinder_baseband_replay.py` checks the live detector against the raw voltages of a Pathfinder
   baseband dump (kotekan#1954): each whole detector block of the dump goes through the stage's packing, with the
   bad feed mask of the block, and its `[n_peak, d_rho]` must equal the recorded `dtv_stat` row. Blocks the dump

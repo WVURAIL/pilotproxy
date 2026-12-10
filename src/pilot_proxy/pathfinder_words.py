@@ -340,6 +340,7 @@ def bind_pathfinder_words(*, exported: Path, words: Path, report: Path, epoch: s
             raise ValueError(f"{target} exists; a bundle is never changed in place")
         (work / "README.md").write_text(_readme(name, epoch.strip(), reviewer.strip(), rehearsal, record, rows,
                                                 counts, digests, report_data))
+        work.chmod(0o755)        # mkdtemp makes it 0700, and Kotekan may run as another account
         work.rename(target)
     finally:
         if work.exists():

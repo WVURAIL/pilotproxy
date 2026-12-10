@@ -5,6 +5,8 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- `bind-pathfinder-words` writes the bundle directory with mode 0755. It kept the 0700 of its temporary directory.
+
 - `tools/check_pathfinder_dtv_run.py` takes the window times of the by-hour table from the `dtv_stat` files as
   well as the `dtv_mask` files, and reports the windows without a time, which the table leaves out
   (`windows_without_time`).

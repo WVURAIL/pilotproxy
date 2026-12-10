@@ -188,6 +188,7 @@ def test_bind_names_the_bundle_by_digest_and_qualifies_only_with_a_reviewer(tmp_
 
     detect_only = Path(bind_pathfinder_words(**given)["bundle_dir"])
     assert detect_only.name == f"pathfinder-test-{_sha(detect_only / 'sha256sums.txt')[:8]}"
+    assert detect_only.stat().st_mode & 0o777 == 0o755
     assert not validate_runtime_weight_bundle(bundle_dir=detect_only).get("errors")
     record = json.loads(words.read_text())
     for profile in json.loads((detect_only / "pilot_profiles.json").read_text())["profiles"]:

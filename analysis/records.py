@@ -653,8 +653,9 @@ def schedule_checks(n2: dict, schedule: Schedule, metrics: list[dict] | None = N
     - In every N2 sample the schedule has off, no DTV-skipped ticks, on every freq loaded (skipped, and named in
       report["skipped"], when the files do not record them).
     - With metrics: kotekan has no gauge of the mask state, so the mask shows as DTV activity,
-      frac_flagged_fpga_ticks_dtv > 0 or an increase of skipped_frames{reason="dtv"}. Activity seen at time t
-      comes from N2 samples that ended up to lag_ns before t (for a counter, before its previous sample). No
+      frac_flagged_fpga_ticks_dtv > 0 or skipped_frames{reason="dtv"} > 0. Both are gauges that N2Accumulate
+      sets for each output frame (skipped_frames is a count of pairs on develop and a fraction on chord), not
+      running counters. Activity seen at time t comes from N2 samples that ended up to lag_ns before t. No
       activity may fall wholly in a mask-off period, and each mask-on period the metrics cover shows some.
     """
     report, checks = {}, {}
@@ -682,12 +683,8 @@ def schedule_checks(n2: dict, schedule: Schedule, metrics: list[dict] | None = N
                     r["metric"].endswith("skipped_frames") and r["reason"] == "dtv"):
                 series[(r["metric"], r["freq_id"])].append((r["time_ns"], r["value"]))
         active = []
-        for (name, _), pts in series.items():
-            pts.sort()
-            if name.endswith("skipped_frames"):
-                active += [(t0 - lag_ns, t1) for (t0, v0), (t1, v1) in zip(pts, pts[1:]) if v1 > v0]
-            else:
-                active += [(t - lag_ns, t) for t, v in pts if v > 0]
+        for pts in series.values():
+            active += [(t - lag_ns, t) for t, v in sorted(pts) if v > 0]
         in_off = [w for w in active if schedule.times(*w) == "off"]
         times = [r["time_ns"] for r in metrics]
         covered = [(lo, hi) for lo, hi in schedule.on_blocks()

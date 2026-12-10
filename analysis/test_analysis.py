@@ -443,14 +443,14 @@ def test_gate_check_takes_the_schedule(tmp_path):
     assert gate_check.main(args) == 1
 
 
-def metric_run(active):
+def metric_run(active, metric="kotekan_N2accumulate_frac_flagged_fpga_ticks_dtv", reason=None):
     """A schedule with the mask on over [100 s, 200 s) and off from 0 s to 300 s; the DTV gauge every 10 s is
-    1 where active(t)."""
+    active(t), a number (1 for True)."""
     t0 = syn.FRAME0_NS + 10**12
     sched = rec.Schedule([(t0, False), (t0 + 100 * 10**9, True), (t0 + 200 * 10**9, False)], syn.FRAME0_NS, syn.SEQ_NS)
     n2 = {614: dict(schedule=np.array(["off"], object), dtv=np.zeros(1, np.int64), length=np.array([N_CH]))}
-    rows = [dict(time_ns=t0 + s * 10**9, metric="kotekan_N2accumulate_frac_flagged_fpga_ticks_dtv", freq_id=614,
-                 reason=None, value=float(active(s))) for s in range(0, 301, 10)]
+    rows = [dict(time_ns=t0 + s * 10**9, metric=metric, freq_id=614,
+                 reason=reason, value=float(active(s))) for s in range(0, 301, 10)]
     return rec.schedule_checks(n2, sched, rows, lag_ns=10 * 10**9)
 
 
@@ -460,6 +460,19 @@ def test_metrics_follow_the_schedule():
     assert not metric_run(lambda s: 110 <= s <= 200 or s == 250)[1]["metrics: no DTV skips while the schedule has "
                                                                      "the mask off"]
     assert not metric_run(lambda s: False)[1]["metrics: DTV skips in every mask-on period of the schedule"]
+
+
+@pytest.mark.parametrize("on, off", [(37, 12), (0.3, 0.2)])  # pairs per frame (develop), fraction (chord)
+def test_skipped_frames_is_a_gauge_per_frame(on, off):
+    skipped = dict(metric="kotekan_N2accumulate_skipped_frames", reason="dtv")
+    report, checks = metric_run(lambda s: on if 110 <= s <= 200 else 0, **skipped)
+    assert all(checks.values()), report
+    # skips go on after the mask is off, at a steady value below the mask-on one: no increase, still a failure
+    checks = metric_run(lambda s: on if 110 <= s <= 200 else off if s > 200 else 0, **skipped)[1]
+    assert not checks["metrics: no DTV skips while the schedule has the mask off"]
+    # a steady value through a mask-on period is activity in every sample
+    assert metric_run(lambda s: on if 0 <= s <= 300 else 0, **skipped)[1][
+        "metrics: DTV skips in every mask-on period of the schedule"]
 
 
 # ---------------------------------------------------------------- C4 and P1b on CHIME's archive and raw files

@@ -220,7 +220,7 @@ def test_replay_reorder_masks_each_delayed_frame_and_n2_check(tmp_path):
 # ---------------------------------------------------------------- P2 / C3
 
 def shadow_records(tmp_path, case="clean", lag=0.005, wrong=False, mask_control=False, wrong_column=1,
-                   sister_freq_ids=None, checked_freq_ids=None):
+                   sister_freq_ids=None, checked_freq_ids=None, no_arrival=False):
     _, stat, sister, _ = replay(tmp_path, case, mask_control=mask_control, sister_freq_ids=sister_freq_ids)
     codes = sister["codes"].copy()
     if wrong:
@@ -230,6 +230,8 @@ def shadow_records(tmp_path, case="clean", lag=0.005, wrong=False, mask_control=
     channels = [18, 29, 37] if mask_control else [29] if sister_freq_ids else [18, 29]
     t_write = T * np.arange(n)
     t_arr = np.stack([t_write + lag] * len(channels), axis=1)
+    if no_arrival:  # no bit of the first channel ever arrived
+        t_arr[:, 0] = np.nan
     rec.save_receiver(tmp_path / "sister.npz", "sister", sister["coarse_freq"], sister["seq"], codes, channels,
                       t_write, t_arr)
     return shadow.run(PF, PF_BUNDLE, [str(tmp_path / "stat.npz")], [str(tmp_path / "sister.npz")],
@@ -249,6 +251,15 @@ def test_shadow_checks_the_masked_control_like_a_relayed_channel(tmp_path):
     assert "37" not in shadow_records(tmp_path / "off")["channels"]
     r = shadow_records(tmp_path / "wrong", mask_control=True, wrong=True, wrong_column=4)
     assert r["channels"]["37"]["wrong_bit"] == 1 and not r["checks"]["every received bit equals the pilot's decision"]
+
+
+def test_shadow_fails_a_frame_kept_without_its_bit(tmp_path):
+    r = shadow_records(tmp_path, no_arrival=True)
+    x = r["channels"]["18"]
+    assert x["kept_without_bit"] == x["codes"]["kept"] > 0 and x["wrong_bit"] == 0
+    assert r["channels"]["29"]["kept_without_bit"] == 0
+    assert not r["checks"]["no frame kept without its bit"]
+    assert shadow_records(tmp_path / "clean")["checks"]["no frame kept without its bit"]
 
 
 def test_shadow_checks_only_the_listed_bins(tmp_path):

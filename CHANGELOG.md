@@ -5,6 +5,12 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- `bind-pathfinder-words` takes as `--report` the `check.json` of `tools/check_pathfinder_dtv_run.py --words
+  words.json`. The new `--words` option decides each channel at its word of the record and writes the record's
+  SHA-256 in the channel's row. The binder refused that list and accepted any JSON object, `{}` included. It
+  refuses a report without the words digest, of other words, or without blocks for one of the four channels. An
+  object with `words_sha256` and one check per acquisition is still read.
+
 - `tools/report_chime_fixed_words.py` takes `kappa`, the cost and `within_budget` over the tested frames
   (`pathfinder_words.tested_mask`). A row the detector did not test counted as a kept frame, so a channel the
   detector never tested read `kappa` 1 and within budget. `report.json` and `nights.csv` carry `not_tested` and

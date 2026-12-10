@@ -2,6 +2,8 @@
 import hashlib
 import json
 import math
+import subprocess
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -165,13 +167,22 @@ def _sha(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+def _check(out, run, words, *more):
+    """The check.json that tools/check_pathfinder_dtv_run.py --words writes for the record."""
+    pytest.importorskip("hdf5plugin")
+    subprocess.run([sys.executable, str(ROOT / "tools" / "check_pathfinder_dtv_run.py"), "--dtv-dir", str(run),
+                    "--words", str(words), "--output-dir", str(out), *more], check=True, capture_output=True)
+    return out / "check.json"
+
+
 def test_bind_names_the_bundle_by_digest_and_qualifies_only_with_a_reviewer(tmp_path, exported):
     pytest.importorskip("h5py")
     run, _ = _record(tmp_path)
     words = tmp_path / "words.json"
     pathfinder_words(runs=[("r1", run)], exported=exported, output=words)
-    report = tmp_path / "report.json"
-    report.write_text(json.dumps({"words_sha256": _sha(words)}))
+    report = _check(tmp_path / "check", run, words)
+    rows = json.loads(report.read_text())
+    assert [(row["channel"], row["words_sha256"], row["blocks"]) for row in rows] == [(c, _sha(words), 600) for c in PILOTS]
     given = dict(exported=exported, words=words, report=report, epoch="test record", purpose="pathfinder-test",
                  out_parent=tmp_path / "bundles", summed_inputs=109)
 
@@ -201,15 +212,47 @@ def test_bind_names_the_bundle_by_digest_and_qualifies_only_with_a_reviewer(tmp_
     # the same inputs give the same bundle, which is never written over
     with pytest.raises(ValueError, match="never changed in place"):
         bind_pathfinder_words(**given)
-    # a report made with other words, a bound bundle as the export, and a summed_inputs of 0 are refused
-    report.write_text(json.dumps({"words_sha256": "0" * 64}))
-    with pytest.raises(ValueError, match="other words"):
-        bind_pathfinder_words(**given)
-    report.write_text("{}")
+    # a bound bundle as the export and a summed_inputs of 0 are refused
     with pytest.raises(ValueError, match="bind into a fresh export"):
         bind_pathfinder_words(**{**given, "exported": detect_only})
     with pytest.raises(ValueError, match="positive"):
         bind_pathfinder_words(**{**given, "summed_inputs": 0})
+
+
+def test_bind_refuses_a_report_that_is_not_the_check_of_these_words(tmp_path, exported):
+    pytest.importorskip("h5py")
+    run, _ = _record(tmp_path)
+    words = tmp_path / "words.json"
+    pathfinder_words(runs=[("r1", run)], exported=exported, output=words)
+    given = dict(exported=exported, words=words, epoch="test record", purpose="pathfinder-test",
+                 out_parent=tmp_path / "bundles", summed_inputs=109)
+    other = tmp_path / "other.json"
+
+    def refused(match, content=None, report=other):
+        if content is not None:
+            other.write_text(json.dumps(content))
+        with pytest.raises(ValueError, match=match):
+            bind_pathfinder_words(**given, report=report)
+
+    # no words digest: an empty object, the check tool's rows without --words, and a digest without a check
+    refused("does not name its words", {})
+    rows = json.loads(_check(tmp_path / "check", run, words).read_text())
+    refused("does not name its words", [{k: v for k, v in row.items() if k != "words_sha256"} for row in rows])
+    refused("holds no check", {"words_sha256": _sha(words)})
+    # other words: the check of the same record at a words file of other bytes, and an object naming other words
+    changed = tmp_path / "changed.json"
+    changed.write_text(words.read_text() + "\n")
+    refused("other words", report=_check(tmp_path / "check2", run, changed))
+    refused("other words", {"words_sha256": "0" * 64})
+    # a check without blocks for a pilot: the control left out, and an acquisition of an object without it
+    three = _check(tmp_path / "check3", run, words, "--channels", "2531", "2715", "2869")
+    refused("no blocks for freq_ids \\[3115\\]", report=three)
+    refused("run r1, acq_1 has no blocks for freq_ids \\[3115\\]",
+            {"words_sha256": _sha(words), "runs": {"r1": {"acquisitions": {"acq_1": {"check": rows[:3]}}}}})
+    # the object form with the whole check is accepted
+    other.write_text(json.dumps({"words_sha256": _sha(words),
+                                 "runs": {"r1": {"acquisitions": {"acq_1": {"check": rows}}}}}))
+    assert Path(bind_pathfinder_words(**given, report=other)["bundle_dir"]).is_dir()
 
 
 def test_bind_refuses_words_from_another_export(tmp_path, exported):
@@ -220,7 +263,7 @@ def test_bind_refuses_words_from_another_export(tmp_path, exported):
     record["channels"]["2531"]["mu0"] *= 1.001
     words.write_text(json.dumps(record))
     report = tmp_path / "report.json"
-    report.write_text("{}")
+    report.write_text(json.dumps([dict(channel=c, blocks=1, words_sha256=_sha(words)) for c in PILOTS]))
     with pytest.raises(ValueError, match="make the words from this export"):
         bind_pathfinder_words(exported=exported, words=words, report=report, epoch="e", purpose="p",
                               out_parent=tmp_path / "b", summed_inputs=100)

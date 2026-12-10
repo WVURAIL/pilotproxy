@@ -772,8 +772,9 @@ def build_parser() -> argparse.ArgumentParser:
                               "one the words were set from.")
     pf_bind.add_argument("--words", type=Path, required=True, help="Words record from pilot-proxy pathfinder-words.")
     pf_bind.add_argument("--report", type=Path, required=True,
-                         help="Report of the record's check; its SHA-256 is recorded on every channel and in "
-                              "mask_qualification.")
+                         help="Report of the record's check at these words, the check.json of "
+                              "tools/check_pathfinder_dtv_run.py --words; its SHA-256 is recorded on every "
+                              "channel and in mask_qualification.")
     pf_bind.add_argument("--epoch", required=True, help="Label of the record the words come from.")
     pf_bind.add_argument("--reviewer", default="",
                          help="Person who qualifies channels 18, 24 and 29 for masking. Without it the bundle is "

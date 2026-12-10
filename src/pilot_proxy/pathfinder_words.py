@@ -218,21 +218,34 @@ def summed_inputs_from_counts(paths: Iterable[Path], channels: Iterable[int]) ->
 
 
 def _check_report(report_path: Path, words_digest: str) -> dict[str, Any]:
-    """Refuse a report made with other words, or whose check lacks blocks for a pilot (when it records them)."""
+    """Refuse a report that is not a check of the record at these words, with blocks for every pilot.
+
+    The report is the check.json of tools/check_pathfinder_dtv_run.py --words, a list of per-channel rows that each
+    carry words_sha256. It may also be an object with words_sha256 and one such check per acquisition, under
+    runs.<label>.acquisitions.<acquisition>.check.
+    """
     report = json.loads(Path(report_path).read_text())
-    if not isinstance(report, dict):
-        raise ValueError(f"{report_path} is not a JSON object")
-    if "words_sha256" in report and report["words_sha256"] != words_digest:
+    if isinstance(report, list) and all(isinstance(row, dict) for row in report):
+        checks = {"the check": report}
+        digests = {row.get("words_sha256") for row in report if row.get("channel") in PILOTS}
+    elif isinstance(report, dict):
+        checks = {f"run {label}, {acq}": part["check"] for label, run in (report.get("runs") or {}).items()
+                  for acq, part in (run.get("acquisitions") or {}).items() if "check" in part}
+        digests = {report.get("words_sha256")}
+    else:
+        raise ValueError(f"{report_path} is not a check report")
+    if digests - {None, words_digest}:
         raise ValueError(f"{report_path} was made with other words")
-    for label, run in (report.get("runs") or {}).items():
-        for acq, part in (run.get("acquisitions") or {}).items():
-            if "check" not in part:
-                continue
-            checked = {int(r["channel"]) for r in part["check"] if r.get("blocks") and "error" not in r}
-            if set(PILOTS) - checked:
-                raise ValueError(f"{report_path}: run {label}, {acq}: the check has no blocks for freq_ids "
-                                 f"{sorted(set(PILOTS) - checked)}")
-    return report
+    if digests != {words_digest}:
+        raise ValueError(f"{report_path} does not name its words (words_sha256); check the record with "
+                         "tools/check_pathfinder_dtv_run.py --words")
+    if not checks:
+        raise ValueError(f"{report_path} holds no check of the record")
+    for label, rows in checks.items():
+        checked = {int(r["channel"]) for r in rows if r.get("blocks") and "error" not in r}
+        if set(PILOTS) - checked:
+            raise ValueError(f"{report_path}: {label} has no blocks for freq_ids {sorted(set(PILOTS) - checked)}")
+    return report if isinstance(report, dict) else {}
 
 
 def bind_pathfinder_words(*, exported: Path, words: Path, report: Path, epoch: str, purpose: str, out_parent: Path,
@@ -241,7 +254,8 @@ def bind_pathfinder_words(*, exported: Path, words: Path, report: Path, epoch: s
     """Bind the words of `words` (pathfinder-words) into the pending export `exported` and return a summary.
 
     Writes <out_parent>/<purpose>-<8 hex> with a README.md. Channels 18, 24 and 29 are calibrated and channel 37
-    the control. `report` is the report of the record's check: its SHA-256 is recorded on every channel and, with
+    the control. `report` is the report of the record's check at these words (the check.json of
+    tools/check_pathfinder_dtv_run.py --words): its SHA-256 is recorded on every channel and, with
     a `reviewer`, in the pilots' mask_qualification, so Kotekan's DtvRfiMask can mask them. Without a reviewer the
     bundle is detect-only. summed_inputs is `summed_inputs`, or the median good-input count of `input_counts`.
     """

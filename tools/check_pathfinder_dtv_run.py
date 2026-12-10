@@ -10,10 +10,13 @@ window times recv writes (fpga_seq_time_nsec), goes to masked_by_hour.csv and a 
 A fine_decision_v3 channel of the bundle is decided from its dtv_stat rows at the word N2 applies
 (the control at its own word, so its false alarms show), since its dtv_mask rows hold 0. Such a
 channel with no dtv_stat rows is reported with an error, and the exit status is then 1.
+With --words, the channels of a pathfinder-words record are decided at its words instead, and their rows of
+check.json name the record (words_sha256). That check.json is the --report of pilot-proxy bind-pathfinder-words.
 Reads per-window or combined files (combine_pathfinder_dtv_run.py). Needs numpy, h5py, hdf5plugin and pilot-proxy.
 """
 import argparse
 import glob
+import hashlib
 import json
 import os
 import sys
@@ -156,16 +159,26 @@ def main():
     parser.add_argument("--dtv-dir", required=True, help="Directory of dtv_*.h5 files, searched recursively.")
     parser.add_argument("--channels", type=int, nargs="+", default=list(PILOTS), help="freq_ids to check.")
     parser.add_argument("--bundle-dir", help="Bundle of the run, for the anchor bins and its v3 words.")
+    parser.add_argument("--words", help="Words record of pilot-proxy pathfinder-words: its channels are decided at "
+                                        "its words, and their rows of check.json carry its SHA-256.")
     parser.add_argument("--vis-dir", help="Visibility acquisition of the run.")
     parser.add_argument("--output-dir")
     args = parser.parse_args()
 
-    if not args.bundle_dir and product_files(args.dtv_dir, "stat"):
+    if not args.bundle_dir and not args.words and product_files(args.dtv_dir, "stat"):
         # without the bundle a v3 channel would be read from its dtv_mask rows, which hold 0
         sys.exit(f"{args.dtv_dir} holds dtv_stat files: pass --bundle-dir, or its v3 channels read as never masked")
     masks = collect(args.dtv_dir, "mask", args.channels)
     supports = {}
     words = {c: w for c, w in v3_words(args.bundle_dir, mask_control=True).items() if c in args.channels}
+    record_words, digest = {}, None
+    if args.words:
+        with open(args.words, "rb") as handle:
+            raw = handle.read()
+        digest = hashlib.sha256(raw).hexdigest()
+        record_words = {int(c): int(row["word_q16"]) for c, row in json.loads(raw)["channels"].items()
+                        if int(c) in args.channels}
+        words.update(record_words)
     stats = collect(args.dtv_dir, "stat", list(words))
     # windows of a v3 channel recorded in dtv_mask but not in dtv_stat, which would otherwise go uncounted
     without_stat = {c: len(set(masks.get(c, {})) - set(stats.get(c, {}))) for c in words}
@@ -181,6 +194,8 @@ def main():
     reports = []
     for channel in args.channels:
         report = check_channel(channel, masks.get(channel, {}), supports.get(channel, {}))
+        if channel in record_words:
+            report["words_sha256"] = digest
         if channel in words:
             report["windows_without_dtv_stat"] = without_stat[channel]
             if not stats.get(channel):

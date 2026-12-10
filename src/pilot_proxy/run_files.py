@@ -231,6 +231,38 @@ def iter_windows(path: str | Path) -> Iterator[tuple[dict[str, Any], np.ndarray]
         yield read_attrs(spec), block
 
 
+def pathfinder_pairs(dtv_dir: str | Path, channels: Sequence[int]) -> dict[int, tuple[np.ndarray, np.ndarray]]:
+    """Return {channel: (dtv_stat rows [N, 2], frame times ns [N])} from the dtv_stat files under dtv_dir.
+
+    The files are searched recursively, in sorted order, and the windows of each channel are put in fpga_seq_num
+    order. A window read twice (a per-window and a combined file) is kept once; two different windows with one
+    fpga_seq_num (an F-engine resync) raise ValueError: read each acquisition on its own. A frame's time is its
+    window's fpga_seq_time_nsec plus its index times word_sweep.FRAME_NS, and -1 where the window has no time.
+    """
+    from pilot_proxy.word_sweep import frame_times
+
+    found: dict[int, dict[int, tuple[np.ndarray, np.ndarray]]] = {c: {} for c in channels}
+    for path in sorted(glob.glob(os.path.join(str(dtv_dir), "**", "dtv_stat.*.h5"), recursive=True)):
+        for spec in windows(path):
+            for channel in channels:
+                rows, attrs = read_rows(spec, channel)
+                if rows is None:
+                    continue
+                seq = int(attrs["fpga_seq_num"])
+                held = found[channel].get(seq)
+                if held is not None and not np.array_equal(held[0], rows):
+                    raise ValueError(f"dtv_stat windows at fpga_seq_num {seq} differ (an F-engine resync?)")
+                start = attrs.get("fpga_seq_time_nsec")
+                times = frame_times(start, len(rows)) if start is not None else np.full(len(rows), -1, np.int64)
+                found[channel][seq] = (rows, times)
+    out = {}
+    for channel, held in found.items():
+        seqs = sorted(held)
+        out[channel] = ((np.concatenate([held[s][0] for s in seqs]), np.concatenate([held[s][1] for s in seqs]))
+                        if seqs else (np.zeros((0, 2), np.uint64), np.zeros(0, np.int64)))
+    return out
+
+
 def v3_words(bundle_dir: str | Path | None, *, mask_control: bool = False) -> dict[int, int]:
     """Return {freq_id: word} of the bundle's fine_decision_v3 channels, the word N2 applies.
 

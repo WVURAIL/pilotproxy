@@ -227,6 +227,7 @@ the channels of the example above, with the control, channel 37, at its word 768
 - Calibration of the words on data.
 - Repeat the phase call when a transmitter setup changes. Channel 34 passes it by 0.1%
   (`s / (floor / 0.886) = 0.999`).
-- Pathfinder: no BAO forecast applies, so no tolerance and no fixed word. It keeps its commissioning bundle, and a
-  threshold sweep (kept and flagged fraction against the word, on the pilot channels and the control) characterizes
-  the detector on CHORD data.
+- Pathfinder: no BAO forecast applies, so no tolerance and no fixed word. Its words come from the night frames of
+  the channel-37 control in a detect-only record (`pathfinder-words`, `bind-pathfinder-words`; see
+  RUNNING_THE_DETECTOR.md), and a threshold sweep (kept and flagged fraction against the word, on the pilot channels
+  and the control) characterizes the detector on CHORD data.

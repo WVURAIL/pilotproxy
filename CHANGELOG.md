@@ -5,6 +5,11 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- `pilot-proxy pathfinder-words` and `bind-pathfinder-words` set the Pathfinder words from a detect-only record and bind them into a
+  fresh export (`pilot_proxy.pathfinder_words`; `pilot_proxy.sun` is back). They replace the scripts that made
+  `pathfinder-p1-sweep-75ba842d`, which they reproduce byte for byte. `run_files.pathfinder_pairs` is the reader of
+  `tools/sweep_dtv_words.py`.
+
 - `docs/evidence/core_timing_ab_laptop_2026-12-09` times kernel core 6.0.0 against 4.2.0 on the laptop RTX 5000
   Ada, idle, with the cores alternated frame by frame: the output is bit-identical, and 6.0.0's median time is 0.1 to
   1.0% lower in every form (one channel, 16 in sequence, 16 in one batch, 16 paced).

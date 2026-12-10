@@ -24,8 +24,9 @@ import sys
 import numpy as np
 
 from pilot_proxy.chime import raw_files
-from pilot_proxy.run_files import read_rows, v3_words, windows
-from pilot_proxy.word_sweep import (MISSING, NEVER, NOT_TESTED, frame_times, keep_words, kept_counts, utc_hours,
+from pilot_proxy.run_files import pathfinder_pairs as _pathfinder_pairs
+from pilot_proxy.run_files import v3_words
+from pilot_proxy.word_sweep import (MISSING, NEVER, NOT_TESTED, keep_words, kept_counts, utc_hours,
                                     word_grid)
 
 # freq_id: ATSC channel
@@ -34,34 +35,11 @@ CHIME_PILOTS = {raw_files.pilot_freq_id(c): c for c in (14, 21, 23, 25, 29, 37)}
 
 
 def pathfinder_pairs(dtv_dir, channels):
-    """Return {channel: (stat rows [N, 2], frame times ns [N])} from the dtv_stat files under dtv_dir.
-
-    A window read twice (a per-window and a combined file) is kept once; two different windows with one
-    fpga_seq_num stop the sweep, as in check_pathfinder_dtv_run.py.
-    """
-    import glob
-
-    found = {c: {} for c in channels}
-    for path in sorted(glob.glob(os.path.join(dtv_dir, "**", "dtv_stat.*.h5"), recursive=True)):
-        for spec in windows(path):
-            for channel in channels:
-                rows, attrs = read_rows(spec, channel)
-                if rows is None:
-                    continue
-                seq = int(attrs["fpga_seq_num"])
-                held = found[channel].get(seq)
-                if held is not None and not np.array_equal(held[0], rows):
-                    sys.exit(f"dtv_stat windows at fpga_seq_num {seq} differ (an F-engine resync?); "
-                             "sweep each acquisition with its own --dtv-dir")
-                start = attrs.get("fpga_seq_time_nsec")
-                times = frame_times(start, len(rows)) if start is not None else np.full(len(rows), -1, np.int64)
-                found[channel][seq] = (rows, times)
-    out = {}
-    for channel, held in found.items():
-        seqs = sorted(held)
-        out[channel] = ((np.concatenate([held[s][0] for s in seqs]), np.concatenate([held[s][1] for s in seqs]))
-                        if seqs else (np.zeros((0, 2), np.uint64), np.zeros(0, np.int64)))
-    return out
+    """Return {channel: (stat rows [N, 2], frame times ns [N])} from the dtv_stat files under dtv_dir."""
+    try:
+        return _pathfinder_pairs(dtv_dir, channels)
+    except ValueError as exc:
+        sys.exit(f"{exc}: sweep each acquisition with its own --dtv-dir")
 
 
 def chime_pairs(chime_dir, channels):

@@ -102,7 +102,7 @@ Check the bundle:
 pilot-proxy validate-runtime-weight-bundle --bundle-dir bound
 ```
 
-The validator also checks bundles qualified by calibration on data. The Pathfinder keeps such a bundle, which this tree cannot regenerate.
+The validator also checks the Pathfinder's bundles, whose words come from a detect-only record (see CHORD Pathfinder below).
 
 
 ## Step 4: Deploy and run
@@ -127,7 +127,20 @@ A new bundle runs detect-only first. The run checks the detector live: the bindi
 
 ### CHORD Pathfinder
 
-No forecast applies to the Pathfinder. Its channels have no fixed word, and it keeps its existing qualified bundle.
+No forecast applies to the Pathfinder, so its channels have no fixed word. Their words come from a detect-only record instead, with the rule of `pathfinder-run1-day1-ef14658c` and `pathfinder-p1-sweep-75ba842d`. The rule takes the 0.99 quantile (numpy, linear) of the channel-37 control's keep words `ceil(2^16 n_peak / d_rho)` over its tested night frames, pooled over the runs. Night means the Sun's geometric elevation is below 0 at DRAO, 49.3208 N, -119.6236 E. Each channel's word is that quantile times `mu0_c / mu0_37`, rounded up, with `mu0` the `null_power_ratio` of the export. The control's word is the quantile rounded up.
+
+```bash
+pilot-proxy export-runtime-weight-bundle \
+  --receiver-profile configs/receiver_profiles/chord_pathfinder_dtv_fengine.json \
+  --weight-coordinate-system post_nyquist_zone_normalization \
+  --physical-channel 18 --physical-channel 24 --physical-channel 29 --physical-channel 37 --output-dir exported
+pilot-proxy pathfinder-words --run run1=<dtv dir> --run run2=<dtv dir> --exported exported --output words.json
+pilot-proxy bind-pathfinder-words --exported exported --words words.json --report <report of the run check> \
+  --epoch "<label of the record>" --input-counts run1_inputs.npz run2_inputs.npz \
+  --purpose pathfinder-sweep --out-parent bundles [--reviewer "<name>"]
+```
+
+Each `--run` directory is one acquisition, or a folder of acquisitions (`acq_*`), each read on its own. `words.json` gives the words, the quantile of each run alone, and each channel's kept fraction at its word. `bind-pathfinder-words` writes `bundles/<purpose>-<first 8 hex of sha256(sha256sums.txt)>` with a `README.md`. Channels 18, 24 and 29 are `calibrated` and channel 37 is `control`. Every channel records the SHA-256 of the words, the report and the count files. `summed_inputs` is the median good-input count per frame of the `.npz` files of `tools/pathfinder_input_counts.py`, or a given `--summed-inputs N`. With `--reviewer`, channels 18, 24 and 29 carry `mask_qualification`, so `/dtv_mask_enabled` can switch on. Without it the bundle is detect-only. The bundle is then added to `config/chord/dtv_bundles/` by a Kotekan pull request.
 
 `config/chord/pathfinder.j2` runs the detector unless it is rendered with `dtv_enabled: false`. That leaves the detector, the DTV mask and the recording out, and n2k then reads the SK mask. On `develop` (kotekan#1919) the bundle path is fixed by the `set` line in `config/chord/dtv.j2`, the installed `pathfinder-commissioning-e2e90219`. A new bundle is named in that line by a Kotekan pull request. With kotekan#1924, `dtv_runtime_bundle_dir` is a render variable of `pathfinder.j2` with that path as its default. `config/chord/telescope.j2` reads `dtv_enabled` for both `pathfinder.j2` and `config/chord/recv.j2`. Render both with the same value.
 

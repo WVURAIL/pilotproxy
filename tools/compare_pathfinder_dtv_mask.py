@@ -54,24 +54,51 @@ def atsc_channel(freq_id):
     return 14 + int((mhz - 470.0) // 6.0) if 470.0 <= mhz < 614.0 else None
 
 
-def read_masks(dtv_dir, words=None):
-    """Return {freq_id: (block start sequences, mask)} from the dtv_mask files, per-window or combined, in time order.
+def _files(dtv_dir, product):
+    return sorted(glob.glob(os.path.join(dtv_dir, "**", f"dtv_{product}.*.h5"), recursive=True))
 
-    A freq_id in `words` (a fine_decision_v3 channel) is decided from its dtv_stat rows at its word instead.
+
+def masked_freq_ids(dtv_dir, words=None):
+    """Return (the freq_ids of the dtv_mask files, those masked at least once), reading one window at a time.
+
+    A freq_id in `words` is decided from dtv_stat, so its dtv_mask rows (which hold 0) are not looked at.
     """
     words = words or {}
+    present, masked = set(), set()
+    for path in _files(dtv_dir, "mask"):
+        for attrs, data in iter_windows(path):
+            coarse = [int(c) for c in attrs["coarse_freq"]]
+            present.update(coarse)
+            hit = np.any(data == 1, axis=0)
+            masked.update(f for f, h in zip(coarse, hit) if h and f not in words)
+    return present, masked
+
+
+def read_masks(dtv_dir, words=None, freq_ids=None):
+    """Return {freq_id: (block start sequences, mask)} from the dtv_mask files, per-window or combined, in time order.
+
+    A freq_id in `words` (a fine_decision_v3 channel) is decided from its dtv_stat rows at its word instead. With
+    `freq_ids`, only those are read; a run of a day holds about 15 GB of dtv_mask rows over all frequencies.
+    """
+    words = words or {}
+    wanted = None if freq_ids is None else {int(f) for f in freq_ids}
     parts = defaultdict(list)
     for product in ("mask", "stat") if words else ("mask",):
-        for path in sorted(glob.glob(os.path.join(dtv_dir, "**", f"dtv_{product}.*.h5"), recursive=True)):
+        for path in _files(dtv_dir, product):
             for attrs, data in iter_windows(path):
-                seqs = int(attrs["fpga_seq_num"]) + BLOCK_SAMPLES * np.arange(data.shape[0], dtype=np.int64)
+                seqs = None
                 for column, freq_id in enumerate(int(c) for c in attrs["coarse_freq"]):
-                    if (freq_id in words) != (product == "stat"):
+                    if (freq_id in words) != (product == "stat") or (wanted is not None and freq_id not in wanted):
                         continue
-                    rows = data[:, column]
-                    parts[freq_id].append((seqs, masks_from_stat(rows, words[freq_id]) if product == "stat" else rows))
+                    if seqs is None:
+                        seqs = int(attrs["fpga_seq_num"]) + BLOCK_SAMPLES * np.arange(data.shape[0], dtype=np.int64)
+                    # a copy, so the window's other channels are freed (a view keeps the whole window)
+                    rows = masks_from_stat(data[:, column], words[freq_id]) if product == "stat" else \
+                        data[:, column].copy()
+                    parts[freq_id].append((seqs, rows))
     masks = {}
-    for freq_id, chunks in parts.items():
+    for freq_id in list(parts):
+        chunks = parts.pop(freq_id)
         seqs = np.concatenate([c[0] for c in chunks])
         order = np.argsort(seqs, kind="stable")
         seqs, rows = seqs[order], np.concatenate([c[1] for c in chunks])[order]
@@ -253,12 +280,17 @@ def main():
         # without the bundle a v3 channel would be read from its dtv_mask rows, which hold 0
         raise SystemExit(f"{args.dtv_dir} holds dtv_stat files: pass --bundle-dir, or its v3 channels read as never masked")
     words = v3_words(args.bundle_dir, mask_control=args.mask_control)
-    masks = read_masks(args.dtv_dir, words)
-    if not masks:
+    freq_ids = args.freq_ids
+    if not freq_ids:
+        present, masked = masked_freq_ids(args.dtv_dir, words)
+        if not present:
+            raise SystemExit(f"no dtv_mask files in {args.dtv_dir}")
+        # the bundle's v3 channels are compared too, so one recorded without dtv_stat is reported, not left out
+        freq_ids = sorted(masked | (set(PILOTS) & present) | set(words))
+    # only the compared frequencies are kept
+    masks = read_masks(args.dtv_dir, words, freq_ids)
+    if not masks and not _files(args.dtv_dir, "mask"):
         raise SystemExit(f"no dtv_mask files in {args.dtv_dir}")
-    # the bundle's v3 channels are compared too, so one recorded without dtv_stat is reported, not left out
-    freq_ids = args.freq_ids or sorted({f for f, (_, m) in masks.items() if np.any(m == 1)}
-                                       | (set(PILOTS) & set(masks)) | set(words))
     vis = read_vis(args.vis_dir, freq_ids)
     reports = {}
     if args.output_dir:

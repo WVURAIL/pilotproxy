@@ -223,10 +223,9 @@ python tools/report_chime_fixed_words.py --chime-dir <copy of dtv_output_dir> \
   --archive <dissertation>/data/assembly/analytic/archive.json --output-dir c2
 ```
 
-`pilot_proxy.chime.baseband` reads CHIME baseband captures and cuts them into detector frames of 16384 samples at the `fpga_seq_num` of the recorded `dtv_stat` frames. It reads the raw files of Kotekan's `BasebandWriter` and the HDF5 archives of `baseband_archiver.py`. A bit-exact replay of these frames also needs facts that no source in this repository or Kotekan pins:
+`pilot_proxy.chime.baseband` reads CHIME baseband captures and cuts them into detector frames of 16384 samples. It reads the raw files of Kotekan's `BasebandWriter` and the HDF5 archives of `baseband_archiver.py`, and reads an archive's zero-filled samples as missing. A bit-exact replay of these frames against a recorded `dtv_stat` also needs facts that no source in this repository or Kotekan pins:
 
-- what the baseband receiver of the CHIME upgrade runs and writes, and whether its raw files are kept (`convert_baseband.py` deletes each raw file once archived);
-- the samples missing from an archive, which `baseband_archiver.py` fills with 0 and does not mark;
+- whether the raw files are kept (`convert_baseband.py` deletes each raw file once archived);
 - the map from the F-engine input order of a capture to the detector's stream order after the transpose, and the inputs that `bufferBadInputs` flagged in each frame, which the detector zeroes;
 - whether CHIME baseband works after the upgrade.
 
@@ -267,6 +266,20 @@ python tools/pathfinder_baseband_replay.py --dumps <copy of baseband_raw_<event_
 
 `docs/evidence/pathfinder_baseband_gpu_2026-12-09` runs the check on dumps and GPU `dtv_stat` from a Kotekan build.
 
+### Baseband detection on CHIME
+
+Nothing runs live on CHIME, so a CHIME baseband capture is checked offline only. `tools/chime_baseband_detect.py` runs each whole detector block of a capture through the stage's packing and the CPU reference, and decides its `[n_peak, d_rho]` at the channel's word in the bundle, as `DtvRfiMask` would (1 keeps, `d_rho = 0` gives no decision).
+
+```bash
+python tools/chime_baseband_detect.py --captures <baseband_raw_<event_id> or astro_<event_id>> \
+  --bundle-dir <kotekan>/config/chime/dtv_bundles/chime-fixed-word-5a180a8b --output report.json
+```
+
+- The CHIME upgrade sends baseband to the receiver on outrigger-buffer (`baseband_send`, port 11027, in `config/chime/chime_upgrade_2numa.j2`). The CHIME baseband receiver config (`config/chime_science_run_recv_baseband.yaml` of Kotekan master) writes `/data/baseband_raw/baseband_raw_<event_id>/baseband_<event_id>_<freq_id>.data`: slots of the 96-byte `BasebandMetadata` and 512 samples of 2048 inputs. `baseband_archiver.py` turns each into `<root>/<yyyy>/<mm>/<dd>/astro_<event_id>/baseband_<event_id>_<freq_id>.h5`. The tool reads either; `--slot-samples` changes the slot size of a raw file.
+- The bound freq_ids are 844, 736, 706, 675, 614 and 491 (channels 14, 21, 23, 25, 29, and 37, the control). Ten frames are 163,840 samples (0.42 s), 335 MB per frequency. A window that does not start on a block holds nine whole blocks.
+- Blocks start on multiples of 16384, where the DPDK alignment (3 x 16384) puts the frames the detector reads. `--grid-phase` moves them.
+- Every input is summed unless `--bad-inputs` lists inputs, in the capture's order, to zero. The words assume 2048 summed inputs.
+- The report lists each capture (frequency, first sample, problems) and each block: `n_peak`, `d_rho`, `ratio_q16 = 2^16 n_peak / d_rho`, the smallest word that keeps it, the channel's word and the decision, with the block's UTC time from `time0_ctime`. Blocks the capture cuts are listed as partial. The exit status is 0 when a block was evaluated and 2 when none was.
 
 ## Common failures
 

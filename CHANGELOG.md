@@ -5,6 +5,15 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- `tools/chime_baseband_detect.py` runs the detector offline on CHIME baseband captures: the raw files of
+  `BasebandWriter` (512-sample slots of 2048 inputs, as the CHIME baseband receiver writes them) or their
+  `baseband_archiver.py` archives. Each whole 16384-sample block from a multiple of 16384 goes through the stage's
+  packing and the CPU reference, and its `[n_peak, d_rho]` is decided at the channel's word. The report lists
+  each block's pair, keep word, decision and UTC time, and the blocks the capture cuts.
+  `pilot_proxy.chime.baseband` reads an archive's zero-filled samples as missing and returns each capture's
+  `time0_fpga`, `time0_ctime` and problems. `pathfinder_baseband.load_bundle` takes the namespace and window,
+  and `block_stat` takes the window and input count from the channel and the block.
+
 - `bind-pathfinder-words` writes the bundle directory with mode 0755. It kept the 0700 of its temporary directory.
 
 - `tools/check_pathfinder_dtv_run.py` takes the window times of the by-hour table from the `dtv_stat` files as

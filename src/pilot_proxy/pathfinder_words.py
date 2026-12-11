@@ -2,7 +2,7 @@
 """Pathfinder words from a detect-only record, and their binding into an exported bundle.
 
 No forecast applies to the Pathfinder, so it has no fixed word. Its words come from the channel-37 control, the rule of
-pathfinder-run1-day1-ef14658c, pathfinder-sweep-ce9872e3 and pathfinder-p1-sweep-75ba842d:
+pathfinder-run1-day1-ef14658c and pathfinder-p1-sweep-75ba842d:
 
 - each frame's statistic is its keep word ceil(2^16 n_peak / d_rho) (word_sweep.keep_words), over the tested
   frames only (not missing, not untested, d_rho > 0);

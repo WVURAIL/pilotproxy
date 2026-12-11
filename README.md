@@ -1,6 +1,6 @@
 # DTV mask relay
 
-Design and prototype of the relay that carries one keep bit per frame from the pipeline holding a DTV pilot to every pipeline holding bins of the same channel. The pilot node decides its pilot at the channel's fixed word and sends the bit straight to the sister pipelines, by UDP multicast. Each sister holds the frame in the queue before `N2Accumulate` until the bit arrives, and masks it otherwise. The relay is receiver masking and is not part of PilotProxy. When the X-engine team agrees to the design, the `dtvRelay` stage and the `N2Accumulate` input move to Kotekan.
+Design and prototype of the relay that carries one keep bit per frame from the pipeline holding a DTV pilot to every pipeline holding bins of the same channel. The pilot node decides its pilot at the channel's fixed word and sends the bit straight to the sister pipelines, by UDP multicast. Each sister holds the frame in the queue before `N2Accumulate` until the bit arrives, and masks it otherwise. The relay is receiver masking and is not part of PilotProxy. The Kotekan stages `DtvRelaySender` and `DtvRelayReceiver` (kotekan#2006) and the `N2Accumulate` gate input (kotekan#2008) implement it.
 
 | Path | Content |
 |---|---|

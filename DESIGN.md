@@ -31,8 +31,8 @@ A channel whose pilot bin is in `P` is masked outright. The detector does not ev
 
 | Component | Runs on | Job |
 |---|---|---|
-| `dtvRelay` stage | Each GPU pipeline | Decides and sends its pilots' bits, receives the others, and releases each frame of the correlation buffer to `N2Accumulate` with one code per bin |
-| `N2Accumulate` DTV input | Each pipeline | Zeroes a frame at a bin when the reject bit of its code is set |
+| `DtvRelaySender`, `DtvRelayReceiver` | Each GPU pipeline | Send its pilots' bits, receive the others, and release each frame of the correlation buffer to `N2Accumulate` with one code per bin |
+| `N2Accumulate` DTV gate input | Each pipeline | Skips a frame's even/odd pair at a bin when either gate byte is 0 |
 
 There is no broker. The switch replicates each multicast packet to the pipelines that joined its group.
 
@@ -147,10 +147,10 @@ The C benchmark puts the loopback transport at 6 us on the hot path and about 25
 1. Prototype the stage on one machine (`relay/`).
 2. Measure on the Pathfinder with the stage logging its release codes and `N2Accumulate` unchanged. This gives the lag, its spread and the skew between nodes. It needs multicast on the X-engine switch and about an hour of telescope time, and it changes no data.
 3. Mask on the Pathfinder with the new `N2Accumulate` input, for a short run.
-4. Port to the CHIME upgrade with the 4-slot queue. Under `CHIMEv1` a reject of either frame of an even and odd pair drops the pair, unless CHIME moves to `EvenOddPosDef`, which is the CHIME team's decision.
+4. Port to the CHIME upgrade with the 4-slot queue.
 
 
 ## Questions for the X-engine team
 
 - Does the X-engine switch carry IP multicast between GPU nodes, with IGMP snooping? If not, the fan-out list is the fallback.
-- Can `N2Accumulate` take an optional DTV input, with the zeroed samples counted in `n_dtv_fpga_ticks`?
+- Should the samples the DTV gate skips, and those masked under each relay code, be counted in the N2 metadata and vis files beside `n_rfi_fpga_ticks`?

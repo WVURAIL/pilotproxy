@@ -30,9 +30,9 @@ the whole allocation needs each decision relayed to the nodes that hold the othe
   Otherwise they are masked, and the code names the reason: a gap in the packets, a timeout, the end
   of the queue, a link that is down, or no decision from the detector. A frame once masked stays
   masked.
-- **Mask.** A reject removes every sample of every local bin of the channel for that frame, and a
-  keep leaves the existing RFI mask as it is. Channels outside the relayed set are untouched.
-  Masked frames that carry no DTV decision are counted apart from DTV.
+- **Mask.** A reject of either frame of an even/odd pair skips that pair at every local bin of the
+  channel, and a keep leaves the existing RFI mask as it is. Channels outside the relayed set are
+  untouched. Skipped samples are not counted as RFI, and the receiver counts releases by code.
 
 **Recommendation** (Section 4). Apply the mask at accumulation, option (B): a new DTV input to
 `N2Accumulate`, on both instruments, with the correlation buffer as the receiver's queue. On the
@@ -95,8 +95,8 @@ before deployment.
 - The options `dtv_gate` and `dtv_relay` of `config/chord/dtv.j2`, both false by default.
 
 **What does not exist.**
-- A count of the samples the DTV mask removed apart from other RFI in the N2 metadata and vis
-  files (Section 3.9). Only `n_rfi_fpga_ticks` of the combined mask is recorded.
+- A count in the N2 metadata and vis files of the samples the DTV gate skipped, or of those masked
+  under each relay code (Section 3.9). Both are in metrics only.
 - A metric for Pathfinder packet drops when the capture has no prefetched frame (a TODO at
   `lib/dpdk/crs16BoardCaptureWorker.hpp:406` on `develop`).
 - A masked deployment. The detector has run with the mask and recording switched on one Pathfinder
@@ -398,67 +398,41 @@ value above, bit 7 is the reject bit, and bits 4 to 6 are 0 (`analysis/records.p
 
 ### 3.9 What "mask" means, and where it is counted
 
-For a local bin `f` of channel `c` in frame `s` with code `DTV`, every sample of `f` in that
-frame is removed: 8192 on the Pathfinder, 16384 on the CHIME upgrade. The visibility and the valid
-count then carry nothing from that frame at `f`. A keep leaves the existing RFI mask unchanged. The
-mask covers every local bin of `c` on every node. A `NOT_RELAYED` bin is bit-identical to a run
-without the relay. A frame masked under any other relay code is removed in the same way, but it is
-not a DTV detection: its samples are counted under its code.
+For a local bin `f` of channel `c`, a gate byte of 0 for either frame of an even/odd pair skips
+that pair at `f` (`N2Accumulate`, `in_dtv_gate_buf`): it adds nothing to the visibilities, the
+variance or the valid count, in either variance mode. A keep leaves the existing RFI mask unchanged.
+The mask covers every local bin of `c` on every node. A `NOT_RELAYED` bin is bit-identical to a run
+without the relay. A frame masked under any other relay code is skipped in the same way.
 
-- **Under (B),** `N2Accumulate` zeroes that frame's visibility and counts at `f` before
-  accumulating. Under `variance_mode: EvenOddPosDef` (the Pathfinder, `chord_pathfinder.j2:1497`,
-  and PR 1677) this gives it exactly what a frame fully masked at the correlator would give, by
-  construction: the accumulator already lets a frame with zero valid samples contribute nothing to
-  the mean or to the variance pairs (`N2Accumulate.cpp:696-698`), and its partner still adds its
-  mean.
-- **Under `variance_mode: CHIMEv1`** (the CHIME upgrade N2 config, `chime_upgrade_n2.j2:1062`) it
-  does not. That mode accumulates `|C_odd - C_even|^2` on the raw sums (`N2Accumulate.cpp:997-1001`)
-  and subtracts a bias `|V|^2 * sum (n_odd - n_even)^2` at output (`N2Accumulate.cpp:1251-1262`).
-  Zeroing one frame of a pair puts the other frame's whole sum, signal included, into the variance,
-  and the bias subtraction removes that signal only on average, so the weight comes out noisy and
-  often negative. Simulated at the upgrade's geometry (autocorrelation, 238 frames of 16384 samples;
-  `output/kotekan-1676-review-2026-09-25/check_halfpair_weight_sim.log`): one half-masked pair in
-  the accumulation gives a median weight 0.65 of the true weight with 18% of weights negative; five
-  give 0.29 and 34%; twenty give 0.12 and 41%. `EvenOddPosDef` stays at a median of 1.00 to 1.01
-  with none negative in every case.
+The whole pair is skipped, not one frame, because of `variance_mode: CHIMEv1` (the CHIME upgrade N2
+config, `chime_upgrade_n2.j2:1062`). That mode accumulates `|C_odd - C_even|^2` on the raw sums
+(`N2Accumulate.cpp:997-1001`) and subtracts a bias `|V|^2 * sum (n_odd - n_even)^2` at output
+(`N2Accumulate.cpp:1251-1262`). Zeroing one frame of a pair puts the other frame's whole sum, signal
+included, into the variance, and the bias subtraction removes that signal only on average, so the
+weight comes out noisy and often negative. Simulated at the upgrade's geometry (autocorrelation, 238
+frames of 16384 samples; `output/kotekan-1676-review-2026-09-25/check_halfpair_weight_sim.log`): one
+half-masked pair in the accumulation gives a median weight 0.65 of the true weight with 18% of
+weights negative; five give 0.29 and 34%; twenty give 0.12 and 41%. `EvenOddPosDef` stays at a
+median of 1.00 to 1.01 with none negative in every case. The second-stage frame mask skips pairs the
+same way. Under (A), a `DtvRfiMask` clear of one frame would feed the CHIMEv1 variance the same
+half-masked pair.
 
-  **Rule.** Under `CHIMEv1`, a DTV reject of either frame of an even/odd pair drops the whole pair
-  at `f`, as the second-stage frame mask already does (`N2Accumulate.cpp:679-683`), and books both
-  frames' valid samples to `n_dtv_fpga_ticks`, not to RFI. The other route is to move the CHIME
-  upgrade to `EvenOddPosDef`, which is the CHIME team's call; until then the pair drop is the
-  contract. Under (A) the same holds: a `DtvRfiMask` clear of one frame feeds the CHIMEv1 variance
-  the same half-masked pair, so (A) on CHIME needs the pair drop too.
-- **Under (A),** `DtvRfiMask` clears every time bit of `f` in the correlator's RFI mask for that
-  frame.
-
-**Accounting.** Both options must give the same counts, as follows.
-- **RFI counts stay SK-only.** `n_rfi_fpga_ticks` keeps counting the SK mask only. Under (A) this
-  means `RfiMaskSum` must read the SK mask, not the combined one, on both instruments. The only
-  config that wires (A) today does the opposite: with `dtv_apply_mask` set, `RfiMaskSum` reads
-  `host_dtv_RFImask_buffer` (`n2k_chord.j2:4,144-147`), so DTV-cleared samples would enter
-  `_n_rfi_samples_in_vis` as RFI (`N2Accumulate.cpp:686`). The CHIME `RfiMaskSum` is at
-  `chime_upgrade_n2.j2:1022-1025`. Under (B), `RfiMaskSum` is untouched.
-- **Two new counters per frequency.** `n_dtv_fpga_ticks` counts `DTV` rejects, and the samples
-  masked under every other relay code are counted by code. Each adds the samples the frame would
-  otherwise have contributed at `f`, that is, its valid count before the DTV step. Under (B) that count is at hand: it is the
-  counts frame, read before zeroing. Under (A) the counts correlator has already seen the combined
-  mask, so the adapter would have to count what it clears per (frame, `f`) and pass that count on.
-- **`n_rfi_only_fpga_ticks`** is derived today as `ticks - valid - pl`
-  (`N2Accumulate.cpp:1159-1160`). Unchanged, it would absorb every DTV and relay-masked sample under
-  either option, so it must subtract both new counters.
-- **Where the counts land.** The counters are carried as follows, and each step belongs to its
-  owner:
-  - per frequency in the N2 frame metadata, beside `n_rfi_fpga_ticks` and `n_pl_fpga_ticks`
-    (`lib/utils/N2FrameView.hpp:79-85`);
-  - through `N2Metadata`'s serialized format across `bufferSend` (`lib/metadata/N2Metadata.cpp:22-35,
-    64-69`), a format change that both ends must take together;
-  - into the vis files that `hdf5N2Write` writes on the recv node, beside `rfi_fpga_count`
-    (`lib/stages/hdf5N2Write.cpp:563-585`).
-
-  Metrics alone do not meet the contract. A data product that cannot tell a relay-masked frame from
-  a DTV mask breaks "never counted as a detector mask" at the boundary where it matters. The
-  recv-node writer and the archive belong to other teams, so the names and layout are theirs, but
-  the counts must reach the file.
+**Accounting.**
+- **RFI counts stay SK-only.** `RfiMaskSum` is untouched. The samples a gate skip removes are left
+  out of `n_rfi_only_fpga_ticks` (`N2Accumulate.cpp:1401-1402`). A pair the RFI frame mask also
+  skips counts as RFI. Packet loss stays in `n_pl_fpga_ticks`.
+- **What is recorded.** Per frequency, the share of ticks the gate skipped, in the metric
+  `kotekan_N2accumulate_frac_flagged_fpga_ticks_dtv`, and the share of skipped frames in
+  `kotekan_N2accumulate_skipped_frames{reason="dtv"}`. The N2 metadata and the vis files carry
+  `n_dtv_mask_enabled_fpga_ticks`, the ticks with the mask switched on. The receiver counts releases
+  by code and channel (Section 3.5).
+- **What is not recorded.** The gate byte does not tell a `DTV` reject from another relay code, so
+  `N2Accumulate` cannot count them apart, and the skipped count is not in the N2 metadata or the vis
+  files. A data product therefore cannot tell a relay-masked frame from a DTV mask; only the
+  receiver's metrics can. Carrying the counts into the files means a field per frequency in the N2
+  frame metadata (`lib/utils/N2FrameView.hpp`), in `N2Metadata`'s serialized format across
+  `bufferSend` (both ends change together), and in the vis files of `hdf5N2Write` on the recv node.
+  The recv-node writer and the archive belong to other teams, so the names and layout are theirs.
 - **Under (B), `/dtv_mask_enabled` is the on switch.** `DtvRfiMask` is wired in gate mode: it
   writes its decision to the local gate and leaves the RFI mask unchanged, so the correlators read
   the SK mask (`rfi_RFImask`) and the pilot bin is masked once, at accumulation, and not booked as

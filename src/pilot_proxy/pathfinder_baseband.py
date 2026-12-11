@@ -54,7 +54,12 @@ from pilot_proxy.capture_reference import (
     expected_matched_filter_row_projections,
 )
 from pilot_proxy.chime.baseband import METADATA
-from pilot_proxy.fine_decision import FINE_DECISION_VERSION, MISSING_ROW, fine_stat_v3
+from pilot_proxy.fine_decision import (
+    FINE_DECISION_VERSION,
+    MISSING_ROW,
+    fine_stat_v3,
+    v3_word,
+)
 from pilot_proxy.fxfft import fine_power_fx
 
 NUM_DISHES = 64
@@ -162,27 +167,30 @@ def dump_files(paths: Iterable[str | Path], freq_ids: Iterable[int] | None = Non
 
 @dataclass(frozen=True)
 class Channel:
-    """A bound channel of a runtime bundle: its word's weights and the time reversal of its windows."""
+    """A bound channel of a runtime bundle: its weights, the time reversal of its windows and its word."""
 
     freq_id: int
     physical_channel: int
     weights: bytes
     time_reverse: bool
+    word_q16: int
 
 
-def load_bundle(bundle_dir: str | Path) -> dict[int, Channel]:
+def load_bundle(bundle_dir: str | Path, namespace: str = "chord_freq_id",
+                window_samples: int = WINDOW_SAMPLES) -> dict[int, Channel]:
     """Return {freq_id: Channel} of the bundle's channels the stage binds (calibrated, or the control).
 
-    The bundle must be fine_decision_v3 in the chord_freq_id namespace with 64-sample windows, and weights.bin must
-    have the digest pilot_profiles.json states, as the stage checks at load.
+    The bundle must be fine_decision_v3 in the given receiver_channel_id_namespace with windows of window_samples
+    (chord_freq_id and 64 for the Pathfinder, chime_freq_id and 128 for CHIME), and weights.bin must have the
+    digest pilot_profiles.json states, as the stage checks at load.
     """
     bundle_dir = Path(bundle_dir)
     profiles = json.loads((bundle_dir / "pilot_profiles.json").read_text())
     weights = (bundle_dir / "weights.bin").read_bytes()
     if profiles.get("weights_sha256") != hashlib.sha256(weights).hexdigest():
         raise ValueError(f"{bundle_dir}: weights.bin does not have the weights_sha256 of pilot_profiles.json")
-    if profiles.get("receiver_channel_id_namespace") != "chord_freq_id":
-        raise ValueError(f"{bundle_dir}: not a chord_freq_id bundle")
+    if profiles.get("receiver_channel_id_namespace") != namespace:
+        raise ValueError(f"{bundle_dir}: not a {namespace} bundle")
     reverse = profiles["input_preprocessing"]["time_reverse_detector_windows_before_kernel"]
     if not isinstance(reverse, bool):
         raise ValueError(f"{bundle_dir}: time_reverse_detector_windows_before_kernel is not a boolean")
@@ -194,33 +202,38 @@ def load_bundle(bundle_dir: str | Path) -> dict[int, Channel]:
         if calibration.get("decision_version") != FINE_DECISION_VERSION:
             raise ValueError(f"{bundle_dir}: channel {row['physical_channel']} is not {FINE_DECISION_VERSION}")
         offset, nbytes = int(row["weight_bank_offset_bytes"]), int(row["weight_bank_nbytes"])
-        if nbytes != 3 * WINDOW_SAMPLES or offset + nbytes > len(weights):
-            raise ValueError(f"{bundle_dir}: channel {row['physical_channel']} has no 3 x 64-sample weights")
+        if nbytes != 3 * window_samples or offset + nbytes > len(weights):
+            raise ValueError(f"{bundle_dir}: channel {row['physical_channel']} has no 3 x {window_samples}-sample "
+                             "weights")
         freq_id = int(row["receiver_channel_id"])
-        channels[freq_id] = Channel(freq_id, int(row["physical_channel"]), weights[offset:offset + nbytes], reverse)
+        channels[freq_id] = Channel(freq_id, int(row["physical_channel"]), weights[offset:offset + nbytes], reverse,
+                                    v3_word(calibration))
     return channels
 
 
 def block_stat(block: np.ndarray, channel: Channel, good: np.ndarray | None = None) -> tuple[int, int]:
-    """Return the [n_peak, d_rho] the stage computes for one block [8192, 128] of stored bytes.
+    """Return the [n_peak, d_rho] the stage computes for one block [128 * K, E] of stored bytes.
 
-    good is the bad feed mask of the block, [128] with 0 for an input the stage packs as zero, or None when the
-    stage sums every input.
+    K is the channel's window (64 on the Pathfinder, 128 on CHIME) and E the inputs (128 or 2048). good is the bad
+    feed mask of the block, [E] with 0 for an input the stage packs as zero, or None when the stage sums every input.
     """
     block = np.asarray(block, np.uint8)
-    if block.shape != (BLOCK_SAMPLES, NUM_ELEMENTS):
-        raise ValueError(f"a block is [{BLOCK_SAMPLES}, {NUM_ELEMENTS}] bytes, not {list(block.shape)}")
+    window = len(channel.weights) // 3
+    samples = 128 * window
+    if block.ndim != 2 or block.shape[0] != samples or block.shape[1] % 2:
+        raise ValueError(f"a block is [{samples}, 2 x dishes] bytes, not {list(block.shape)}")
+    elements = block.shape[1]
     if good is not None:
         good = np.asarray(good).reshape(-1)
-        if good.shape != (NUM_ELEMENTS,):
-            raise ValueError(f"the mask has {good.size} inputs, not {NUM_ELEMENTS}")
+        if good.shape != (elements,):
+            raise ValueError(f"the mask has {good.size} inputs, not {elements}")
         block = np.where(good != 0, block, np.uint8(ZERO_SAMPLE))
-    geometry = CaptureGeometry(num_times=BLOCK_SAMPLES, k=WINDOW_SAMPLES, frequency_ids=(channel.freq_id,),
-                               num_dishes=NUM_DISHES)
+    geometry = CaptureGeometry(num_times=samples, k=window, frequency_ids=(channel.freq_id,),
+                               num_dishes=elements // 2)
     real, imag = detector_rows_from_voltage(np.ascontiguousarray(block).reshape(-1), 0, channel.time_reverse,
                                             geometry=geometry)
     projections = expected_matched_filter_row_projections(real, imag, channel.weights)
-    stat = fine_stat_v3(fine_power_fx(projections, num_streams=NUM_ELEMENTS))
+    stat = fine_stat_v3(fine_power_fx(projections, num_streams=elements))
     return stat.n_peak, stat.d_rho
 
 

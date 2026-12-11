@@ -23,6 +23,8 @@ Run each command with --help. Store new outputs separately from existing data.
   report_chime_fixed_words.py (CHIME: kept fraction and cost of each bound word per night, and the control's
   flagged fraction at each word beside its model noise flag rate). The CHIME raw files are read by
   pilot_proxy.chime.raw_files, and baseband captures cut into detector frames by pilot_proxy.chime.baseband.
+  chime_baseband_detect.py (CHIME: each whole detector block of a baseband capture, raw or archived, through
+  the stage's packing and the CPU reference, decided at the bundle's fixed words; offline, nothing to compare).
 - Detector validation, further: prepare_fine_validation_cache.py (phase-preserving fixtures through the reference
   PFB), supplement_fine_campaign_plan.py (a sealed campaign plan for a supplementary channel),
   report_fine_null_validation.py (independent H0 outcomes), report_fine_sensitivity.py (frozen H1 cohorts),

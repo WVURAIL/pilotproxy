@@ -2,8 +2,9 @@
 
 basebandReadout (chime/upgrade lib/stages/basebandReadout.cpp extract_data) cuts a frequency's window into slots of
 512 samples x 2048 inputs from the window start, each with a BasebandMetadata: time0_fpga the first sample,
-time0_ctime its time, frame_fpga_seq the slot's first sample, valid_to its samples and reserved -1. It does not
-clear a slot past valid_to. BasebandWriter writes each slot to <root>/baseband_raw_<event>/baseband_<event>_<freq_id>
+time0_ctime its time, frame_fpga_seq the slot's first sample, valid_to its samples and reserved -1. It clears the
+last slot past valid_to with 0; write_raw leaves STALE there instead, so a reader that takes those bytes is caught.
+BasebandWriter writes each slot to <root>/baseband_raw_<event>/baseband_<event>_<freq_id>
 .data as the 96-byte BasebandMetadataFormat and the slot's bytes. baseband_archiver.py writes the samples of a raw
 file to the dataset baseband [time, input] of <root>/<yyyy>/<mm>/<dd>/astro_<event>/baseband_<event>_<freq_id>.h5
 with the attributes below, and fills the samples the raw file misses with 0.

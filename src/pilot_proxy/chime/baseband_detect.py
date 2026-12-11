@@ -3,8 +3,8 @@
 Nothing runs live on CHIME, so there is no recorded dtv_stat to compare with. Each whole detector block of a capture
 goes through the stage's packing and the CPU reference of the statistic (pathfinder_baseband.block_stat, the path
 that matched Kotekan's GPU detector bit for bit on the Pathfinder), and the pair [n_peak, d_rho] is decided at the
-channel's word as DtvRfiMask decides it (fine_keep_v3): kept when n_peak * 2**16 <= word * d_rho, and no decision
-when d_rho is 0, which DtvRfiMask rejects.
+channel's word with DtvRfiMask's comparison (fine_keep_v3): kept when n_peak * 2**16 <= word * d_rho. A block with
+d_rho = 0 has no decision. It is listed as no_decision and not counted as flagged; DtvRfiMask rejects it.
 
 Facts of the CHIME detector, from WVURAIL/kotekan chime-upgrade-dtv-v3 (kotekan#2012) and chime/upgrade:
 
@@ -16,7 +16,10 @@ Facts of the CHIME detector, from WVURAIL/kotekan chime-upgrade-dtv-v3 (kotekan#
 - Blocks start on multiples of 16384: iceBoardHandler starts every stream on a multiple of its alignment,
   3 * samples_per_data_set (chime_upgrade_2numa.j2), and the detector takes one block per 16384-sample frame.
 - The detector zeroes the inputs bufferBadInputs flags. A capture has no record of them, so every input is summed
-  unless a list of bad inputs, in the capture's input order, is given. The words assume 2048 summed inputs.
+  unless a list of bad inputs is given. Without one, the capture's problems say that the live decisions can differ.
+  The list is in the capture's input order, the order of the F-engine stream. Kotekan's bad_inputs list
+  (chime_upgrade_2numa.j2) is in cylinder order and is not this list; the mapping between the two is not pinned
+  here. The words assume 2048 summed inputs.
 """
 from __future__ import annotations
 
@@ -27,6 +30,9 @@ import numpy as np
 from pilot_proxy.chime.baseband import FRAME_SAMPLES, SAMPLE_SECONDS, freq_mhz
 from pilot_proxy.fine_decision import MULTIPLIER_ONE, fine_keep_v3, fine_keep_word_v3
 from pilot_proxy.pathfinder_baseband import ZERO_SAMPLE, Channel, block_stat
+
+ALL_INPUTS_SUMMED = ("every input is summed; the live detector zeroes the inputs bufferBadInputs flags, so its "
+                     "decisions can differ")
 
 
 def _utc(ctime: float) -> str | None:
@@ -68,6 +74,8 @@ def detect(capture: dict, channels: dict[int, Channel], bad_inputs=(), grid_phas
         summary["problems"].append("not a bound channel of the bundle")
         return summary, []
     good = good_inputs(bad_inputs, samples.shape[1])
+    if good is None:
+        summary["problems"].append(ALL_INPUTS_SUMMED)
     blocks = []
     first = start - (start - grid_phase) % FRAME_SAMPLES
     for seq in range(first, stop, FRAME_SAMPLES):

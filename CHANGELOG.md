@@ -5,6 +5,20 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- `tools/chime_baseband_detect.py`, after a review of the reader against Kotekan's sources:
+  - a capture run without `--bad-inputs` says in its problems that every input is summed and that the live
+    detector, which zeroes the inputs `bufferBadInputs` flags, can decide otherwise. The list is in the capture's
+    (F-engine) input order; Kotekan's `bad_inputs` list is in cylinder order;
+  - a capture that is there as a raw file and as an archive is read once, from the raw file
+    (`chime.baseband.prefer_raw`). Its blocks were counted twice;
+  - a raw file of several slots that do not fit `--slot-samples` is refused. Two 256-sample slots read as one
+    slot and "a file still being written";
+  - the problem line of an archive's zero-filled samples says that the archiver also cuts as many from the end;
+  - a file named on its own that is not `baseband_<event>_<freq_id>.data` or `.h5` is an error (it was passed
+    over), and a file that cannot be read is listed with the error while the others are run (it stopped the run).
+  `pathfinder_baseband.block_stat` takes the expected input count, and `replay` gives 128: a Pathfinder block of
+  another count is refused again. The tests read the 96-byte header from a file built with literal offsets.
+
 - `tools/chime_baseband_detect.py` runs the detector offline on CHIME baseband captures: the raw files of
   `BasebandWriter` (512-sample slots of 2048 inputs, as the CHIME baseband receiver writes them) or their
   `baseband_archiver.py` archives. Each whole 16384-sample block from a multiple of 16384 goes through the stage's

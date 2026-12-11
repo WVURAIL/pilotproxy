@@ -10,7 +10,13 @@ slots of 512 samples x 2048 inputs) or its baseband_archiver archive (baseband_<
 statistic, and its [n_peak, d_rho] is decided at the channel's word (1 keeps). Blocks the capture cuts are listed
 as partial. pilot_proxy.chime.baseband_detect gives the sources of each fact.
 
-Every input is summed unless --bad-inputs lists inputs (in the capture's input order) to zero.
+Without --bad-inputs every input is summed, and each capture's problems say that the live detector, which zeroes
+the inputs bufferBadInputs flags, can decide otherwise. --bad-inputs lists the inputs to zero in the capture's input
+order (the F-engine stream). Kotekan's bad_inputs config list is in cylinder order: do not paste it here.
+
+A capture that is there as a raw file and as an archive is read once, from the raw file, or from the archive when
+the raw file cannot be read. A file that cannot be read is listed with the error and the others are run. Prefer the
+raw files: the archive of a raw file with lost slots is also short at its end.
 
 Exit status: 0 when at least one block was evaluated, 2 when none was.
 """
@@ -18,7 +24,7 @@ import argparse
 import json
 import sys
 
-from pilot_proxy.chime.baseband import SLOT_SAMPLES, capture_files, read_capture
+from pilot_proxy.chime.baseband import FILE_NAME, SLOT_SAMPLES, capture_files, freq_mhz, prefer_raw, read_capture
 from pilot_proxy.chime.baseband_detect import detect, summarize
 from pilot_proxy.pathfinder_baseband import load_bundle
 
@@ -29,7 +35,10 @@ def parse_args(argv=None):
     parser.add_argument("--bundle-dir", required=True, help="the CHIME runtime bundle (chime_freq_id, 128-sample "
                                                             "windows)")
     parser.add_argument("--freq-ids", help="comma-separated freq_ids to run (default: the bundle's channels)")
-    parser.add_argument("--bad-inputs", help="comma-separated inputs, in the capture's order, the detector zeroes")
+    parser.add_argument("--bad-inputs",
+                        help="comma-separated inputs the detector zeroes, in the capture's input order (the F-engine "
+                             "stream); Kotekan's bad_inputs config list is in cylinder order and cannot be pasted "
+                             "here")
     parser.add_argument("--grid-phase", type=int, default=0,
                         help="blocks start at fpga_seq_num = this modulo 16384 (default 0)")
     parser.add_argument("--slot-samples", type=int, default=SLOT_SAMPLES,
@@ -46,13 +55,24 @@ def main(argv=None):
     args = parse_args(argv)
     channels = load_bundle(args.bundle_dir, namespace="chime_freq_id", window_samples=128)
     freq_ids = _ints(args.freq_ids) or sorted(channels)
-    paths = capture_files(args.captures, freq_ids)
+    try:
+        paths, archives = prefer_raw(capture_files(args.captures, freq_ids))
+    except ValueError as error:
+        sys.exit(str(error))
     if not paths:
         sys.exit(f"no capture file of freq_ids {freq_ids} in {args.captures}")
     captures, blocks = [], []
-    for path in paths:
-        summary, rows = detect(read_capture(path, args.slot_samples), channels, _ints(args.bad_inputs),
-                               args.grid_phase)
+    while paths:
+        path = paths.pop(0)
+        try:
+            capture = read_capture(path, args.slot_samples)
+        except (OSError, KeyError, ValueError) as error:
+            summary, rows = not_read(path, error), []
+            paths = archives.pop(path, []) + paths           # the archive of a raw file that cannot be read
+        else:
+            summary, rows = detect(capture, channels, _ints(args.bad_inputs), args.grid_phase)
+        summary["problems"] += [f"{archive} is the archive of this capture and was not read"
+                                for archive in archives.get(path, [])]
         captures.append(summary)
         blocks.extend(rows)
     report = dict(summary=summarize(blocks), captures=captures, blocks=blocks,
@@ -66,11 +86,22 @@ def main(argv=None):
     return 0 if report["summary"]["blocks_evaluated"] else 2
 
 
+def not_read(path, error):
+    """Return the summary of a capture file that could not be read, with the event and frequency of its name."""
+    match = FILE_NAME.match(path.name)
+    return dict(file=str(path), event_id=int(match["event"]), freq_id=int(match["freq"]),
+                freq_mhz=freq_mhz(match["freq"]), read=False, problems=[f"not read: {error}"])
+
+
 def print_report(report):
     for capture in report["captures"]:
-        print(f"{capture['file']}: event {capture['event_id']} freq_id {capture['freq_id']} "
-              f"({capture['freq_mhz']:.4f} MHz, ch{capture['channel']}, word {capture['word_q16']}), samples "
-              f"[{capture['start_seq']}, {capture['stop_seq']}), first sample {capture['time0_utc']}")
+        if capture.get("read") is False:
+            print(f"{capture['file']}: event {capture['event_id']} freq_id {capture['freq_id']} "
+                  f"({capture['freq_mhz']:.4f} MHz)")
+        else:
+            print(f"{capture['file']}: event {capture['event_id']} freq_id {capture['freq_id']} "
+                  f"({capture['freq_mhz']:.4f} MHz, ch{capture['channel']}, word {capture['word_q16']}), samples "
+                  f"[{capture['start_seq']}, {capture['stop_seq']}), first sample {capture['time0_utc']}")
         for problem in capture["problems"]:
             print(f"  {problem}")
     print(f"{'freq_id':>7} {'ch':>3} {'fpga_seq_num':>14} {'utc':<32} {'n_peak':>20} {'d_rho':>20} "

@@ -15,7 +15,9 @@ A capture is one frequency of one baseband event. Two capture layouts are pinned
   dataset baseband [time, input] uint8 from attribute time0_fpga_count, one file per event and freq_id,
   <root>/<yyyy>/<mm>/<dd>/astro_<event>/baseband_<event>_<freq_id>.h5. The archiver fills samples missing from
   the raw file with 0 and does not mark them. 0x00 is -8 - 8i, which no input carries on every input at once in
-  real data, so a time sample that is 0x00 on every input is read as missing.
+  real data, so a time sample that is 0x00 on every input is read as missing. The archiver also cuts the dataset to
+  the number of samples it read, so the archive of a raw file with lost slots is short by as many samples at its
+  end, which the raw file holds.
 
 Each byte is one complex sample in offset binary, real in the high nibble (int4x2_swapped_withoffset). Kotekan's
 zeroSamples writes 0x88 (0 + 0i) over the samples of lost packets before basebandReadout and the detector read
@@ -61,6 +63,9 @@ def read_raw(path: str | Path, num_elements: int = NUM_ELEMENTS, slot_samples: i
     A capture holds freq_id, event_id, start_seq, samples [T, E] uint8, present [T], time0_fpga, time0_ctime and
     problems. Samples between the slots, or past a slot's valid_to, are not present. Every slot must carry the same
     event, frequency and input count. Bytes after the last whole slot are listed in problems.
+
+    basebandReadout fills every slot of a capture but the last, so a file of several slots with no full one, or
+    with a slot that does not parse, was not written with slot_samples and is refused.
     """
     size = Path(path).stat().st_size
     record = np.dtype([("meta", METADATA), ("data", "u1", (slot_samples, num_elements))])
@@ -71,13 +76,16 @@ def read_raw(path: str | Path, num_elements: int = NUM_ELEMENTS, slot_samples: i
     if not slots.size:
         raise ValueError(f"{path}: no complete slot of {slot_samples} samples x {num_elements} inputs")
     meta = slots["meta"]
+    hint = f"are its slots {slot_samples} samples (--slot-samples)?"
     for field, value in (("event_id", meta["event_id"][0]), ("freq_id", meta["freq_id"][0]),
                          ("num_elements", num_elements)):
         if (meta[field] != value).any():
-            raise ValueError(f"{path}: slots differ in {field}, or it is not {value}")
+            raise ValueError(f"{path}: slots differ in {field}, or it is not {value}; {hint}")
     valid = meta["valid_to"]
     if ((valid < 0) | (valid > slot_samples)).any():
-        raise ValueError(f"{path}: valid_to outside [0, {slot_samples}]")
+        raise ValueError(f"{path}: valid_to outside [0, {slot_samples}]; {hint}")
+    if (len(slots) > 1 or size % record.itemsize) and not (valid == slot_samples).any():
+        raise ValueError(f"{path}: more than one slot and none holds {slot_samples} samples; {hint}")
     start = int(meta["frame_fpga_seq"].min())
     stop = int((meta["frame_fpga_seq"] + valid).max())
     samples = np.zeros((stop - start, num_elements), np.uint8)
@@ -105,7 +113,9 @@ def read_archive(path: str | Path) -> dict:
         samples = data[()]
         attrs = handle.attrs
         present = samples.any(axis=1)
-        problems = [] if present.all() else [f"{int((~present).sum())} samples filled with 0 by the archiver"]
+        problems = [] if present.all() else [
+            f"{int((~present).sum())} samples filled with 0 by the archiver, which also cuts at least as many from "
+            "the end of the capture"]
         return _capture(attrs["freq_id"], attrs["event_id"], int(attrs["time0_fpga_count"]), samples, present,
                         int(attrs["time0_fpga_count"]), attrs.get("time0_ctime", np.nan), problems)
 
@@ -125,7 +135,10 @@ def read_capture(path: str | Path, slot_samples: int = SLOT_SAMPLES) -> dict:
 
 
 def capture_files(paths: Iterable[str | Path], freq_ids: Iterable[int] | None = None) -> list[Path]:
-    """Return the capture files baseband_<event>_<freq_id>.data or .h5 among paths (files, directories or globs)."""
+    """Return the capture files baseband_<event>_<freq_id>.data or .h5 among paths (files, directories or globs).
+
+    Other files of a directory or a glob are passed over. A path that names one file must have a capture's name.
+    """
     wanted = None if freq_ids is None else {int(f) for f in freq_ids}
     found = set()
     for spec in paths:
@@ -134,11 +147,34 @@ def capture_files(paths: Iterable[str | Path], freq_ids: Iterable[int] | None = 
             candidates = glob.glob(str(Path(spec) / "**" / "baseband_*"), recursive=True)
         else:
             candidates = glob.glob(spec) or [spec]
+            if candidates == [spec] and not FILE_NAME.match(Path(spec).name):
+                raise ValueError(f"{spec}: not named baseband_<event>_<freq_id>.data or .h5")
         for name in candidates:
             match = FILE_NAME.match(Path(name).name)
             if match and (wanted is None or int(match["freq"]) in wanted):
                 found.add(Path(name))
     return sorted(found)
+
+
+def prefer_raw(paths: Iterable[str | Path]) -> tuple[list[Path], dict[Path, list[Path]]]:
+    """Return paths without the archives of a capture that is also there as a raw file, and {raw file: archives}.
+
+    A raw file holds every sample its archive holds, so the capture is read once, from the raw file.
+    """
+    paths = [Path(p) for p in paths]
+    raw = {}
+    for path in paths:
+        match = FILE_NAME.match(path.name)
+        if match and match["kind"] == "data":
+            raw.setdefault((match["event"], match["freq"]), path)
+    kept, skipped = [], {}
+    for path in paths:
+        match = FILE_NAME.match(path.name)
+        if match and match["kind"] == "h5" and (match["event"], match["freq"]) in raw:
+            skipped.setdefault(raw[match["event"], match["freq"]], []).append(path)
+        else:
+            kept.append(path)
+    return kept, skipped
 
 
 def cut_frames(capture: dict, frame_seqs, frame_samples: int = FRAME_SAMPLES) -> tuple[np.ndarray, np.ndarray]:

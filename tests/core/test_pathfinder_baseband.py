@@ -24,6 +24,7 @@ from pilot_proxy.pathfinder_baseband import (
     BLOCK_SAMPLES,
     NUM_ELEMENTS,
     SLOT_BYTES,
+    block_stat,
     constant_mask,
     live_rows,
     load_bundle,
@@ -179,6 +180,20 @@ def test_blocks_outside_the_record_are_not_compared(tmp_path, voltages, clean_pa
     status = {(b["event_id"], b["fpga_seq_num"]): b["status"] for b in report["blocks"]}
     assert status == {(8, block_seq(6)): "matched", (8, block_seq(7)): "not_evaluated_live",
                       (9, block_seq(-1)): "no_live_row", (9, block_seq(0)): "missing_live_block"}
+
+
+def test_a_block_of_another_input_count_is_refused(tmp_path, voltages, clean_pairs):
+    channels = load_bundle(BUNDLE)
+    live = live_rows([write_live(tmp_path / "dtv", clean_pairs)], FREQS)
+    dump = read_dump(write_dump(tmp_path, 8, 2531, block_seq(3), voltages[1, :, 0]))
+    assert [b["status"] for b in replay([dump], channels, live, constant_mask())["blocks"]] == ["matched"]
+    dump.samples = dump.samples[:, :126]
+    with pytest.raises(ValueError, match="128 inputs, not 126"):
+        replay([dump], channels, live, lambda freq_id, seq: np.ones(126, np.int8))
+    block = np.full((BLOCK_SAMPLES, 126), 0x89, np.uint8)
+    with pytest.raises(ValueError, match="128 inputs, not 126"):
+        block_stat(block, channels[2531], elements=NUM_ELEMENTS)
+    assert block_stat(block, channels[2531])[1] == 0              # the CHIME path gives no count
 
 
 def test_off_by_one_alignment_is_caught(tmp_path, voltages, clean_pairs):

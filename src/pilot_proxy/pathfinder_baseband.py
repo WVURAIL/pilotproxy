@@ -211,17 +211,21 @@ def load_bundle(bundle_dir: str | Path, namespace: str = "chord_freq_id",
     return channels
 
 
-def block_stat(block: np.ndarray, channel: Channel, good: np.ndarray | None = None) -> tuple[int, int]:
+def block_stat(block: np.ndarray, channel: Channel, good: np.ndarray | None = None,
+               elements: int | None = None) -> tuple[int, int]:
     """Return the [n_peak, d_rho] the stage computes for one block [128 * K, E] of stored bytes.
 
     K is the channel's window (64 on the Pathfinder, 128 on CHIME) and E the inputs (128 or 2048). good is the bad
     feed mask of the block, [E] with 0 for an input the stage packs as zero, or None when the stage sums every input.
+    With elements, a block of another input count is refused.
     """
     block = np.asarray(block, np.uint8)
     window = len(channel.weights) // 3
     samples = 128 * window
     if block.ndim != 2 or block.shape[0] != samples or block.shape[1] % 2:
         raise ValueError(f"a block is [{samples}, 2 x dishes] bytes, not {list(block.shape)}")
+    if elements is not None and block.shape[1] != elements:
+        raise ValueError(f"a block has {elements} inputs, not {block.shape[1]}")
     elements = block.shape[1]
     if good is not None:
         good = np.asarray(good).reshape(-1)
@@ -356,7 +360,7 @@ def replay(dumps: list[Dump], channels: dict[int, Channel], live: dict[int, dict
                 if good is None:
                     entry["status"] = "no_mask"
                 else:
-                    offline = block_stat(dump.samples[at:at + BLOCK_SAMPLES], channel, good)
+                    offline = block_stat(dump.samples[at:at + BLOCK_SAMPLES], channel, good, NUM_ELEMENTS)
                     entry["offline"] = list(offline)
                     entry["good_inputs"] = int(np.count_nonzero(good))
                     entry["status"] = "matched" if offline == pair else "mismatched"

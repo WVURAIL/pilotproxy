@@ -268,17 +268,19 @@ python tools/pathfinder_baseband_replay.py --dumps <copy of baseband_raw_<event_
 
 ### Baseband detection on CHIME
 
-Nothing runs live on CHIME, so a CHIME baseband capture is checked offline only. `tools/chime_baseband_detect.py` runs each whole detector block of a capture through the stage's packing and the CPU reference, and decides its `[n_peak, d_rho]` at the channel's word in the bundle, as `DtvRfiMask` would (1 keeps, `d_rho = 0` gives no decision).
+Nothing runs live on CHIME, so a CHIME baseband capture is checked offline only. `tools/chime_baseband_detect.py` runs each whole detector block of a capture through the stage's packing and the CPU reference, and decides its `[n_peak, d_rho]` at the channel's word in the bundle with `DtvRfiMask`'s comparison (1 keeps). A block with `d_rho = 0` is listed as no decision and not counted as flagged; `DtvRfiMask` rejects it.
 
 ```bash
 python tools/chime_baseband_detect.py --captures <baseband_raw_<event_id> or astro_<event_id>> \
   --bundle-dir <kotekan>/config/chime/dtv_bundles/chime-fixed-word-5a180a8b --output report.json
 ```
 
-- The CHIME upgrade sends baseband to the receiver on outrigger-buffer (`baseband_send`, port 11027, in `config/chime/chime_upgrade_2numa.j2`). The CHIME baseband receiver config (`config/chime_science_run_recv_baseband.yaml` of Kotekan master) writes `/data/baseband_raw/baseband_raw_<event_id>/baseband_<event_id>_<freq_id>.data`: slots of the 96-byte `BasebandMetadata` and 512 samples of 2048 inputs. `baseband_archiver.py` turns each into `<root>/<yyyy>/<mm>/<dd>/astro_<event_id>/baseband_<event_id>_<freq_id>.h5`. The tool reads either; `--slot-samples` changes the slot size of a raw file.
+- The CHIME upgrade sends baseband to the receiver on outrigger-buffer (`baseband_send`, port 11027, in `config/chime/chime_upgrade_2numa.j2`). The CHIME baseband receiver config (`config/chime_science_run_recv_baseband.yaml` of Kotekan master) writes `/data/baseband_raw/baseband_raw_<event_id>/baseband_<event_id>_<freq_id>.data`: slots of the 96-byte `BasebandMetadata` and 512 samples of 2048 inputs. `baseband_archiver.py` turns each into `<root>/<yyyy>/<mm>/<dd>/astro_<event_id>/baseband_<event_id>_<freq_id>.h5`. The tool reads either; `--slot-samples` changes the slot size of a raw file, and a file whose slots do not fit it is refused.
+- Prefer the raw files. The archiver fills a lost slot with 0 (read here as missing) and also cuts as many samples from the end of the archive. A capture that is there as a raw file and as an archive is read once, from the raw file, and its problems name the archive; the archive is read when the raw file cannot be.
+- A file named on its own must be `baseband_<event_id>_<freq_id>.data` or `.h5`; other files of a directory or a glob are passed over. A file that cannot be read is listed with the error in its problems, and the others are run.
 - The bound freq_ids are 844, 736, 706, 675, 614 and 491 (channels 14, 21, 23, 25, 29, and 37, the control). Ten frames are 163,840 samples (0.42 s), 335 MB per frequency. A window that does not start on a block holds nine whole blocks.
 - Blocks start on multiples of 16384, where the DPDK alignment (3 x 16384) puts the frames the detector reads. `--grid-phase` moves them.
-- Every input is summed unless `--bad-inputs` lists inputs, in the capture's order, to zero. The words assume 2048 summed inputs.
+- Without `--bad-inputs` every input is summed, and each capture's problems say so: the live detector zeroes the inputs `bufferBadInputs` flags, so its decisions can differ. `--bad-inputs` lists the inputs to zero in the capture's input order, the order of the F-engine stream. Kotekan's `bad_inputs` config list is in cylinder order and cannot be pasted here; the mapping between the two orders is not pinned and waits for the first real capture. The words assume 2048 summed inputs.
 - The report lists each capture (frequency, first sample, problems) and each block: `n_peak`, `d_rho`, `ratio_q16 = 2^16 n_peak / d_rho`, the smallest word that keeps it, the channel's word and the decision, with the block's UTC time from `time0_ctime`. Blocks the capture cuts are listed as partial. The exit status is 0 when a block was evaluated and 2 when none was.
 
 ## Common failures

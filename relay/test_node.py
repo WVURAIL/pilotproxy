@@ -123,6 +123,13 @@ def test_permanent_list_masks_a_listed_pilot_s_channel():
                 assert code == msg.NOT_RELAYED
 
 
+def test_unicast_port_is_bound_once():
+    first = nd.receive_socket(35650)
+    with pytest.raises(OSError):
+        nd.receive_socket(35650)
+    first.close()
+
+
 def test_receive_sockets_split_the_groups():
     if not MULTICAST:
         pytest.skip("no loopback multicast")

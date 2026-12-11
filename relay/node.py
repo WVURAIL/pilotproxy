@@ -35,9 +35,10 @@ def receive_sockets(port: int, groups: Sequence[str] = (), interface: str = LOOP
 def receive_socket(port: int, groups: Sequence[str] = (), interface: str = LOOPBACK, bind: str = "0.0.0.0"):
     """A socket that receives the multicast groups given on the port, or unicast when there are none."""
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 20)
     if groups:
+        # a unicast port is bound once: a second receiver on it would take part of the packets
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         s.setsockopt(socket.IPPROTO_IP, IP_MULTICAST_ALL, 0)
         s.bind((bind, port))
         for g in groups:

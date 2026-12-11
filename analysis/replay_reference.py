@@ -7,13 +7,15 @@
 
 layout.json maps each replay pipeline's name to its coarse_freq list. The recorded pairs drive the pilots: each
 frame, a pipeline holding a pilot bin writes its local gate byte (0 where the pair at the word rejects the frame,
-1 elsewhere) and publishes the frame's decision with the one before it, as relay/node.py does. Every pipeline
+1 elsewhere) and publishes the frame's decision with the one before it, as relay/node.py does. Its own receiver
+takes the same decision (DtvRelayReceiver's local feed from stat_buf), not the gate byte. Every pipeline
 runs relay/receiver.py on a simulated clock: frame i is written at i T_f and its packets arrive 5 ms later,
 unless the case drops or delays them. The receiver's queue has the depth C of the replay's correlation buffer
 (--depth; default 4 on CHIME and 24 on the Pathfinder), which decides the frames a lost or late packet costs.
 The gate byte of a bin is the local byte, cleared when the receiver rejects the bin (DtvRelayReceiver::emit). A
-frame with no recorded pair for a pilot gets no packet. With --sister-freq-ids (relay_sister_freq_ids), only
-those bins wait for the relay, and every other bin keeps its local byte.
+frame with no recorded pair for a pilot gets no packet, and its own receiver masks it (gap). With
+--sister-freq-ids (relay_sister_freq_ids), only those bins wait for the relay, and every other bin keeps its
+local byte.
 
 The cases are the offline rehearsal's faults that fix the outcome of every frame (relay/rehearsal.py):
   clean        no fault
@@ -114,7 +116,7 @@ def simulate(instrument: int, freqs: list[int], roles: msg.Roles, seqs: np.ndarr
         gate[i] &= (row & msg.REJECT_BIT) == 0
     rx.on_release = release
     local = set(rx.local)
-    # channel -> local index; its decision is the local gate byte
+    # channel -> local index; its own receiver takes the decision the packet carries
     bound = {c: i for c, i in msg.bound_pilots(roles, freqs).items() if c in local}
     remote = {c: roles.pilots[c] for c in local if c not in bound}
     queue: list = []
@@ -132,7 +134,7 @@ def simulate(instrument: int, freqs: list[int], roles: msg.Roles, seqs: np.ndarr
         deliver_until(t)
         rx.write(s, t)
         for c, col in bound.items():
-            rx.local_feed(msg.Packet(instrument, c, EPOCH, s, HASH, msg.KEEP if gate[i, col] else msg.FLAG), t)
+            rx.local_feed(msg.Packet(instrument, c, EPOCH, s, HASH, int(dec[freqs[col]][i])), t)
         if i in dropped:
             continue
         for c, k in remote.items():

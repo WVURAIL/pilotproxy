@@ -471,7 +471,8 @@ def test_counters_by_reason():
     assert rx.r.by_channel[(29, msg.TIMEOUT)] == 1
 
 
-@pytest.mark.parametrize("change, rule", [(dict(spare=0), "spare"), (dict(spare=4), "spare"), (dict(k=1), "K >= 2"),
+@pytest.mark.parametrize("change, rule", [(dict(spare=0), "spare"), (dict(spare=2), "spare <= C - 3"),
+                                          (dict(c=3), "spare <= C - 3"), (dict(k=1), "K >= 2"),
                                           (dict(timeout=-1), "timeout"), (dict(ahead=-1), "F >= 0")])
 def test_parameters_are_checked(change, rule):
     with pytest.raises(ValueError, match=rule):

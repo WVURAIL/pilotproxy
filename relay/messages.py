@@ -62,7 +62,7 @@ PARAM_HELP = dict(c="C, queue slots between the GPU and N2Accumulate", spare="sl
 def check_params(p: Params) -> Params:
     """Refuse parameters that break a constraint, and name every one they break."""
     broken = [rule for rule, ok in (
-        ("1 <= spare < C", 1 <= p.spare < p.c),
+        ("1 <= spare <= C - 3", 1 <= p.spare <= p.c - 3),  # C - spare - 1 >= 2: a frame can wait past its write
         ("timeout >= 0", p.timeout >= 0),
         ("K >= 2", p.k >= 2),
         ("F >= 0", p.ahead >= 0),

@@ -210,8 +210,8 @@ release (3.5).
 - **Bundle hash.** The first 8 bytes, read big-endian, of SHA-256 over `pilot_profiles.json`
   followed by `weights.bin`, exactly as installed in the runtime bundle directory the detector
   reads (`dtv_chord.j2:56-57`). Every node receives the expected value as a deployment input
-  (`relay_bundle_hash`), whether or not it runs a detector. A pilot node hashes its own bundle at
-  startup and does not send if the result differs. Every packet carries the hash, and a receiver
+  (`relay_bundle_hash`), whether or not it runs a detector. Every relay stage hashes its installed
+  bundle at startup and stops if the result differs. Every packet carries the hash, and a receiver
   refuses a packet with another one. The hash covers the fixed words, so every node agrees on the
   word that made each bit.
 - **No publisher identity.** A packet names no node and no session. The epoch and the bundle hash
@@ -447,7 +447,7 @@ half-masked pair.
 | parameter | meaning | constraint | recommended |
 |---|---|---|---|
 | `C` | slots of the queue: the correlation buffer and every `N2Accumulate` input | the configured depth | 4 on the CHIME upgrade (`gpu_buffer_depth`); 24 on the Pathfinder |
-| spare | slots the GPU needs free for its next write | `1 ≤ spare < C` | 1 |
+| spare | slots the GPU needs free for its next write | `1 ≤ spare ≤ C - 3` | 1 |
 | timeout | frame periods after a write before an undecided frame is masked | `timeout ≥ 0`; 0 is off | 2 |
 | `K` | consecutive writes with no packet before link-down | `K ≥ 2`, so that two lost packets never start it | 3 |
 | `F` | frames past the newest written frame a packet may name | `F ≥ 0` | 2 |
@@ -467,7 +467,9 @@ applies the acceptance rules itself (Section 3.4).
   relayed channels, so the stage opens one socket per 20 groups, or the hosts raise the limit.
 - **Unicast fan-out list.** Where the switch carries no multicast, the pilot node sends each packet
   to every node that holds bins of the channel, taken from the frequency map. The receiver is the
-  same. The pilot's sends grow with the number of siblings: 15 per packet on the Pathfinder.
+  same. The pilot's sends grow with the number of siblings: 15 per packet on the Pathfinder. A
+  unicast port is bound by one receiver only, since two would each get part of the packets; a
+  second receiver on the port stops.
 
 Neither choice has a single point of failure beyond the switch itself. Where losses call for it, the
 pilot node can send each packet twice, on two paths; receivers use the first decision for each frame.

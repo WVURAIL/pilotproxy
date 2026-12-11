@@ -110,7 +110,7 @@ An optional list of bins (`relay_sister_freq_ids` in Kotekan, `sister_freq_ids` 
 | `F`, frames ahead | 2 | Covers a sister whose clock lags its pilot by up to 2 frames |
 | link-down alarm | 1 s | |
 
-`Params` in `relay/messages.py` holds these values, and `check_params` refuses a set that breaks `1 ≤ spare < C`, `K ≥ 2`, `timeout ≥ 0` or `F ≥ 0`. A timeout of 0 turns it off and leaves the end-of-queue rule.
+`Params` in `relay/messages.py` holds these values, and `check_params` refuses a set that breaks `1 ≤ spare ≤ C − 3`, `K ≥ 2`, `timeout ≥ 0` or `F ≥ 0`. With a larger `spare` the end of the queue forces every frame out at its own write, and every relayed frame is masked. A timeout of 0 turns it off and leaves the end-of-queue rule.
 
 
 ## What the design leaves out

@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
-import json
 import struct
 from fractions import Fraction
 from functools import lru_cache
@@ -23,7 +22,6 @@ PACKET_SIZE = PACKET.size  # 32 B
 
 # a decision, two bits per frame in the packet
 NONE, NO_DECISION, FLAG, KEEP = 0, 1, 2, 3  # NONE claims nothing; NO_DECISION: the detector did not test the frame
-DECISION_NAMES = {NONE: "none", NO_DECISION: "no-decision", FLAG: "flag", KEEP: "keep"}
 
 # release codes written per (frame, bin): bits 0 to 3 the code, bit 7 the reject bit
 NOT_RELAYED, KEPT, DTV, UNDECIDED, GAP, TIMEOUT, QUEUE_END, LINK_DOWN, EPOCH, OFF, MASKED = range(1, 12)
@@ -177,11 +175,6 @@ def bundle_roles(pilot_profiles: dict, permanent: frozenset[int] = frozenset(),
             raise ValueError(f"channel {c} word must be in [1, 2**64 - 1]")
         words[c] = word
     return Roles(words, frozenset(masked), pilots)
-
-
-def read_bundle_roles(path: str, permanent: frozenset[int] = frozenset(), mask_control: bool = False) -> Roles:
-    with open(path) as f:
-        return bundle_roles(json.load(f), permanent, mask_control)
 
 
 def bundle_hash(profiles_path: str, weights_path: str) -> int:

@@ -247,6 +247,26 @@ def test_preflight_checks_the_deployment(tmp_path, capsys):
     assert "outside 14 to 37" in capsys.readouterr().err
 
 
+def test_preflight_fails_a_bundle_that_relays_no_channel(tmp_path, capsys):
+    """Nothing to check is not a pass: a bundle with no profile, one whose pilots are all in P, and the
+    frequency lists given as the bundle."""
+    bundle, lists = tmp_path / "pilot_profiles.json", tmp_path / "f.json"
+    lists.write_text(json.dumps({"cx01/gpu0": [2531, 2715, 2869], "cx01/gpu1": [2048]}))
+    bundle.write_text(json.dumps(dict(profiles=[])))
+    assert preflight.main([str(bundle), str(lists)]) == 1
+    assert "the bundle relays no channel" in capsys.readouterr().out
+    bundle.write_text(json.dumps(BUNDLE))
+    assert preflight.main([str(bundle), str(lists)]) == 0
+    assert preflight.main([str(bundle), str(lists), "--permanent", "2531", "2715", "2869"]) == 1
+    assert "the bundle relays no channel" in capsys.readouterr().out
+    assert preflight.main([str(lists), str(lists)]) == 2  # the frequency lists as the bundle
+    assert "not a pilot_profiles.json" in capsys.readouterr().err
+    lists.write_text(json.dumps([[2531, 2715, 2869], [2048]]))
+    assert preflight.main([str(lists), str(lists)]) == 2  # a list of lists
+    assert preflight.main([str(bundle), str(bundle)]) == 2  # the bundle as the frequency lists
+    assert capsys.readouterr().out == ""
+
+
 @pytest.mark.parametrize("profiles, reason", [
     (BUNDLE["profiles"] + [profile(29, 2870, power_limit_multiplier_q16=1 << 16)], "twice"),
     (BUNDLE["profiles"] + [profile(30, PILOT_BINS[29], power_limit_multiplier_q16=1 << 16)], "twice"),

@@ -39,10 +39,10 @@ the whole allocation needs each decision relayed to the nodes that hold the othe
 CHIME upgrade that queue is `gpu_buffer_depth` = 4 frames, kept as it is, and a frame waits one
 frame period for its bit. Carry the packets by UDP multicast, one group per channel, with no broker.
 
-**Status.** The relay is implemented in Kotekan on the WVURAIL branch `dtv-sender`:
+**Status.** The relay is implemented in Kotekan on the branch `pilotproxy-fixed-word` (kotekan#1995):
 `DtvRelaySender` sends the keep bits of a node's pilots, and `DtvRelayReceiver` writes the gate
-that `N2Accumulate` reads (Section 4.2). `config/chord/dtv.j2` wires both under `dtv_gate` and
-`dtv_relay`, which default to false. `relay/` is the Python model of the protocol. The detector
+that `N2Accumulate` reads (Section 4.2). `config/chord/dtv.j2` and `config/chime/dtv.j2` wire both
+under `dtv_gate` and `dtv_relay`, which default to false. `relay/` is the Python model of the protocol. The detector
 runs in every Pathfinder X-engine node; without `dtv_relay` only the pilot bin is masked. Under fine
 decision v3 the detector makes no decision itself and publishes the statistic that the pilot node
 decides (Section 1). It runs detect only on the CHIME upgrade. Its first Pathfinder run was in
@@ -70,21 +70,21 @@ before deployment.
   read, and clears every time bit of a rejected or invalid *local* frequency.
 - A per-frame validity output, `dtv_fine_support` = `(rank_valid, n_bulk)`, with `(-1, -1)` for
   an unevaluated frame, under fine decisions v1 and v2.
-- Under fine decision v3 (kotekan#1924, open on 2026-11-21), the statistic `dtv_stat`, uint64
+- Under fine decision v3 (kotekan#1924, merged 2026-11-23), the statistic `dtv_stat`, uint64
   `[1, F, 2]`, one row `[n_peak, d_rho]` per local frequency and frame, with `(0, 2^64 - 1)` for a
   row the detector did not test. The detector then makes no decision: it leaves `dtv_mask` at 0
   and `dtv_fine_support` at `(-1, -1)`, and each consumer applies its own word with
   `pilotproxy_v3_keep` (PilotProxy `cuda/pilotproxy_decision.h`). `dtv_stat` is the relay's only
   input (Section 3.2), and its untested row gives no decision.
-- The binding a pilot node needs: the `coarse_freq` attribute of the `dtv_fine_powers` product names
-  the bound channel of each row, and the startup log names each bound pilot.
+- The binding a pilot node needs: the `coarse_freq` attribute of the `dtv_stat` product names
+  the frequency of each row, and the startup log names each bound pilot.
 - A REST switch, `/dtv_mask_enabled`, applied from a given time, and `frac_dtv_mask_enabled` in
   the visibility files, the share of each frame with the mask on.
 - The recv node writes the detector products, one file per NUMA half and window of about 43 s.
 - A detector for the CHIME upgrade geometry (`config/chime/dtv.j2`, 16384 samples, K = 128),
   detect only, with no visibility or weight consumer.
 
-**What exists** on the WVURAIL/kotekan branch `dtv-sender`:
+**What exists** on the kotekan branch `pilotproxy-fixed-word` (kotekan#1995):
 - `DtvRfiMask` in gate mode (`out_dtv_gate_buf`): it writes its decision as the `dtv_gate` frame,
   one uint8 per (sub-integration, local bin), 1 to keep and 0 to skip, and leaves the RFI mask
   unchanged.
@@ -92,7 +92,8 @@ before deployment.
   frame's gate byte is 0.
 - `DtvRelaySender` and `DtvRelayReceiver`, the relay of this guide. The receiver sits between
   `DtvRfiMask` and `N2Accumulate` and clears the gate byte of every bin it rejects.
-- The options `dtv_gate` and `dtv_relay` of `config/chord/dtv.j2`, both false by default.
+- The options `dtv_gate` and `dtv_relay` of `config/chord/dtv.j2` and `config/chime/dtv.j2`, both
+  false by default.
 
 **What does not exist.**
 - A count in the N2 metadata and vis files of the samples the DTV gate skipped, or of those masked
@@ -251,8 +252,9 @@ published, versioned schema per instrument that every node uses.
 
 A decision is two bits: 0 none (the packet claims nothing for that frame), 1 no decision (the
 detector did not test the frame, or `d_rho = 0`), 2 flag, 3 keep. A pilot node's first packet after
-it starts carries none for `s - N_f`. A pilot node that skips a frame sends no decision for it, so
-its siblings mask it at once.
+it starts carries none for `s - N_f`. A pilot node that skips a frame sends no packet for it, and its
+next packet carries none for it: its siblings mask the frame `GAP` when that packet arrives, or earlier
+by the timeout or the end of the queue.
 
 ### 3.3 Clocks
 
@@ -336,8 +338,9 @@ A frame waits for its bit until the timeout, 2 frame periods after its write, or
 queue, whichever comes first. On the CHIME upgrade (`C = 4`) the end of the queue comes first, one
 frame period after the write, so the timeout never acts while the GPU writes. On the Pathfinder
 (`C = 24`) the timeout acts. This wait never stalls the correlator, and the lag from a write to its
-bit, 5 ms median and 8 ms at p99.9 on loopback (P3 dry run, 2026-12-09), is well inside one frame. A masked frame without a DTV decision is never counted as a detector mask. Its samples are
-counted under its own code, apart from both RFI and DTV (Section 3.9).
+bit, 5 ms median and 8 ms at p99.9 on loopback (P3 dry run, 2026-12-09), is well inside one frame.
+The receiver counts a frame masked without a DTV decision under its own code, never as `DTV`
+(Section 3.5). `N2Accumulate` does not tell its samples from those of a DTV mask (Section 3.9).
 
 The thesis's single-node rule ("everything for frame n is done before frame n+1 is ready",
 ch10:331) still binds the pilot's detector: it decides frame `n` before frame `n+1` is ready, so its
@@ -394,7 +397,7 @@ value above, bit 7 is the reject bit, and bits 4 to 6 are 0 (`analysis/records.p
 | host wall-clock step | no effect: the timeout uses the monotonic clock |
 | F-engine resync | cluster-wide. Every node restarts and reads the new epoch. Packets of the old epoch are refused, and the queued frames leave masked `EPOCH` |
 | receiver stage fails | stop the pipeline with an error, never stall it. `N2Accumulate` waits on each input with no timeout (`N2Accumulate.cpp:370-421`), so a watchdog must stop the pipeline if a frame has not left the queue within `C` frames of its write |
-| metadata mismatch into the consumer | fatal, as today (`N2Accumulate.cpp:435-536`). The stage copies the frame's metadata from the correlation buffer, so this is a receiver bug |
+| metadata mismatch into the consumer | fatal, as today (`N2Accumulate.cpp:435-536`). The stage copies the frame's metadata from the local gate frame, so this is a receiver bug |
 
 ### 3.9 What "mask" means, and where it is counted
 
@@ -483,7 +486,7 @@ relay's DTV input is the first cross-host input, though its writer is local.
 ### 4.2 Where the mask is applied
 
 Both options act before visibility accumulation and give the same sums and counts if built as in
-Section 3.9. (B) is implemented on the Kotekan branch `dtv-sender`; (A) is not.
+Section 3.9. (B) is implemented on the Kotekan branch `pilotproxy-fixed-word` (kotekan#1995); (A) is not.
 
 **(B) Accumulation: recommended.** The design fixes the following.
 - **Input.** The input `in_dtv_gate_buf` of `N2Accumulate`, consumed 1:1 with the correlation
@@ -654,7 +657,8 @@ Run a clean pass, then repeat with each of these:
 3. **Packets reordered.** Adjacent packets swapped: with a 2-frame wait, outputs identical to the
    clean pass; with a one-frame wait, each frame whose packet comes after the next write masked.
 4. **A duplicate, a wrong epoch, a wrong bundle hash, an `s` off a frame boundary, and an `s` beyond
-   `F`.** No change to the output, one refusal each.
+   `F`.** No change to the output. The duplicate is accepted and changes nothing; each of the
+   others is refused once.
 5. **The pilot silenced.** Link-down after `K` frames on every sibling, an alarm after 1 s, and
    frames waiting again on the first packet after the silence.
 6. **The pilot lagging.** By 1 frame: every frame kept as decided. By more than the timeout: every
@@ -678,7 +682,8 @@ Run a clean pass, then repeat with each of these:
 **Pass:**
 - visibilities and counts are bit-identical to the offline reference;
 - `n_rfi_fpga_ticks` equals a run without the relay;
-- the DTV and relay-code counters in the N2 frames and in the vis file equal the reference;
+- the DTV-skipped ticks of every N2 sample equal the reference (`analysis.replay_reference --n2`;
+  the N2 files carry no count by relay code, Section 3.9);
 - no frame is kept without its keep bit, and no masked frame without a DTV decision is counted as DTV;
 - `N2Accumulate` never stops with a fatal error except in case 12.
 
@@ -696,5 +701,4 @@ engineering run, as in the thesis acceptance table (`tab:deployment:acceptance`,
     `TIMEOUT`, `QUEUE_END` and `LINK_DOWN` together stay at or below `1e-5` of frames per relayed
     channel, with no run of more than 2 consecutive frames.
 
-**CHIME upgrade.** A separate replay and soak on the upgrade configuration, once the detector
-exists for its geometry, with the 4-slot queue.
+**CHIME upgrade.** A separate replay and soak on the upgrade configuration, with the 4-slot queue.

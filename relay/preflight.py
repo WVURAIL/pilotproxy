@@ -12,6 +12,8 @@ maps each pipeline's name to its list. The check names:
 - with --bundle-hash, the deployment's relay_bundle_hash when it differs from the hash of pilot_profiles.json
   and the weights.bin beside it (guide Section 3.1);
 - each constraint that the receiver parameters break (guide Section 3.10).
+A bundle that relays no channel fails: there is nothing to check. A file with no list of profiles (the frequency
+lists given as the bundle) is not a bundle.
 The exit status is 1 when a check fails, and 2 when the inputs cannot be read or the bundle is refused.
 """
 from __future__ import annotations
@@ -43,17 +45,23 @@ def main(argv=None) -> int:
     msg.add_param_arguments(parser)
     args = parser.parse_args(argv)
     try:
-        roles = msg.read_bundle_roles(args.bundle, frozenset(args.permanent), args.mask_control)
+        with open(args.bundle) as f:
+            bundle = json.load(f)
+        if not isinstance(bundle, dict) or not isinstance(bundle.get("profiles"), list):
+            raise ValueError(f"{args.bundle} has no list of profiles: it is not a pilot_profiles.json")
+        roles = msg.bundle_roles(bundle, frozenset(args.permanent), args.mask_control)
         with open(args.frequency_lists) as f:
             lists = json.load(f)
         lists = list(lists.values()) if isinstance(lists, dict) else lists
         missing, shared = msg.unpiloted(roles, lists), msg.shared_pilots(roles, lists)
         weights = os.path.join(os.path.dirname(args.bundle), "weights.bin")
         installed = None if args.bundle_hash is None else msg.bundle_hash(args.bundle, weights)
-    except (OSError, ValueError, KeyError) as exc:  # json.JSONDecodeError is a ValueError
+    except (OSError, ValueError, KeyError, TypeError) as exc:  # json.JSONDecodeError is a ValueError
         print(f"preflight: {exc}", file=sys.stderr)
         return 2
-    failed = bool(missing or shared)
+    failed = bool(missing or shared or not roles.words)
+    if not roles.words:
+        print("the bundle relays no channel")
     for c in missing:
         print(f"channel {c}: pilot coarse_freq {roles.pilots[c]} is on no node")
     for c, n in shared.items():

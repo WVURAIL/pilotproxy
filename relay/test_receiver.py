@@ -45,7 +45,8 @@ class Rx:
         self.r.write(i * N_F, i * T if t is None else t)
 
     def packet(self, i, this, prev=N, t=None, c=29, **kw):
-        p = msg.Packet(msg.PATHFINDER, c, kw.get("epoch", EPOCH), i * N_F, kw.get("hash", HASH), this, prev)
+        p = msg.Packet(kw.get("instrument", msg.PATHFINDER), c, kw.get("epoch", EPOCH), i * N_F,
+                       kw.get("hash", HASH), this, prev)
         return self.r.packet(msg.encode(p), (i + 0.1) * T if t is None else t)
 
     def poll(self, t):
@@ -298,9 +299,11 @@ def test_operator_switch_masks_or_passes_every_relayed_bin():
 
 
 @pytest.mark.parametrize("change, reason", [(dict(epoch=EPOCH + 1), "epoch"), (dict(hash=HASH ^ 1), "hash"),
+                                            (dict(instrument=msg.CHIME_UPGRADE), "epoch"),
                                             (dict(c=24), "channel"), (dict(i=3), "ahead"),
                                             (dict(i=10**6), "ahead")])
 def test_acceptance_refuses_and_changes_nothing(change, reason):
+    """A packet of the other instrument is refused with the epoch's reason, as in Kotekan's receiver."""
     rx = Rx(timeout=10, k=10)
     rx.write(0)
     i = change.pop("i", 0)

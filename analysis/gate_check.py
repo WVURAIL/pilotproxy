@@ -16,11 +16,17 @@ posted mask switches; see mask_onoff and records.py):
 Bins that switch state inside, or that the pairs do not cover, are left out and counted. The pairs start at
 --pair-origin, the fpga_start_tick of the run's first N2 bin (default: the earliest bin in the files).
 With --metrics: skipped_frames{reason="dtv"} and frac_flagged_fpga_ticks_dtv stay 0 on every other bin, and
-dtv_gate_correlation_buffer_full_total stays 0. A metrics check with no sample is skipped and reported.
+dtv_gate_correlation_buffer_full_total stays 0.
+
+A check that had nothing to compare is reported NOT RUN, with the reason, and does not pass: the pilot check
+when a pilot flags no pair in its mask-on bins (a gate that skips nothing would pass it), the other-bin check
+when the N2 files hold no other bin, a metrics check with no sample, and a schedule check when the schedule
+covers no N2 sample (records.schedule_checks).
 
 CHIME's archive and raw vis files (records.py) do not record the DTV-skipped ticks apart from the lost ones: on
 them the tick checks are skipped and reported, and the mask-on bins whose lost ticks fall short of the flagged
-pairs' are counted. The exit status is 1 when a check fails, 2 when no check could be made.
+pairs' are counted. The exit status is 1 when a check fails; otherwise 2 when a check was not run or no check
+could be made; otherwise 0.
 """
 from __future__ import annotations
 
@@ -65,12 +71,12 @@ def check_pilot(n2: dict, frames: rec.Frames, n_f: int) -> dict:
 
 
 def check_metrics(rows: list[dict], gated: set[int]) -> dict:
-    """The metrics checks: checks, the ones skipped for want of a sample (with the reason), and the sample counts."""
+    """The metrics checks: checks, the ones not run for want of a sample (with the reason), and the sample counts."""
     other = [r for r in rows if r["freq_id"] is not None and r["freq_id"] not in gated and (
         (r["metric"].endswith("skipped_frames") and r["reason"] == "dtv")
         or r["metric"].endswith("frac_flagged_fpga_ticks_dtv"))]
     stalls = [r["value"] for r in rows if r["metric"].endswith("dtv_gate_correlation_buffer_full_total")]
-    out = dict(checks={}, skipped={}, samples=dict(other_bins=len(other), stall_counter=len(stalls)))
+    out = dict(checks={}, not_run={}, samples=dict(other_bins=len(other), stall_counter=len(stalls)))
     for name, n, ok, what in (
             ("other bins never DTV-skipped (metrics)", len(other), all(r["value"] == 0 for r in other),
              'skipped_frames{reason="dtv"} or frac_flagged_fpga_ticks_dtv with the freq_id of another bin'),
@@ -79,7 +85,7 @@ def check_metrics(rows: list[dict], gated: set[int]) -> dict:
         if n:
             out["checks"][name] = ok
         else:
-            out["skipped"][name] = f"the metrics have no sample of {what}"
+            out["not_run"][name] = f"the metrics have no sample of {what}"
     return out
 
 
@@ -104,32 +110,45 @@ def run(instrument: int, bundle: dict, stat_paths, n2_paths, metrics_path=None, 
         r.update(channel=c, word=word, frames=int(seq.size), flagged_frames=int(flag.sum()),
                  flagged_seq=seq[flag].tolist())
         report["pilots"][str(k)] = r
-    dirty = {k: int((np.isfinite(a["dtv"]) & (a["dtv"] != 0)).sum()) for k, a in n2.items() if k not in pilots}
+    other = {k: a for k, a in n2.items() if k not in pilots}
+    dirty = {k: int((np.isfinite(a["dtv"]) & (a["dtv"] != 0)).sum()) for k, a in other.items()}
     known = any(np.isfinite(a["dtv"]).any() for a in n2.values())
-    report["other_bins"] = dict(bins=len(dirty), with_dtv_skips={str(k): v for k, v in dirty.items() if v})
+    report["other_bins"] = dict(bins=len(dirty), samples=int(sum(np.isfinite(a["dtv"]).sum() for a in other.values())),
+                                with_dtv_skips={str(k): v for k, v in dirty.items() if v})
     pilots_ok = [("error" not in r and r["on"]["failed"] == 0 and r["off"]["failed"] == 0 and r["on"]["bins"] > 0)
                  for r in report["pilots"].values()]
-    checks, skipped = {}, {}
-    for name, ok in (("every pilot: mask-on skips equal flagged pairs, mask-off none",
-                      bool(pilots_ok) and all(pilots_ok)),
-                     ("every other bin: no DTV skip (N2 counts)", not report["other_bins"]["with_dtv_skips"])):
-        if known:
-            checks[name] = ok
-        else:
-            skipped[name] = rec.UNKNOWN_DTV
+    # a pilot with no flagged pair in its mask-on bins: a gate that skips nothing would pass
+    untested = [f"{k} (channel {r['channel']})" for k, r in report["pilots"].items()
+                if "error" not in r and r["on"]["skipped_pairs"] == 0]
+    checks, skipped, not_run = {}, {}, {}
+    name = "every pilot: mask-on skips equal flagged pairs, mask-off none"
+    if not known:
+        skipped[name] = rec.UNKNOWN_DTV
+    elif untested and pilots_ok and all(pilots_ok):
+        not_run[name] = f"no flagged pair in a mask-on bin of pilot {', '.join(untested)}"
+    else:
+        checks[name] = bool(pilots_ok) and all(pilots_ok)
+    name = "every other bin: no DTV skip (N2 counts)"
+    if not known:
+        skipped[name] = rec.UNKNOWN_DTV
+    elif not report["other_bins"]["samples"]:
+        not_run[name] = "the N2 files hold no bin other than the pilots'"
+    else:
+        checks[name] = not report["other_bins"]["with_dtv_skips"]
     metrics = rec.load_metrics(metrics_path) if metrics_path else None
     if metrics_path:
         m = check_metrics(metrics, set(pilots))
         report["metric_samples"] = m["samples"]
         checks.update(m["checks"])
-        skipped.update(m["skipped"])
+        not_run.update(m["not_run"])
     if schedule is not None:
         has_file = any(np.isfinite(a["enabled"]).any() for a in n2.values())
         sr, sc = rec.schedule_checks(n2, schedule, metrics, lag_ns, labels["disagreements"] if has_file else None)
         skipped.update(sr.pop("skipped", {}))
+        not_run.update(sr.pop("not_run", {}))
         report["schedule"] = dict(labels, **sr)
         checks.update(sc)
-    report["checks"], report["skipped"] = checks, skipped
+    report["checks"], report["not_run"], report["skipped"] = checks, not_run, skipped
     return report
 
 
@@ -160,6 +179,8 @@ def main(argv=None) -> int:
               + (f" ({x['lost_below_flagged']} mask-on with fewer lost ticks than flagged)"
                  if x['unchecked'] > x['lossy'] else ""))
     print(f"other bins: {r['other_bins']['bins']}, with DTV skips: {r['other_bins']['with_dtv_skips'] or 'none'}")
+    if "schedule" in r:
+        print("schedule: N2 samples " + ", ".join(f"{k} {v}" for k, v in r["schedule"]["schedule_states"].items()))
     if a.out:
         with open(a.out, "w") as f:
             json.dump(r, f, indent=1)

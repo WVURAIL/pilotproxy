@@ -33,7 +33,10 @@ and counts must match a replay that writes these gate bytes; the codes name the 
 
 With --n2, the replay's N2 files are checked: the DTV-skipped ticks of every bin equal 2 N_f dtv_pairs (less
 the bin's lost samples; a bin with skipped pairs that lost one pair's ticks or more is left out and counted).
-The exit status is 1 when that check fails or no bin is compared.
+A reference (freq, bin) with no N2 sample is counted and reported, per pipeline. The check is not run, and says
+so, when no bin is compared, when a pipeline of the reference has no bin compared (its N2 file is missing), or
+when none of the bins compared on a pipeline is one its receiver gates (a bin of a relayed channel).
+The exit status is 1 when the check fails or is not run.
 """
 from __future__ import annotations
 
@@ -196,28 +199,54 @@ def run(instrument: int, bundle: dict, stat_paths, layout: dict[str, list[int]],
 
 
 def check_n2(instrument: int, ref_dir: Path, n2_paths) -> dict:
-    """The replay's DTV-skipped ticks per (freq, bin) against the reference."""
+    """The replay's DTV-skipped ticks per (freq, bin) against the reference.
+
+    Per pipeline of the reference: its (freq, bin) count, how many were compared, how many have no N2 sample,
+    and both counts again for the bins its receiver gates (a code other than NOT_RELAYED). not_run lists why the
+    check does not stand: nothing compared, a pipeline with nothing compared, or one with no gated bin compared.
+    """
     n_f = msg.FRAME_LENGTH[instrument]
-    expected = {}
+    expected, owner, gated, pipelines = {}, {}, set(), {}
     for path in sorted(ref_dir.glob("*.npz")):
         z = np.load(path)
+        acts = ((z["codes"] & 0x0F) > msg.NOT_RELAYED).any(axis=0)
+        pipelines[path.stem] = dict(bins=0, compared=0, missing=0, gated_bins=0, gated_compared=0)
         for j, k in enumerate(z["coarse_freq"].tolist()):
             for b, s in enumerate(z["bin_start"].tolist()):
                 expected[(k, s)] = 2 * n_f * int(z["dtv_pairs"][b, j])
+                owner[(k, s)] = path.stem
+                pipelines[path.stem]["bins"] += 1
+                if acts[j]:
+                    gated.add((k, s))
+                    pipelines[path.stem]["gated_bins"] += 1
     n2 = rec.load_n2(n2_paths, instrument, {k for k, _ in expected})
-    failed, compared, out = [], 0, dict(unchecked=0, lossy=0)
+    failed, compared, seen, out = [], 0, set(), dict(unchecked=0, lossy=0)
     for k, a in n2.items():
         for t, s in enumerate(a["start"].tolist()):
             if (k, s) not in expected:
                 continue
+            seen.add((k, s))
             if not np.isfinite(a["dtv"][t]):
                 raise ValueError("the replay's N2 files do not record the DTV-skipped ticks (CHIME archive or raw?)")
             if rec.unchecked(a, t, "on", expected[(k, s)], out, 2 * n_f):
                 continue
             compared += 1
+            pipelines[owner[(k, s)]]["compared"] += 1
+            pipelines[owner[(k, s)]]["gated_compared"] += (k, s) in gated
             if not rec.tick_check("on", int(a["dtv"][t]), expected[(k, s)], int(a["pl"][t]), False):
                 failed.append(dict(freq_id=k, start=s, expected_ticks=expected[(k, s)], dtv_ticks=int(a["dtv"][t])))
-    return dict(compared=compared, lossy=out["lossy"], failed=failed)
+    for key in set(expected) - seen:
+        pipelines[owner[key]]["missing"] += 1
+    not_run = [] if compared else ["no bin compared"]
+    for name, x in pipelines.items():
+        if not x["compared"]:
+            not_run.append(f"pipeline {name}: none of its {x['bins']} reference bins compared")
+        elif x["gated_bins"] and not x["gated_compared"]:
+            not_run.append(f"pipeline {name}: none of its {x['gated_bins']} gated reference bins compared")
+    if compared and not any(x["gated_compared"] for x in pipelines.values()):
+        not_run.append("no bin compared is one the reference gates")
+    return dict(compared=compared, lossy=out["lossy"], failed=failed, reference_bins=len(expected),
+                missing=len(expected) - len(seen), pipelines=pipelines, not_run=not_run)
 
 
 def main(argv=None) -> int:
@@ -252,11 +281,16 @@ def main(argv=None) -> int:
             print(f"{s['case']} {name}: codes {x['codes']}; DTV-skipped pairs {x['dtv_pairs']}")
     if a.n2:
         c = check_n2(inst, a.out, a.n2)
-        print(f"N2 check: {c['compared']} bins compared, {len(c['failed'])} differ, {c['lossy']} left out with a "
-              f"pair's ticks or more lost")
+        print(f"N2 check: {c['compared']} of {c['reference_bins']} reference bins compared, {len(c['failed'])} "
+              f"differ, {c['lossy']} left out with a pair's ticks or more lost, {c['missing']} with no N2 sample")
+        for name, x in c["pipelines"].items():
+            print(f"  {name}: {x['compared']} of {x['bins']} compared ({x['gated_compared']} of {x['gated_bins']} "
+                  f"gated), {x['missing']} with no N2 sample")
+        for why in c["not_run"]:
+            print(f"NOT RUN  {why}")
         with open(a.out / "n2_check.json", "w") as f:
             json.dump(c, f, indent=1)
-        return 1 if c["failed"] or not c["compared"] else 0
+        return 1 if c["failed"] or c["not_run"] else 0
     return 0
 
 

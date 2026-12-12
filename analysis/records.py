@@ -40,7 +40,9 @@ t_write), with the per-bin row it writes and the arrival of each bit:
     channels     int [C]             Receiver::local(), the relayed channels with local bins
     t_write      float64 [T]         monotonic s of the frame's write
     t_arrival    float64 [T, C]      monotonic s of the first packet carrying a decision for the frame, NaN if none
-DtvRelayReceiver writes this record when `record_dir` is set (WVURAIL/kotekan dtv-sender), one file per `record_frames` frames.
+DtvRelayReceiver writes this record when `record_dir` is set (kotekan#1995, branch pilotproxy-fixed-word), one
+file per `record_frames` frames, named <record_name>_<first seq>.npz. Every node gives its files the same name
+field by default, so the files of one pipeline are the ones with its coarse_freq list.
 
 Mask schedule (.csv, from pilotproxy's tools/pathfinder_mask_schedule.sh), one row per accepted POST of
 /updatable_config/dtv_mask_enabled, in posting order:
@@ -661,29 +663,42 @@ def schedule_checks(n2: dict, schedule: Schedule, metrics: list[dict] | None = N
                     disagreements: int | None = None) -> tuple[dict, dict]:
     """Cross-checks of the schedule: (report, checks).
 
-    - Where frac_dtv_mask_enabled is recorded, it agrees with the schedule.
+    A check with nothing to compare is not made: it is named in report["not_run"] with the reason (print_checks).
+
+    - Where frac_dtv_mask_enabled is recorded, it agrees with the schedule. Not run when the schedule covers no
+      such sample (a schedule of another run leaves every sample unscheduled).
     - In every N2 sample the schedule has off, no DTV-skipped ticks, on every freq loaded (skipped, and named in
-      report["skipped"], when the files do not record them).
+      report["skipped"], when the files do not record them). Not run when the schedule has no sample off.
     - With metrics: kotekan has no gauge of the mask state, so the mask shows as DTV activity,
       frac_flagged_fpga_ticks_dtv > 0 or skipped_frames{reason="dtv"} > 0. Both are gauges that N2Accumulate
       sets for each output frame (skipped_frames is a count of pairs on develop and a fraction on chord), not
       running counters. Activity seen at time t comes from N2 samples that ended up to lag_ns before t. No
       activity may fall wholly in a mask-off period, and each mask-on period the metrics cover shows some.
-      Without a sample of either gauge both checks are skipped, and the second when the metrics cover no whole
-      mask-on period (named in report["skipped"]).
+      Without a sample of either gauge neither check is run, nor the second when the metrics cover no whole
+      mask-on period.
     """
-    report, checks = {}, {}
+    report, checks, not_run = {}, {}, {}
+    states = {s: int(sum((a["schedule"] == s).sum() for a in n2.values()))
+              for s in ("on", "off", "mixed", "unscheduled")}
+    unscheduled = f"{states['unscheduled']} of {sum(states.values())} N2 samples are unscheduled"
     if disagreements is not None:
-        checks["frac_dtv_mask_enabled agrees with the schedule"] = disagreements == 0
+        name = "frac_dtv_mask_enabled agrees with the schedule"
+        compared = sum(int((np.isfinite(a["enabled"]) & (a["schedule"] != "unscheduled")).sum()) for a in n2.values())
+        report["schedule_samples_compared"] = compared
+        if compared:
+            checks[name] = disagreements == 0
+        else:
+            not_run[name] = f"the schedule covers no N2 sample that records frac_dtv_mask_enabled ({unscheduled})"
     off = {str(k): int(((a["schedule"] == "off") & np.isfinite(a["dtv"]) & (a["dtv"] != 0)).sum())
            for k, a in n2.items()}
     known = sum(int(((a["schedule"] == "off") & np.isfinite(a["dtv"])).sum()) for a in n2.values())
-    report["schedule_off_samples"] = int(sum((a["schedule"] == "off").sum() for a in n2.values()))
+    report["schedule_off_samples"] = states["off"]
     report["schedule_off_samples_with_dtv_skips"] = {k: v for k, v in off.items() if v}
-    report["schedule_states"] = {s: int(sum((a["schedule"] == s).sum() for a in n2.values()))
-                                 for s in ("on", "off", "mixed", "unscheduled")}
+    report["schedule_states"] = states
     name = "no DTV skips where the schedule has the mask off"
-    if known or not report["schedule_off_samples"]:
+    if not states["off"]:
+        not_run[name] = f"the schedule has the mask off in no N2 sample ({unscheduled})"
+    elif known:
         checks[name] = not report["schedule_off_samples_with_dtv_skips"]
     else:
         report["skipped"] = {name: UNKNOWN_DTV}
@@ -716,7 +731,9 @@ def schedule_checks(n2: dict, schedule: Schedule, metrics: list[dict] | None = N
             if samples and why is None:
                 checks[name] = ok
             else:
-                report.setdefault("skipped", {})[name] = why if samples else no_samples
+                not_run[name] = why if samples else no_samples
+    if not_run:
+        report["not_run"] = not_run
     return report, checks
 
 
@@ -779,14 +796,21 @@ def load_metrics(path) -> list[dict]:
 
 
 def print_checks(report: dict) -> int:
-    """Print the checks and the skipped ones; the exit status: 1 when a check fails, 2 when none was made."""
+    """Print the checks, the ones not run and the ones skipped; return the exit status.
+
+    report["not_run"] names each check that had nothing to compare (no sample, no flagged frame, no bin), and
+    report["skipped"] each check the file format cannot give (CHIME's files keep no DTV counts). The status is 1
+    when a check fails; otherwise 2 when a check was not run or no check was made; otherwise 0. A skipped check
+    does not change the status."""
     for name, ok in report["checks"].items():
         print(f"{'PASS' if ok else 'FAIL'}  {name}")
+    for name, why in report.get("not_run", {}).items():
+        print(f"NOT RUN  {name}: {why}")
     for name, why in report.get("skipped", {}).items():
         print(f"SKIP  {name}: {why}")
-    if not report["checks"]:
-        return 2
-    return 0 if all(report["checks"].values()) else 1
+    if not all(report["checks"].values()):
+        return 1
+    return 2 if report.get("not_run") or not report["checks"] else 0
 
 
 def quantiles(xs) -> dict:

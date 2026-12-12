@@ -13,6 +13,7 @@ Design and prototype of the relay that carries one keep bit per frame from the p
 | `relay/rehearsal.py` | Pipelines in separate processes at the real frame rate, both layouts, with injected faults; `python3 -m relay.rehearsal --list` |
 | `relay/test_receiver.py` | One test per release rule, on a simulated clock |
 | `relay/test_node.py` | Four pipelines over loopback multicast and unicast at the real frame rate |
+| `relay/test_rehearsal.py` | Short runs of the multi-process rehearsal at the real frame rate |
 | `bench/` | One-way latency of the packet on one host, in C and in Python |
 | `analysis/` | Analysis of the test runs, with the input formats in `analysis/records.py`: `gate_check` (P1b), `shadow` (P2, C3), `replay_reference` (P3), `mask_onoff` (C4) |
 
@@ -23,7 +24,9 @@ python3 -m pytest relay analysis -q -s
 python3 -m analysis.gate_check --help
 ```
 
-The multicast tests need loopback multicast, and are skipped without it. The latency benchmark:
+The multicast tests need loopback multicast, and are skipped without it; the test of the dtv_stat HDF5 reader is skipped without pilotproxy.
+
+An analysis tool exits 0 only when every check was made and passed. A check with nothing to compare is reported `NOT RUN` and does not pass: `gate_check` and `mask_onoff` then exit 2 (1 when a check fails), and `shadow`, `replay_reference --n2` and `relay/preflight.py` exit non-zero. A check the file format cannot give (CHIME's files keep no DTV counts) is reported `SKIP` and does not change the status. The latency benchmark:
 
 ```bash
 python3 bench/latency.py OUT_DIR

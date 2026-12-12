@@ -10,7 +10,8 @@ archived N2 does not keep frac_dtv_mask_enabled; there --schedule labels each bi
 (records.py gives the format and kotekan's rule): on, off, or mixed (a switch inside it; left out). Where the files
 have frac_dtv_mask_enabled it decides, and any disagreement with the schedule fails a check. With --schedule, the
 bins the schedule has off must have no DTV-skipped ticks, and with --metrics the DTV skips in the metrics must
-follow the schedule's on and off periods.
+follow the schedule's on and off periods. A schedule or metrics check with nothing to compare (a schedule that
+covers no N2 sample, metrics without a sample) is reported NOT RUN and does not pass (records.schedule_checks).
 
 Row 4. A bin's frames are flagged when the pilot of any relayed channel it lies in rejects them at the word. With
 --mask-control the control is relayed, so its bins are flagged by its pilot like any other channel's. With --records, frames the receiver masked by a rule (gap,
@@ -35,7 +36,7 @@ mask-off check are skipped and reported, the mask-on bins whose lost ticks fall 
 counted, and --schedule is needed; Row 5 and the metrics checks run as usual.
 
 Writes OUT_DIR/mask_onoff.json and, with matplotlib, OUT_DIR/spectrogram_ch<c>.png. The exit status is 1 when a
-check fails, 2 when no check could be made.
+check fails; otherwise 2 when a check was not run or no check could be made; otherwise 0.
 """
 from __future__ import annotations
 
@@ -255,6 +256,7 @@ def run(instrument: int, bundle: dict, stat_paths, n2_paths, record_paths=(), ma
         sr, sc = rec.schedule_checks(n2, schedule, rec.load_metrics(metrics_path) if metrics_path else None, lag_ns,
                                      labels["disagreements"] if has_file else None)
         report["skipped"].update(sr.pop("skipped", {}))
+        report["not_run"] = sr.pop("not_run", {})
         report["schedule"] = dict(labels, **sr)
         report["checks"].update(sc)
     return report
@@ -285,6 +287,8 @@ def main(argv=None) -> int:
               f"{sum(v['bins'] for v in on)}, {sum(v['lossy'] for v in x['row4'].values())} left out with a pair's "
               f"ticks or more lost, {short} mask-on bins with fewer lost ticks than flagged); "
               f"row 5 {x['row5']}")
+    if "schedule" in r:
+        print("schedule: N2 samples " + ", ".join(f"{k} {v}" for k, v in r["schedule"]["schedule_states"].items()))
     if a.out:
         with open(a.out / "mask_onoff.json", "w") as f:
             json.dump(r, f, indent=1)

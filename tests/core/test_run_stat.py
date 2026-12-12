@@ -153,6 +153,36 @@ def test_check_tool_refuses_a_v3_channel_recorded_without_its_statistic(run):
     assert reports[V1]["masked_percent"] == round(100 * 4 / BLOCKS, 3)
 
 
+def test_check_tool_fails_when_it_compared_nothing(run):
+    pytest.importorskip("hdf5plugin")      # the tools read Kotekan's bitshuffled files
+    empty = run["tmp"] / "empty"
+    empty.mkdir()
+    done = _run_tool("check_pathfinder_dtv_run", "--dtv-dir", empty, "--bundle-dir", run["bundle"],
+                     "--output-dir", run["tmp"] / "check")
+    assert done.returncode == 2 and "FAIL: nothing was compared" in done.stderr
+    # channels the run does not hold: no window of any of them
+    done = _run_tool("check_pathfinder_dtv_run", "--dtv-dir", run["dtv"], "--bundle-dir", run["bundle"],
+                     "--channels", 3000, 3001)
+    assert done.returncode == 2 and "FAIL: nothing was compared" in done.stderr
+
+
+def test_check_tool_fails_on_a_channel_with_no_window_or_no_present_block(run):
+    pytest.importorskip("hdf5plugin")      # the tools read Kotekan's bitshuffled files
+    (run["dtv"] / "dtv_stat.0.h5").unlink()
+    out = run["tmp"] / "check"
+    done = _run_tool("check_pathfinder_dtv_run", "--dtv-dir", run["dtv"], "--channels", V1, 3000,
+                     "--output-dir", out)
+    assert done.returncode == 1 and "FAIL: freq_id 3000: no windows" in done.stderr
+    reports = {r["channel"]: r for r in json.loads((out / "check.json").read_text())}
+    assert reports[3000]["error"] == "no windows" and "error" not in reports[V1]
+    _write(run["dtv"] / "dtv_mask.0.h5", "mask", np.full((BLOCKS, 2), -1, np.int8), [V3, V1])
+    done = _run_tool("check_pathfinder_dtv_run", "--dtv-dir", run["dtv"], "--channels", V1)
+    assert done.returncode == 1 and f"FAIL: freq_id {V1}: no present blocks" in done.stderr
+    # a --vis-dir without visibility files would leave frac_dtv_mask_enabled out without a word
+    done = _run_tool("check_pathfinder_dtv_run", "--dtv-dir", run["dtv"], "--channels", V1, "--vis-dir", out)
+    assert done.returncode == 1 and "FAIL: no vis_*.h5 files" in done.stderr
+
+
 def test_compare_tool_counts_a_block_read_twice_once(run):
     pytest.importorskip("hdf5plugin")      # the tools read Kotekan's bitshuffled files
     tool = _tool("compare_pathfinder_dtv_mask")

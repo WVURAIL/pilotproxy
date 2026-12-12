@@ -236,9 +236,20 @@ def test_cli_fixed_words_writes_the_committed_tables(tmp_path, capsys):
     assert json.loads(other.read_text())["inputs"] == 1024
     assert json.loads(other.read_text())["channels"]["29"]["word_q16"] != 72743
     before = words.read_bytes()
-    with pytest.raises(SystemExit, match="never overwritten"):
+    with pytest.raises(SystemExit, match="^FAIL: .*never overwritten"):
         _cli("fixed-words", "--inputs-dir", TABLE.parent, "--summed-inputs", 1024, "--output", words)
     assert words.read_bytes() == before
+
+
+def test_cli_fixed_word_commands_refuse_with_a_fail_line_not_a_traceback(exported, tmp_path):
+    # the binder's refusal, as bind-pathfinder-words gives it: SystemExit("FAIL: ..."), exit status 1, no traceback
+    with pytest.raises(SystemExit, match="^FAIL: .*worst-case table"):
+        _cli("bind-fixed-words", "--bundle-dir", exported, "--words", WORST, "--reviewer", "D. Gormley",
+             "--epoch", "test epoch", "--control-word-q16", 73989, "--output-dir", tmp_path / "worst")
+    assert not (tmp_path / "worst").exists()
+    with pytest.raises(SystemExit, match="^FAIL: inputs must be a positive integer"):
+        _cli("fixed-words", "--inputs-dir", TABLE.parent, "--summed-inputs", 0, "--output", tmp_path / "w.json")
+    assert not (tmp_path / "w.json").exists()
 
 
 def test_cli_bind_fixed_words_binds_the_words_and_passes_every_option(exported, tmp_path, table, capsys):
@@ -265,9 +276,9 @@ def test_cli_bind_fixed_words_binds_the_words_and_passes_every_option(exported, 
                for c in WITHIN)
 
     # the worst-case table needs both flags; each one reaches the binder
-    with pytest.raises(ValueError, match="worst-case table"):
+    with pytest.raises(SystemExit, match="^FAIL: .*worst-case table"):
         _cli(*base, "--words", WORST, "--output-dir", tmp_path / "worst", "--allow-over-budget")
-    with pytest.raises(ValueError, match="no archive result"):
+    with pytest.raises(SystemExit, match="^FAIL: .*no archive result"):
         _cli(*base, "--words", WORST, "--output-dir", tmp_path / "worst", "--allow-worst-case")
     _cli(*base, "--words", WORST, "--output-dir", tmp_path / "worst", "--allow-worst-case", "--allow-over-budget")
     summary = json.loads(capsys.readouterr().out)

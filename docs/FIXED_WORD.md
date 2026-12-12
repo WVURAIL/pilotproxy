@@ -160,6 +160,9 @@ Bind refuses:
   noise-only frames under the noise model, unless `--allow-over-budget`. The table carries the archive result
   (`within_budget`, `cost_years`), from `budget.json`, and applies it only to the word it was read at.
 
+A refusal, of `bind-fixed-words` or of `fixed-words`, prints one `FAIL: <reason>` line and exits with status 1,
+as `pathfinder-words` and `bind-pathfinder-words` do.
+
 The control's word is given. No rule sets it now that nothing is calibrated: it is recorded, and has effect
 only with Kotekan's `mask_control`. List every DTV channel that is not bound in `dtv_permanent_mask_freq_ids`;
 neither pilotproxy nor Kotekan checks that list, and an unlisted, unbound channel is not masked.

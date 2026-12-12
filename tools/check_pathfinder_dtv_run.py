@@ -10,7 +10,9 @@ window times recv writes (fpga_seq_time_nsec), goes to masked_by_hour.csv and a 
 without a recorded time is left out of it and counted (windows_without_time).
 A fine_decision_v3 channel of the bundle is decided from its dtv_stat rows at the word N2 applies
 (the control at its own word, so its false alarms show), since its dtv_mask rows hold 0. Such a
-channel with no dtv_stat rows is reported with an error, and the exit status is then 1.
+channel with no dtv_stat rows is reported with an error, as is any channel with no windows or no present block,
+and the exit status is then 1 with a FAIL: line. When no channel has a window, nothing was compared: FAIL: and
+exit status 2. A --vis-dir without vis_*.h5 files is refused (exit status 1).
 With --words, the channels of a pathfinder-words record are decided at its words instead, and their rows of
 check.json name the record (words_sha256). That check.json is the --report of pilot-proxy bind-pathfinder-words.
 Reads per-window or combined files (combine_pathfinder_dtv_run.py). Needs numpy, h5py, hdf5plugin and pilot-proxy.
@@ -170,6 +172,8 @@ def main():
     if not args.bundle_dir and not args.words and product_files(args.dtv_dir, "stat"):
         # without the bundle a v3 channel would be read from its dtv_mask rows, which hold 0
         sys.exit(f"{args.dtv_dir} holds dtv_stat files: pass --bundle-dir, or its v3 channels read as never masked")
+    if args.vis_dir and not glob.glob(os.path.join(args.vis_dir, "vis_*.h5")):
+        sys.exit(f"FAIL: no vis_*.h5 files in --vis-dir {args.vis_dir}")
     masks = collect(args.dtv_dir, "mask", args.channels)
     supports = {}
     words = {c: w for c, w in v3_words(args.bundle_dir, mask_control=True).items() if c in args.channels}
@@ -202,6 +206,11 @@ def main():
             report["windows_without_dtv_stat"] = without_stat[channel]
             if not stats.get(channel):
                 report["error"] = "fine_decision_v3 channel with no dtv_stat rows"
+        if "error" not in report:
+            if not report["windows"]:
+                report["error"] = "no windows"
+            elif report["missing_blocks"] == report["blocks"]:
+                report["error"] = "no present blocks"
         if channel in fractions:
             report["frac_dtv_mask_enabled"] = round(fractions[channel], 4)
         reports.append(report)
@@ -231,9 +240,13 @@ def main():
                 plot_by_hour(by_hour, os.path.join(args.output_dir, "masked_by_hour.png"))
             except ImportError:
                 pass
-    missing = [r["channel"] for r in reports if "error" in r]
-    if missing:
-        sys.exit(f"fine_decision_v3 channels with no dtv_stat rows: {missing}")
+    if not any(r["windows"] for r in reports):
+        print(f"FAIL: nothing was compared: no windows of freq_ids {args.channels} under {args.dtv_dir}",
+              file=sys.stderr)
+        sys.exit(2)
+    failed = {r["channel"]: r["error"] for r in reports if "error" in r}
+    if failed:
+        sys.exit("FAIL: " + "; ".join(f"freq_id {c}: {e}" for c, e in failed.items()))
 
 
 if __name__ == "__main__":

@@ -18,6 +18,9 @@ A capture that is there as a raw file and as an archive is read once, from the r
 the raw file cannot be read. A file that cannot be read is listed with the error and the others are run. Prefer the
 raw files: the archive of a raw file with lost slots is also short at its end.
 
+A freq_id that was asked for (--freq-ids, or by default every channel of the bundle) and has no capture file is
+listed in the summary as freq_ids_without_capture and printed.
+
 Exit status: 0 when at least one block was evaluated, 2 when none was.
 """
 import argparse
@@ -53,7 +56,10 @@ def _ints(text):
 
 def main(argv=None):
     args = parse_args(argv)
-    channels = load_bundle(args.bundle_dir, namespace="chime_freq_id", window_samples=128)
+    try:
+        channels = load_bundle(args.bundle_dir, namespace="chime_freq_id", window_samples=128)
+    except (OSError, KeyError, ValueError) as error:
+        sys.exit(f"{args.bundle_dir}: not a CHIME runtime bundle: {error}")
     freq_ids = _ints(args.freq_ids) or sorted(channels)
     try:
         paths, archives = prefer_raw(capture_files(args.captures, freq_ids))
@@ -66,16 +72,18 @@ def main(argv=None):
         path = paths.pop(0)
         try:
             capture = read_capture(path, args.slot_samples)
-        except (OSError, KeyError, ValueError) as error:
+            summary, rows = detect(capture, channels, _ints(args.bad_inputs), args.grid_phase)
+        except (OSError, KeyError, ValueError, MemoryError) as error:
             summary, rows = not_read(path, error), []
             paths = archives.pop(path, []) + paths           # the archive of a raw file that cannot be read
-        else:
-            summary, rows = detect(capture, channels, _ints(args.bad_inputs), args.grid_phase)
         summary["problems"] += [f"{archive} is the archive of this capture and was not read"
                                 for archive in archives.get(path, [])]
         captures.append(summary)
         blocks.extend(rows)
-    report = dict(summary=summarize(blocks), captures=captures, blocks=blocks,
+    summary = summarize(blocks)
+    have = {capture["freq_id"] for capture in captures}
+    summary["freq_ids_without_capture"] = [f for f in freq_ids if f not in have]
+    report = dict(summary=summary, captures=captures, blocks=blocks,
                   inputs=dict(captures=args.captures, bundle_dir=args.bundle_dir, freq_ids=freq_ids,
                               bad_inputs=_ints(args.bad_inputs), grid_phase=args.grid_phase))
     if args.output:
@@ -83,7 +91,7 @@ def main(argv=None):
             json.dump(report, out, indent=1)
             out.write("\n")
     print_report(report)
-    return 0 if report["summary"]["blocks_evaluated"] else 2
+    return 0 if summary["blocks_evaluated"] else 2
 
 
 def not_read(path, error):
@@ -121,6 +129,8 @@ def print_report(report):
     print(f"blocks evaluated {summary['blocks_evaluated']}, kept {summary['blocks_kept']}, flagged "
           f"{summary['blocks_flagged']}, no decision {summary['blocks_no_decision']}, partial blocks dropped "
           f"{summary['partial_blocks_dropped']}")
+    if summary["freq_ids_without_capture"]:
+        print(f"no capture file for freq_ids {summary['freq_ids_without_capture']}")
 
 
 if __name__ == "__main__":

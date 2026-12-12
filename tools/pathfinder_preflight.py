@@ -8,7 +8,13 @@ built from an allowed branch (develop or chord by default: chord is develop plus
 neither has a DTV subtraction or GNSS correlator), that
 no cudaDtvSubtract runs, that the detector runs and that the node sends the mask, and dtv_stat when its
 detector writes it (kotekan#1924);
-it prints the mask and recording switches. On recv it checks that the same products are received and written. A node that does not answer, or answers
+it prints the mask and recording switches, and the gate and relay settings. With --gate, --bundle, --relay and
+--relay-hash it also requires the DTV gate, the runtime bundle, the relay stages in a mode, and one relay bundle
+hash, so a node that missed a setting fails before the run:
+
+    pathfinder_preflight.py --nodes cx51 cx27 cx52 --branches chord-dtv-stack --gate --bundle pathfinder-p1-sweep-75ba842d
+
+On recv it checks that the same products are received and written. A node that does not answer, or answers
 without a running pipeline (a 404 on /config), fails its check, and the others are still checked. Exit
 status 0 when every check passes. Standard library only.
 """
@@ -16,6 +22,7 @@ import argparse
 import http.client
 import json
 import sys
+from pathlib import Path
 import urllib.error
 import urllib.request
 
@@ -45,6 +52,15 @@ def gpu_commands(config, stage):
     return [command for gpu in ("gpu_0", "gpu_1") for command in block.get(gpu, {}).get("commands", [])]
 
 
+def stages(node, kind):
+    """Yield every stage block of a kind in a config tree."""
+    if isinstance(node, dict):
+        if node.get("kotekan_stage") == kind:
+            yield node
+        for value in node.values():
+            yield from stages(value, kind)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--nodes", nargs="+", required=True,
@@ -53,8 +69,16 @@ def main():
     parser.add_argument("--branches", nargs="+", default=["develop", "chord"],
                         help="Kotekan branches allowed on the X-engines.")
     parser.add_argument("--port", type=int, default=12048)
+    parser.add_argument("--gate", action="store_true",
+                        help="Require the DTV gate: every N2Accumulate reads a gate buffer (dtv_gate).")
+    parser.add_argument("--bundle", help="Require this runtime bundle: the directory name of the mask's "
+                                         "pilot_profiles_path, e.g. pathfinder-p1-sweep-75ba842d.")
+    parser.add_argument("--relay", metavar="MODE", help="Require relay receivers and senders on every node, the "
+                                                        "receivers in this relay_mode (shadow or apply).")
+    parser.add_argument("--relay-hash", help="Require this relay_bundle_hash on every relay stage.")
     args = parser.parse_args()
     failed = []
+    relay_hashes = set()  # of every relay stage of every node: one bundle, or the sisters mask link-down
     stat_nodes = []      # nodes whose detector writes dtv_stat, which recv must then receive and write
 
     def check(ok, text):
@@ -86,6 +110,37 @@ def main():
         check(not subtract, f"{host}: no DTV subtraction runs")
         print(f"     switches: mask {config.get('dtv_mask_enabled', {}).get('enabled')}, "
               f"recording {config.get('dtv_write_enabled', {}).get('enabled')}")
+        masks, accumulators = list(stages(config, "DtvRfiMask")), list(stages(config, "N2Accumulate"))
+        gated = [a for a in accumulators if a.get("in_dtv_gate_buf")]
+        bundles = sorted({Path(m.get("pilot_profiles_path", "")).parent.name for m in masks})
+        print(f"     gate: {len(gated)} of {len(accumulators)} N2Accumulate read a gate buffer; mask_control "
+              f"{sorted({bool(m.get('mask_control')) for m in masks})}; bundle {', '.join(bundles) or 'none'}")
+        if args.gate:
+            check(bool(accumulators) and len(gated) == len(accumulators),
+                  f"{host}: every N2Accumulate reads the DTV gate ({len(gated)} of {len(accumulators)})")
+        if args.bundle:
+            check(bundles == [args.bundle], f"{host}: the mask reads bundle {args.bundle} (has {bundles})")
+        receivers, senders = list(stages(config, "DtvRelayReceiver")), list(stages(config, "DtvRelaySender"))
+        hashes = {str(stage.get("relay_bundle_hash")) for stage in receivers + senders}
+        relay_hashes |= hashes
+        if receivers or senders:
+            first, sender = (receivers or [{}])[0], (senders or [{}])[0]
+            print(f"     relay: {len(receivers)} receiver(s), mode {sorted({str(r.get('relay_mode')) for r in receivers})}, "
+                  f"sister freq ids {first.get('relay_sister_freq_ids')}, record_dir {first.get('record_dir')}; "
+                  f"{len(senders)} sender(s), multicast {sender.get('relay_multicast')}, "
+                  f"fanout {sender.get('relay_fanout')}, interface {sender.get('relay_interface')}; "
+                  f"bundle hash {sorted(hashes)}")
+        else:
+            print("     relay: none")
+        if args.relay:
+            check(bool(receivers) and bool(senders) and all(r.get("relay_mode") == args.relay for r in receivers),
+                  f"{host}: relay receivers and senders run, the receivers in mode {args.relay} "
+                  f"({len(receivers)} receiver(s), {len(senders)} sender(s))")
+        if args.relay_hash:
+            check(hashes == {args.relay_hash}, f"{host}: relay bundle hash {args.relay_hash} (has {sorted(hashes)})")
+
+    if args.relay:
+        check(len(relay_hashes) == 1, f"every relay stage holds the same bundle hash (has {sorted(relay_hashes)})")
 
     replies, problem = fetch(args.recv, args.port, "/config", "/version")
     if replies is None:

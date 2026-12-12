@@ -11,7 +11,7 @@ Run each command with --help. Store new outputs separately from existing data.
   check_pathfinder_dtv_run.py (per-channel windows, gaps, missing blocks and masked percent, by hour too, from the recv files),
   combine_pathfinder_dtv_run.py (an acquisition's per-window recv files as one file per half and product, mask and stat by default),
   compare_pathfinder_dtv_mask.py (visibilities with the mask on against off, in a run that switches it),
-  pathfinder_preflight.py (read-only check of the nodes before a detect-only run: the detector runs, and mask and stat are sent and written),
+  pathfinder_preflight.py (read-only check of the nodes before a run: the detector runs, and mask and stat are sent and written; with --gate, --bundle, --relay and --relay-hash also the DTV gate, the runtime bundle and the relay stages),
   pathfinder_mask_schedule.sh (the mask switched in blocks through choco),
   pathfinder_input_counts.py (good inputs the detector summed, from the visibility files' bad feed mask).
   pathfinder_baseband_replay.py (each whole detector block of a triggered baseband dump through the stage's

@@ -63,3 +63,66 @@ def test_preflight_requires_dtv_stat_where_the_detector_writes_it(stat, recv_pro
         recv.shutdown()
     assert (done.returncode == 0) == ready, done.stdout
     assert ("stat" in done.stdout) == stat
+
+
+BUNDLE = "pathfinder-p1-sweep-75ba842d"
+
+
+def run_config(gate=True, bundle=BUNDLE, relay="shadow", relay_hash="6eadfa1496156779"):
+    """A node's config with the gate and relay stage blocks of config/chord/pathfinder.j2."""
+    config = node_config(True)
+    profiles = f"/usr/local/etc/kotekan/chord/dtv_bundles/{bundle}/pilot_profiles.json"
+    halves = ("half_0", "half_1")
+    config["merge_dtv_mask"] = {h: {"kotekan_stage": "DtvRfiMask", "pilot_profiles_path": profiles,
+                                    **({"out_dtv_gate_buf": f"gate_{h}"} if gate else {})} for h in halves}
+    config["n2_accumulate"] = {h: {"kotekan_stage": "N2Accumulate", **({"in_dtv_gate_buf": f"gate_{h}"} if gate else {})}
+                               for h in halves}
+    if relay:
+        config["receive_dtv_relay"] = {h: {"kotekan_stage": "DtvRelayReceiver", "relay_mode": relay,
+                                           "relay_bundle_hash": relay_hash, "relay_sister_freq_ids": [2879],
+                                           "record_dir": "/tmp/record"} for h in halves}
+        config["send_dtv_relay"] = {h: {"kotekan_stage": "DtvRelaySender", "relay_bundle_hash": relay_hash,
+                                        "relay_multicast": False, "relay_fanout": {"29": ["10.225.1.51"]}}
+                                    for h in halves}
+    return config
+
+
+@pytest.mark.parametrize("configs, flags, ready, text", [
+    ([run_config(relay=None)], ["--gate", "--bundle", BUNDLE], True, "2 of 2 N2Accumulate read a gate buffer"),
+    ([run_config(gate=False, relay=None)], ["--gate"], False, "every N2Accumulate reads the DTV gate (0 of 2)"),
+    ([run_config(bundle="pathfinder-run1-day1-ef14658c", relay=None)], ["--bundle", BUNDLE], False,
+     "the mask reads bundle pathfinder-p1-sweep-75ba842d (has ['pathfinder-run1-day1-ef14658c'])"),
+    ([run_config(), run_config()], ["--gate", "--relay", "shadow", "--relay-hash", "6eadfa1496156779"], True,
+     "sister freq ids [2879]"),
+    ([run_config(relay=None)], ["--relay", "shadow"], False, "relay receivers and senders run"),
+    ([run_config(relay="apply")], ["--relay", "shadow"], False, "the receivers in mode shadow"),
+    ([run_config(), run_config(relay_hash="0000000000000000")], ["--relay", "shadow"], False,
+     "every relay stage holds the same bundle hash"),
+    ([run_config(relay_hash="0000000000000000")], ["--relay-hash", "6eadfa1496156779"], False,
+     "relay bundle hash 6eadfa1496156779 (has ['0000000000000000'])"),
+    ([run_config(gate=False, relay=None)], [], True, "relay: none"),   # without the flags the settings are only printed
+])
+def test_preflight_requires_the_gate_bundle_and_relay_settings_it_is_asked_for(configs, flags, ready, text):
+    servers = [serve(("127.0.0.1", 0), configs[0])]
+    port = servers[0].server_address[1]
+    try:
+        for index, config in enumerate(configs[1:]):
+            servers.append(serve((f"127.0.0.{index + 3}", port), config))
+        servers.append(serve(("127.0.0.2", port), recv_config(PRODUCTS + ["stat"])))
+    except OSError:
+        for server in servers:
+            server.shutdown()
+        pytest.skip("the 127/8 loopback addresses are not available")
+    nodes = ["127.0.0.1"] + [f"127.0.0.{index + 3}" for index in range(len(configs) - 1)]
+    try:
+        done = subprocess.run([sys.executable, str(ROOT / "tools" / "pathfinder_preflight.py"), "--nodes", *nodes,
+                               "--recv", "127.0.0.2", "--port", str(port), *flags],
+                              capture_output=True, text=True, timeout=60)
+    finally:
+        for server in servers:
+            server.shutdown()
+    assert (done.returncode == 0) == ready, done.stdout
+    line = next((line for line in done.stdout.splitlines() if text in line), None)
+    assert line is not None, done.stdout
+    assert line.startswith("FAIL") == (not ready), done.stdout
+

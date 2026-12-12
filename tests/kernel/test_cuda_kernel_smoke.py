@@ -28,7 +28,7 @@ from pilot_proxy.detector_reference import (
 from pilot_proxy.detector_weights import DetectorWeightBank
 from pilot_proxy.fxfft import fine_power_fx
 from gpu import cuda_available
-from pilot_proxy.kernel import PilotProxyKernel
+from pilot_proxy.kernel import REQUIRED_CORE_MAJOR, PilotProxyKernel
 from pilot_proxy.paths import DEFAULT_LIB_PATH, DEFAULT_WEIGHTS_PATH
 
 TARGET_FREQ_MHZ = 470.309441
@@ -110,7 +110,7 @@ def test_kernel_cpu_gpu_smoke_matches_prebuilt_dtv_weights() -> None:
         pytest.skip(f"Prebuilt weights not found: {DEFAULT_WEIGHTS_PATH}")
 
     kernel = PilotProxyKernel(DEFAULT_LIB_PATH)
-    assert kernel.version.as_tuple() >= (5, 0, 0)
+    assert kernel.version.major == REQUIRED_CORE_MAJOR == 6
     wb = DetectorWeightBank(
         explicit_path=DEFAULT_WEIGHTS_PATH,
         expected_kernel=kernel.specs,

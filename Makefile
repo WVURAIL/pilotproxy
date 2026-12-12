@@ -26,7 +26,8 @@ test: test-kernel test-python
 
 test-gpu: test-kernel
 	$(PYTHON_TEST_ENV) NVCC="$(NVCC)" $(PYTHON) -m pytest \
-	    tests/kernel tests/core/test_reference_pfb_gpu.py --require-cuda -q -rs
+	    tests/kernel tests/core/test_reference_pfb_gpu.py tests/testbench/test_fine_validation_gpu.py \
+	    --require-cuda -q -rs
 
 lint:
 	$(PYTHON) -m ruff check .

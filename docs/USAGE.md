@@ -85,7 +85,8 @@ the runtime-bundle validation. It requires a C++ compiler but no GPU.
 
 The required GPU gate is `make test-gpu DETECTOR_WINDOW_SAMPLES=128`, which
 builds temporary K=64 and K=128 libraries and runs the `tests/kernel` GPU
-suite. A missing GPU prerequisite fails this gate. The component map, the
+suite, the GPU part of `tests/core/test_reference_pfb_gpu.py` and the CUDA tests of
+`tests/testbench/test_fine_validation_gpu.py`. A missing GPU prerequisite fails this gate. The component map, the
 GNU Radio checks, and the remaining validation limits are in [test
 coverage](../docs/TEST_COVERAGE.md).
 

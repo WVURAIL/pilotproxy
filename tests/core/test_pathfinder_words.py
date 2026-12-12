@@ -268,3 +268,91 @@ def test_bind_refuses_words_from_another_export(tmp_path, exported):
     with pytest.raises(ValueError, match="make the words from this export"):
         bind_pathfinder_words(exported=exported, words=words, report=report, epoch="e", purpose="p",
                               out_parent=tmp_path / "b", summed_inputs=100)
+
+
+# ---- the two commands through cli.main, as an operator runs them
+
+def _cli(*argv):
+    from pilot_proxy import cli
+
+    assert cli.main([str(a) for a in argv]) == 0
+
+
+def test_cli_pathfinder_words_writes_the_words_of_the_record(tmp_path, exported, capsys):
+    pytest.importorskip("h5py")
+    run, control_night = _record(tmp_path)
+    words = tmp_path / "words.json"
+    _cli("pathfinder-words", "--run", f"r1={run}", "--exported", exported, "--output", words)
+    record = json.loads(words.read_text())
+    q = float(np.quantile(control_night.astype(np.float64), 0.99))
+    mu0 = _mu0(exported)
+    expected = {c: scaled_word(q, mu0[c], mu0[CONTROL]) for c in PILOTS}
+    assert record["control_quantile_q16"] == q and record["control_night_frames"] == 298
+    assert {int(c): row["word_q16"] for c, row in record["channels"].items()} == expected
+    assert list(record["per_run_rule"]) == ["r1"]
+    out = capsys.readouterr().out.splitlines()
+    assert out[0] == f"control quantile q = {q:.3f} over 298 night control frames"
+    assert {int(c): w for c, w in json.loads(out[-1]).items()} == expected
+
+    # two runs are pooled under their labels
+    _cli("pathfinder-words", "--run", f"r1={run}", "--run", f"r2={run}", "--exported", exported,
+         "--output", tmp_path / "pooled.json")
+    pooled = json.loads((tmp_path / "pooled.json").read_text())
+    assert list(pooled["per_run_rule"]) == ["r1", "r2"] and pooled["control_night_frames"] == 2 * 298
+
+    with pytest.raises(SystemExit, match="must be LABEL=DIR"):
+        _cli("pathfinder-words", "--run", run, "--exported", exported, "--output", tmp_path / "w.json")
+    with pytest.raises(SystemExit, match="^FAIL: .*exists"):
+        _cli("pathfinder-words", "--run", f"r1={run}", "--exported", exported, "--output", words)
+
+
+def test_cli_bind_pathfinder_words_binds_the_words_and_passes_every_option(tmp_path, exported, capsys):
+    pytest.importorskip("h5py")
+    run, _ = _record(tmp_path)
+    words = tmp_path / "words.json"
+    pathfinder_words(runs=[("r1", run)], exported=exported, output=words)
+    record = json.loads(words.read_text())
+    report = _check(tmp_path / "check", run, words)
+    base = ["bind-pathfinder-words", "--exported", exported, "--words", words, "--report", report,
+            "--epoch", "test record", "--purpose", "pathfinder-test", "--out-parent", tmp_path / "bundles"]
+
+    def bound(*more):
+        _cli(*base, *more)
+        *summary, name = capsys.readouterr().out.splitlines()
+        summary = json.loads("\n".join(summary))
+        bundle = Path(summary["bundle_dir"])
+        assert bundle.name == name == f"pathfinder-test-{_sha(bundle / 'sha256sums.txt')[:8]}"
+        assert not validate_runtime_weight_bundle(bundle_dir=bundle).get("errors")
+        rows = {int(p["receiver_channel_id"]): p["fine_calibration"]
+                for p in json.loads((bundle / "pilot_profiles.json").read_text())["profiles"]}
+        assert {c: rows[c]["cfar_multiplier_q16"] for c in PILOTS} == {
+            c: record["channels"][str(c)]["word_q16"] for c in PILOTS}
+        return bundle, rows
+
+    detect_only, rows = bound("--summed-inputs", 109)
+    assert all(rows[c]["provenance"]["summed_inputs"] == 109 for c in PILOTS)
+    assert all("mask_qualification" not in rows[c]["provenance"] for c in PILOTS)
+    assert "REHEARSAL" not in (detect_only / "README.md").read_text()
+
+    qualified, rows = bound("--summed-inputs", 109, "--reviewer", "A. Reviewer")
+    assert qualified != detect_only
+    assert all(rows[c]["provenance"]["mask_qualification"] == dict(test_report_sha256=_sha(report),
+                                                                   reviewer="A. Reviewer")
+               for c in PILOTS if c != CONTROL)
+    assert "mask_qualification" not in rows[CONTROL]["provenance"]
+
+    rehearsal, _ = bound("--summed-inputs", 110, "--rehearsal")
+    assert "REHEARSAL, NOT FOR USE" in (rehearsal / "README.md").read_text()
+
+    from pilot_proxy.input_counts import save_good_inputs
+
+    counts = tmp_path / "counts.npz"
+    save_good_inputs({c: (np.arange(5, dtype=np.int64), np.array([100, 104, 107, 108, 120])) for c in PILOTS},
+                     counts)
+    _, rows = bound("--input-counts", counts)
+    assert all(rows[c]["provenance"]["summed_inputs"] == 107 for c in PILOTS)
+
+    with pytest.raises(SystemExit, match="^FAIL: .*never changed in place"):
+        _cli(*base, "--summed-inputs", 109)
+    with pytest.raises(SystemExit):                     # one of --summed-inputs and --input-counts is required
+        _cli(*base)

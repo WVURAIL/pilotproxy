@@ -22,8 +22,9 @@ Run each command with --help. Store new outputs separately from existing data.
   present block.
 - Detect-only runs: sweep_dtv_words.py (each frame's keep word ceil(2^16 n / d), and the kept fraction at every
   word per channel and UTC hour, from Pathfinder recv files or CHIME raw files),
-  report_chime_fixed_words.py (CHIME: kept fraction and cost of each bound word per night, and the control's
-  flagged fraction at each word beside its model noise flag rate). The CHIME raw files are read by
+  report_chime_fixed_words.py (CHIME: kept fraction, cost and even-odd pairs of each bound word per night, and the
+  control's flagged fraction at each word beside its model noise flag rate, from dtv_stat files or from
+  chime_baseband_detect.py reports). The CHIME raw files are read by
   pilot_proxy.chime.raw_files, and baseband captures cut into detector frames by pilot_proxy.chime.baseband.
   chime_baseband_detect.py (CHIME: each whole detector block of a baseband capture, raw or archived, through
   the stage's packing and the CPU reference, decided at the bundle's fixed words; offline, nothing to compare).

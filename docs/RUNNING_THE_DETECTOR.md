@@ -223,6 +223,8 @@ python tools/report_chime_fixed_words.py --chime-dir <copy of dtv_output_dir> \
   --archive <dissertation>/data/assembly/analytic/archive.json --output-dir c2
 ```
 
+It also gives the even-odd pairs of each channel (`pairs.csv`): N2Accumulate pairs a frame whose `fpga_seq_num` is a multiple of 32768 with the next one, and a pair is kept when both frames are. `kappa_pair` is the kept share of the tested pairs and the pair cost `(1 + g)^2 / kappa_pair`; `unpaired_frames` counts the tested frames without a tested partner, such as the edges of a capture.
+
 `pilot_proxy.chime.baseband` reads CHIME baseband captures and cuts them into detector frames of 16384 samples. It reads the raw files of Kotekan's `BasebandWriter` and the HDF5 archives of `baseband_archiver.py`, and reads an archive's zero-filled samples as missing. A bit-exact replay of these frames against a recorded `dtv_stat` also needs facts that no source in this repository or Kotekan pins:
 
 - whether the raw files are kept (`convert_baseband.py` deletes each raw file once archived);
@@ -281,6 +283,7 @@ python tools/chime_baseband_detect.py --captures <baseband_raw_<event_id> or ast
 - The bound freq_ids are 844, 736, 706, 675, 614 and 491 (channels 14, 21, 23, 25, 29, and 37, the control). Ten frames are 163,840 samples (0.42 s), 335 MB per frequency. A window that does not start on a block holds nine whole blocks.
 - Blocks start on multiples of 16384, where the DPDK alignment (3 x 16384) puts the frames the detector reads. `--grid-phase` moves them.
 - Without `--bad-inputs` every input is summed, and each capture's problems say so: the live detector zeroes the inputs `bufferBadInputs` flags, so its decisions can differ. `--bad-inputs` lists the inputs to zero in the capture's input order, the order of the F-engine stream. Kotekan's `bad_inputs` config list is in cylinder order and cannot be pasted here; the mapping between the two orders is not pinned and waits for the first real capture. The words assume 2048 summed inputs.
+- The kept fraction, cost and pairs of each channel per night, with the control at every bound word, come from `tools/report_chime_fixed_words.py --baseband-report <report.json ...>` (one report per capture, or one for many), which reads the whole blocks of these reports in place of `dtv_stat`.
 - The report lists each capture (frequency, first sample, problems) and each block: `n_peak`, `d_rho`, `ratio_q16 = 2^16 n_peak / d_rho`, the smallest word that keeps it, the channel's word and the decision, with the block's UTC time from `time0_ctime`. Blocks the capture cuts are listed as partial. The exit status is 0 when a block was evaluated and 2 when none was.
 
 ## Common failures

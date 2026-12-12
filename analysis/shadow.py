@@ -23,8 +23,8 @@ sister pipeline:
     with no arrival of the channel fails the check;
   - no frame is kept without its bit: a kept frame must carry the arrival of an accepted decision;
   - the lag from the frame's write to the first arrival of its bit, 99.9th percentile under one frame.
-Frames released off (the mask switched off) or epoch are counted and left out. The exit status is 1 when a
-check fails.
+Frames released off (a receiver in apply mode with the mask switched off; a shadow receiver runs its rules
+with the switch on or off) or epoch are counted and left out. The exit status is 1 when a check fails.
 """
 from __future__ import annotations
 

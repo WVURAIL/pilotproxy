@@ -45,7 +45,7 @@ that `N2Accumulate` reads (Section 4.2). `config/chord/dtv.j2` and `config/chime
 under `dtv_gate` and `dtv_relay`, which default to false. `relay/` is the Python model of the protocol. The detector
 runs in every Pathfinder X-engine node; without `dtv_relay` only the pilot bin is masked. Under fine
 decision v3 the detector makes no decision itself and publishes the statistic that the pilot node
-decides (Section 1). It runs detect only on the CHIME upgrade. Its first Pathfinder run was in
+decides (Section 1). On `develop` it runs detect only on the CHIME upgrade. Its first Pathfinder run was in
 November 2026.
 
 **What must be measured first** (Section 6). Each item needs the production X-engine at full load,
@@ -201,8 +201,9 @@ release (3.5).
   alarm. This is how operators mask a channel whose fixed word they do not bind, and a
   `pending_campaign` channel must be handled this way, as the detector requires. The detector stops when
   `permanent_mask_freq_ids` names a bin it does not hold (`cudaPilotProxyDetector.cpp:953-956` at
-  the #1924 head cbe3e5144), so each node's list is `P` restricted to its own bins, and the receiver
-  refuses to start when the two disagree.
+  the #1924 head cbe3e5144), so each node's list is `P` restricted to its own bins. Given the
+  detector's list (`detector_permanent_freq_ids`), the receiver refuses to start when the two
+  disagree; the Kotekan templates do not set it.
 - **Pilot binding.** A node sends channel `c` when the bundle profile of `c` has status
   `calibrated` (or is the control under `mask_control`), its `receiver_channel_id` is one of the
   node's `coarse_freq` and is not in `P`, and `c` is relayed. This is the detector's binding at its
@@ -300,6 +301,15 @@ pilot clock more than `F` frames ahead. It does not end link-down.
   waiting channels masked `QUEUE_END`. The GPU needs `spare` slots for its next write and
   `N2Accumulate` may hold one frame for its pair, so the GPU never waits. A frame released and not
   yet consumed does not count as waiting. On the CHIME upgrade (`C = 4`) a frame waits one write.
+  The stage and the model clock this rule differently. The stage counts the correlation frames
+  whose gate it has not written (`DtvRelayReceiver::room_needed`) and checks on every pass of its
+  loop, about once a millisecond. It writes frame `f` into its queue when the local gate frame `f`
+  arrives, which trails the correlator. The model (`relay/receiver.py`, and `analysis.replay_reference` through
+  it) counts its own queue and checks at its own write. At `C = 4`, when correlation frames `f`
+  and `f + 1` are already full as gate frame `f` arrives, the stage releases `f` masked
+  `QUEUE_END` at its write, and the model waits for the next write and keeps `f` if its bit comes
+  first. A P3 replay on the CHIME upgrade can show these frames as differences. At `C = 24` the
+  rule leaves 22 frames and this does not happen.
 - **Link-down.** After `K` consecutive writes with no accepted packet of the channel, the channel is
   in link-down. Link-down masks nothing early: every frame still waits as long as any other, and a
   frame masked by the timeout or the end of the queue while its channel is in link-down is counted
@@ -312,7 +322,11 @@ pilot clock more than `F` frames ahead. It does not end link-down.
   masked `EPOCH`, and the receiver's state clears.
 - **Operator switch.** A setting stops the waiting. Under mask every relayed bin is masked `OFF`;
   under pass every relayed bin passes with code `OFF` and no reject bit. Frames waiting when the
-  switch is set are resolved the same way.
+  switch is set are resolved the same way. A packet accepted under pass decides nothing and is not
+  kept for a later frame. On a sister that writes after the pilot, the packet for the first frame
+  after switch-on arrives before that frame's write, under pass, and is dropped: the frame is
+  decided by the next packet's repeat of `s - 1`, and is masked by the gap, timeout or end-of-queue
+  rule when that packet is lost. The stage and the model do the same.
 - **Threads.** The network thread receives and applies packets. The frame-clocked thread writes
   frames and runs the timeouts. They share the queue under a lock, so a slow network never delays a
   write.
@@ -373,10 +387,11 @@ the #1924 head cbe3e5144 a `dtv_buf` byte of 1 masks and any byte other than 0 o
 `dtv_gate` frame: one uint8 per (sub-integration, local bin), 1 to keep the bin and 0 to skip it.
 `DtvRfiMask` writes the local gate from the node's own decisions. `DtvRelayReceiver` copies it and
 writes 0 at every bin whose code has the reject bit; under `relay_mode: shadow` it copies the local
-gate unchanged. The codes do not reach `N2Accumulate`. The
-receiver counts them by channel (`kotekan_dtvrelayreceiver_released_total`) and, with `record_dir`
-set, writes them to its record file, one uint8 per (frame, local bin): bits 0 to 3 hold the code
-value above, bit 7 is the reject bit, and bits 4 to 6 are 0 (`analysis/records.py`).
+gate unchanged and runs its rules whatever `/dtv_mask_enabled` says (Section 3.9). The codes do
+not reach `N2Accumulate`. The receiver counts them by channel
+(`kotekan_dtvrelayreceiver_released_total`) and, with `record_dir` set, writes them to its record
+file, one uint8 per (frame, local bin): bits 0 to 3 hold the code value above, bit 7 is the reject
+bit, and bits 4 to 6 are 0 (`analysis/records.py`).
 
 ### 3.8 Failure modes and declared responses
 
@@ -441,9 +456,11 @@ half-masked pair.
   the SK mask (`rfi_RFImask`) and the pilot bin is masked once, at accumulation, and not booked as
   RFI. `DtvRfiMask` and `DtvRelayReceiver` subscribe to the switch, and a POST applies on both from
   the first frame at or after its `valid_at_time_ns`. While it is off every local gate byte is 1
-  and the receiver passes the local gate unchanged. `DtvRelaySender` sends its decisions whatever
-  the switch. The pilot node's own bins of `c`, the pilot bin included, get their decision through
-  the local feed into the DTV input.
+  and the receiver passes the local gate unchanged. Under `relay_mode: shadow` the receiver
+  changes no gate, so it does not follow the switch: it runs its rules and records its codes with
+  the switch on or off. `DtvRelaySender` sends its decisions whatever the switch. The pilot
+  node's own bins of `c`, the pilot bin included, get their decision through the local feed into
+  the DTV input.
 
 ### 3.10 Parameters and their constraints
 
@@ -472,7 +489,10 @@ applies the acceptance rules itself (Section 3.4).
   to every node that holds bins of the channel, taken from the frequency map. The receiver is the
   same. The pilot's sends grow with the number of siblings: 15 per packet on the Pathfinder. A
   unicast port is bound by one receiver only, since two would each get part of the packets; a
-  second receiver on the port stops.
+  second receiver on the port stops. The stages take it as `relay_multicast: false` and
+  `relay_fanout`, which `config/chord/dtv.j2` sets from `dtv_relay_multicast` and
+  `dtv_relay_fanout`; `config/chime/dtv.j2` has no such option, so a CHIME relay run from the
+  template is multicast only.
 
 Neither choice has a single point of failure beyond the switch itself. Where losses call for it, the
 pilot node can send each packet twice, on two paths; receivers use the first decision for each frame.
@@ -507,7 +527,8 @@ Section 3.9. (B) is implemented on the Kotekan branch `pilotproxy-fixed-word` (k
     receiver's (Section 3.7).
 - **The existing frame mask is not a substitute.** It drops the whole *pair* of frames it
   accumulates together and books the loss as RFI (`N2Accumulate.cpp:645-683`).
-- **`/dtv_mask_enabled` is the on switch** of `DtvRfiMask` and of the receiver (Section 3.9).
+- **`/dtv_mask_enabled` is the on switch** of `DtvRfiMask` and of the receiver under
+  `relay_mode: apply` (Section 3.9).
 - **Depth.** The correlation buffer is the receiver's queue (Section 3.5), and the gate buffers
   have the same depth `C`.
   - Pathfinder: 24 (`chord_pathfinder.j2:482-485,505-508,524-527,544-552,573-578`); the bad-feed
@@ -690,7 +711,8 @@ Run a clean pass, then repeat with each of these:
 **Soak.** On the Pathfinder, all 16 pipelines at full load, for at least 24 h; 8 h is the minimum
 engineering run, as in the thesis acceptance table (`tab:deployment:acceptance`, ch10:518).
 - Run shadow mode first, with release codes recorded beside the data and not applied, then
-  applied. In shadow mode, check that every sibling's received decisions equal the pilot's own log
+  applied. Shadow mode records with `/dtv_mask_enabled` on or off; with it off, no bin is
+  masked. In shadow mode, check that every sibling's received decisions equal the pilot's own log
   for each `(c, s)`.
 - Record the lag, its spread, node skew, correlation-buffer occupancy, the release rate by code and
   capture drops.

@@ -287,7 +287,7 @@ def run_host(cfg: dict) -> None:
         local = msg.local_channels(inst, roles, freqs)
         bound = msg.bound_pilots(roles, freqs)
         if cfg["transport"] == "multicast":
-            rx = nd.receive_sockets(cfg["port"], [msg.group(c) for c in local if c not in bound])
+            rx = nd.group_sockets(cfg["port"], [msg.group(c) for c in local if c not in bound])
             dest = {c: [(msg.group(c), cfg["port"])] for c in bound}
         else:
             rx = nd.receive_sockets(cfg["port"] + i)
@@ -492,11 +492,16 @@ class Proc:
             self.p.wait()
 
 
+def scenario_params(sc: Scenario) -> dict:
+    """The receiver parameters of a scenario: C is the layout's correlation buffer depth unless the scenario sets it."""
+    return dataclasses.asdict(msg.check_params(msg.Params(**{"c": msg.QUEUE_DEPTH[sc.instrument], **sc.params})))
+
+
 def run(sc: Scenario, out_dir: Path) -> dict:
     out_dir.mkdir(parents=True, exist_ok=True)
     for old in out_dir.glob("host*"):
         old.unlink()
-    params = dataclasses.asdict(msg.check_params(msg.Params(**{"c": msg.QUEUE_DEPTH[sc.instrument], **sc.params})))
+    params = scenario_params(sc)
     port = 36000 + 100 * random.randrange(200)
     period = msg.FRAME_SECONDS / sc.speed
     t0 = time.monotonic() + 2.0

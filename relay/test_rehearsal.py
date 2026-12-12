@@ -65,3 +65,12 @@ def test_scenario_text_names_the_rule_that_acts_at_the_layout_s_depth():
     known = rh.scenarios()
     assert known["pf-drop2-t3"].about.endswith("so the gap rule acts first")
     assert known["chime-drop2-t3"].about.endswith("and the end of the queue still acts first")
+
+
+def test_scenario_depth_is_the_layout_s_correlation_buffer_unless_set():
+    known = rh.scenarios()
+    assert rh.scenario_params(known["pf-drop2-t3"])["c"] == msg.QUEUE_DEPTH[msg.PATHFINDER] == 24
+    assert rh.scenario_params(known["chime-drop2-t3"])["c"] == msg.QUEUE_DEPTH[msg.CHIME_UPGRADE] == 4
+    sc = known["pf-drop2-t3"]
+    sc.params = {**sc.params, "c": 6}  # as --depth sets it
+    assert rh.scenario_params(sc)["c"] == 6

@@ -139,6 +139,21 @@ def test_receive_sockets_split_the_groups():
         s.close()
 
 
+def test_multicast_pipelines_with_no_group_open_no_socket_and_share_the_host():
+    # each pipeline holds only its own pilot bin: no group to join, so nothing binds the port
+    lists = [(PILOT_BINS[29],), (PILOT_BINS[18],)]
+    pipes = nd.cluster(msg.PATHFINDER, EPOCH, lists, ROLES, HASH, stat_of, multicast=True, port=35680)
+    released = {i: [] for i in range(len(pipes))}
+    for i, p in enumerate(pipes):
+        assert p.rx == []
+        p.receiver.on_release = lambda s, st, tw, tr, ta, i=i: released[i].append((s // N_F, st))
+    nd.run(pipes, 12, START)
+    for i, c in enumerate((29, 18)):
+        assert pipes[i].receiver.local == [c]
+        assert len(released[i]) >= 10
+        assert all(st == {c: expected(c, f)} for f, st in released[i])  # the local feed decides every frame
+
+
 def test_group_of_each_channel():
     assert msg.group(14) == "239.77.0.14" and msg.group(36, "239.1.2.250") == "239.1.3.30"
 

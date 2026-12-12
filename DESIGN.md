@@ -20,7 +20,7 @@ Every pipeline receives the same configuration and the same runtime bundle. A pi
 | Bundle hash | Hash of the installed bundle on each node, carried in every packet |
 | Multicast group of channel `c` | Site base address plus `c`, for example `239.77.0.c`, on one UDP port |
 
-The detector stops when `permanent_mask_freq_ids` names a bin it does not hold, so `P` cannot be passed to it whole. The stage checks at startup that the detector's list equals `P` restricted to the local bins, and refuses to start otherwise.
+The detector stops when `permanent_mask_freq_ids` names a bin it does not hold, so `P` cannot be passed to it whole. Given the detector's list (`detector_permanent_freq_ids`), the stage checks at startup that it equals `P` restricted to the local bins, and refuses to start otherwise. The Kotekan templates do not set it, so the check runs only from a hand-written config.
 
 A channel whose pilot bin is in `P` is masked outright. The detector does not evaluate it, nobody sends it, and every node codes every bin of it `MASKED` with the reject bit at once. A bundle channel still `pending_campaign` must have its pilot in `P`, as the detector requires.
 
@@ -46,7 +46,7 @@ The stage consumes `dtv_stat`, copies the row `[n_peak, d_rho]` of each bound pi
 | returns 0 | flag (DTV present) |
 | `d_rho = 0`, or the untested row `(0, 2^64 - 1)` | no decision |
 
-It sends one packet per bound channel per frame. The packet carries the decision of its own frame `s` and of frame `s - 1`. The send is non-blocking. A packet that does not fit the socket buffer is dropped, and the receivers' gap rule handles it. The same packet goes to the pipeline's own receiver through a local feed, so the pilot node's bins of the channel are handled as on any sister.
+It sends one packet per bound channel per frame. The packet carries the decision of its own frame `s` and of frame `s - 1`. The send is non-blocking. A packet that does not fit the socket buffer is dropped, and the receivers' gap rule handles it. The pilot node's own receiver gets the same decisions through a local feed, so its bins of the channel are handled as on any sister. In Kotekan the receiver decides the statistic row itself; in `relay/node.py` the sender hands it the packet.
 
 ### Packet
 
@@ -68,7 +68,7 @@ A decision is 0 none (claims nothing), 1 no decision, 2 flag, 3 keep. The first 
 
 ### Receiver
 
-The receiver is the queue between the GPU correlator and `N2Accumulate`: `host_n2k_correlation_buffer` on the CHIME upgrade, with `C = gpu_buffer_depth = 4` slots (`config/chime/chime_upgrade_2numa.j2:115,980`). The GPU writes one frame per 41.94304 ms into the queue. The accumulator consumes the oldest frame in order. A frame leaves once every relayed channel with local bins is resolved for it. A channel's bins are kept only when its keep bit arrived. Otherwise they leave masked, and the code names the reason.
+The receiver is the queue between the GPU correlator and `N2Accumulate`: `host_n2k_correlation_buffer` on the CHIME upgrade, with `C = gpu_buffer_depth = 4` slots (`config/chime/chime_upgrade_2numa.j2:115,988-990`). The GPU writes one frame per 41.94304 ms into the queue. The accumulator consumes the oldest frame in order. A frame leaves once every relayed channel with local bins is resolved for it. A channel's bins are kept only when its keep bit arrived. Otherwise they leave masked, and the code names the reason.
 
 | Rule | When | Code |
 |---|---|---|
@@ -86,7 +86,7 @@ A frame once masked stays masked, even when a late or reordered packet brings it
 
 A packet may name a frame the node has not yet written, up to `F = 2` frames ahead, as when the sister's clock lags the pilot's. Its decisions wait for the write. A packet further ahead is refused, as is one with another epoch, instrument or bundle hash, or a channel with no local bins. A refused packet changes no frame and does not end link-down.
 
-The end of the queue leaves the waiting frames `C - spare - 1` slots: the GPU needs `spare` for its next write, and `N2Accumulate` may hold the previous frame for its even/odd pair. A frame released and not yet consumed does not count as waiting. On the CHIME upgrade, with `C = 4`, a frame therefore waits one write, 42 ms, and the correlator never stalls on the relay. The lag from a write to its bit is 5 ms median and 8 ms at p99.9 on loopback (P3 dry run, 2026-12-09), well inside the frame.
+The end of the queue leaves the waiting frames `C - spare - 1` slots: the GPU needs `spare` for its next write, and `N2Accumulate` may hold the previous frame for its even/odd pair. A frame released and not yet consumed does not count as waiting. On the CHIME upgrade, with `C = 4`, a frame therefore waits one write, 42 ms, and the correlator never stalls on the relay. The stage counts the waiting frames on the correlation buffer and the model on its own queue; the integration guide (Section 3.5, end of queue) gives the one case where they differ. The lag from a write to its bit is 5 ms median and 8 ms at p99.9 on loopback (P3 dry run, 2026-12-09), well inside the frame.
 
 So a frame is kept from its own packet. The next packet repeats its bit but arrives after the next write, when the frame has left. The repeat saves the frame only when the sister writes the frame later than the pilot. One lost or late packet costs its frame, and two lost packets cost two. At `C = 4` the 2-frame timeout never acts while the GPU writes. It sets the wait on a deeper queue, such as the Pathfinder's 24 frames, and when the writes stop.
 

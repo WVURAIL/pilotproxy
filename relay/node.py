@@ -32,6 +32,13 @@ def receive_sockets(port: int, groups: Sequence[str] = (), interface: str = LOOP
             for i in range(0, len(groups), GROUPS_PER_SOCKET)]
 
 
+def group_sockets(port: int, groups: Sequence[str], interface: str = LOOPBACK) -> list[socket.socket]:
+    """Sockets of a multicast pipeline: none when it has no group to join, as in Kotekan's receiver. A unicast
+    socket there would hold the port, and the next pipeline on the host could not bind it."""
+    groups = list(groups)
+    return receive_sockets(port, groups, interface) if groups else []
+
+
 def receive_socket(port: int, groups: Sequence[str] = (), interface: str = LOOPBACK, bind: str = "0.0.0.0"):
     """A socket that receives the multicast groups given on the port, or unicast when there are none."""
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -213,7 +220,7 @@ def cluster(instrument: int, epoch: int, lists, roles: msg.Roles, bundle_hash: i
     out = []
     for i, freqs in enumerate(lists):
         if multicast:
-            rx = receive_sockets(port, [msg.group(c) for c in local[i] if c not in bound[i]])
+            rx = group_sockets(port, [msg.group(c) for c in local[i] if c not in bound[i]])
             dest = {c: [(msg.group(c), port)] for c in bound[i]}
         else:
             rx = receive_sockets(port + i)

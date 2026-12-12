@@ -64,6 +64,11 @@ def read_raw(path: str | Path, num_elements: int = NUM_ELEMENTS, slot_samples: i
     problems. Samples between the slots, or past a slot's valid_to, are not present. Every slot must carry the same
     event, frequency and input count. Bytes after the last whole slot are listed in problems.
 
+    basebandReadout stamps every slot of a dump with the dump's window (event_start_seq, event_end_seq) and its
+    first sample (time0_fpga), and writes only samples inside the window. BasebandFileRaw appends to a file that
+    exists, so an event_id sent twice gives one file of two dumps: its slots differ in those fields and it is
+    refused. So is a file whose slots span more samples than the window, which bounds the memory of the read.
+
     basebandReadout fills every slot of a capture but the last, so a file of several slots with no full one, or
     with a slot that does not parse, was not written with slot_samples and is refused.
     """
@@ -81,6 +86,9 @@ def read_raw(path: str | Path, num_elements: int = NUM_ELEMENTS, slot_samples: i
                          ("num_elements", num_elements)):
         if (meta[field] != value).any():
             raise ValueError(f"{path}: slots differ in {field}, or it is not {value}; {hint}")
+    for field in ("event_start_seq", "event_end_seq", "time0_fpga"):
+        if (meta[field] != meta[field][0]).any():
+            raise ValueError(f"{path}: slots differ in {field}: the file holds more than one dump; {hint}")
     valid = meta["valid_to"]
     if ((valid < 0) | (valid > slot_samples)).any():
         raise ValueError(f"{path}: valid_to outside [0, {slot_samples}]; {hint}")
@@ -88,6 +96,10 @@ def read_raw(path: str | Path, num_elements: int = NUM_ELEMENTS, slot_samples: i
         raise ValueError(f"{path}: more than one slot and none holds {slot_samples} samples; {hint}")
     start = int(meta["frame_fpga_seq"].min())
     stop = int((meta["frame_fpga_seq"] + valid).max())
+    window = int(meta["event_end_seq"][0]) - int(meta["event_start_seq"][0])
+    if stop - start > window:
+        raise ValueError(f"{path}: the slots span {stop - start} samples, more than the event window of {window}; "
+                         f"{hint}")
     samples = np.zeros((stop - start, num_elements), np.uint8)
     present = np.zeros(stop - start, bool)
     for slot, seq, count in zip(slots["data"], meta["frame_fpga_seq"], valid):
@@ -102,14 +114,14 @@ def read_raw(path: str | Path, num_elements: int = NUM_ELEMENTS, slot_samples: i
                     meta["time0_ctime"][0], problems)
 
 
-def read_archive(path: str | Path) -> dict:
+def read_archive(path: str | Path, num_elements: int = NUM_ELEMENTS) -> dict:
     """Return one baseband_archiver HDF5 file as a capture; a sample that is 0x00 on every input is not present."""
     import h5py
 
     with h5py.File(path, "r") as handle:
         data = handle["baseband"]
-        if data.dtype != np.uint8 or data.ndim != 2:
-            raise ValueError(f"{path}: baseband is {data.dtype} {data.shape}, not uint8 [time, input]")
+        if data.dtype != np.uint8 or data.ndim != 2 or data.shape[1] != num_elements:
+            raise ValueError(f"{path}: baseband is {data.dtype} {data.shape}, not uint8 [time, {num_elements} inputs]")
         samples = data[()]
         attrs = handle.attrs
         present = samples.any(axis=1)

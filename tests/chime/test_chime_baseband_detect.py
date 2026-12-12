@@ -104,7 +104,7 @@ def test_header_layout_is_kotekans(tmp_path):
     assert {name: METADATA.fields[name][1] for name in METADATA.names} == {
         name: offset for name, (offset, _) in KOTEKAN_HEADER.items()}
     # a file built with the literal offsets, a different value in every field, and none of the reader's layout
-    values = dict(event_id=41, freq_id=736, event_start_seq=1001, event_end_seq=1002, time0_fpga=90000,
+    values = dict(event_id=41, freq_id=736, event_start_seq=89001, event_end_seq=91002, time0_fpga=90000,
                   time0_ctime=1765000000.5, time0_ctime_offset=3.0, first_packet_recv_time=4.0,
                   frame_fpga_seq=90000, valid_to=3, fpga0_ns=1005, num_elements=8, reserved=-1)
     data = np.arange(1, 4 * 8 + 1, dtype=np.uint8).reshape(4, 8)
@@ -303,6 +303,37 @@ def test_archive_gap_bad_inputs_and_grid(tmp_path, tool_run, bundle, voltages):
     capture["samples"], capture["present"] = capture["samples"][:BLOCK], capture["present"][:BLOCK]
     _, blocks = detect(capture, channels, grid_phase=START % BLOCK)
     assert [(b["fpga_seq_num"], b["status"] != "partial") for b in blocks] == [(START, True)]
+
+
+def test_a_frequency_with_no_capture_file_is_named(tmp_path, tool_run):
+    _, (code, report, output) = tool_run
+    # the bundle binds six freq_ids and the capture holds two of them
+    assert code == 0 and report["summary"]["freq_ids_without_capture"] == [675, 706, 736, 844]
+    assert "no capture file for freq_ids [675, 706, 736, 844]" in output
+    path, _ = tool_run
+    (tmp_path / "two").mkdir()
+    code, report, output = run_tool(tmp_path / "two", "--captures", str(path / "captures"), "--freq-ids", "614,491")
+    assert code == 0 and report["summary"]["freq_ids_without_capture"] == [] and "no capture file" not in output
+
+
+def test_an_archive_of_another_telescope_is_listed_and_the_rest_run(tmp_path, voltages):
+    good = write_raw(tmp_path / "c", 44, 614, START, captured(voltages, 614)[:2 * BLOCK])
+    small = write_archive(tmp_path / "c", 44, 491, START, np.full((BLOCK, 256), 0x88, np.uint8))
+    code, report, output = run_tool(tmp_path, "--captures", str(tmp_path / "c"), "--freq-ids", "614,491")
+    assert code == 0, output
+    problems = {c["file"]: c["problems"] for c in report["captures"]}
+    assert problems[str(good)] == [ALL_INPUTS_SUMMED] and report["summary"]["blocks_evaluated"] == 1
+    assert problems[str(small)][0].startswith("not read: ") and "not uint8 [time, 2048 inputs]" in problems[str(small)][0]
+    assert "Traceback" not in output
+
+
+def test_a_bundle_that_cannot_be_loaded_stops_the_run_with_one_line(tmp_path, voltages):
+    write_raw(tmp_path / "c", 45, 614, START, captured(voltages, 614)[:BLOCK])
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(ROOT / "src"), os.environ.get("PYTHONPATH", "")]))
+    result = subprocess.run([sys.executable, str(TOOL), "--bundle-dir", str(tmp_path / "no-such-bundle"),
+                             "--captures", str(tmp_path / "c")], capture_output=True, text=True, env=env)
+    assert result.returncode == 1 and "Traceback" not in result.stderr
+    assert result.stderr.startswith(f"{tmp_path / 'no-such-bundle'}: not a CHIME runtime bundle: ")
 
 
 def test_unbound_and_short_captures(tmp_path):

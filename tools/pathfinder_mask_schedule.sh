@@ -11,10 +11,18 @@
 # also appended to SCHEDULE, a CSV of valid_at_time_ns,enabled,posted_time_ns that dtv-relay's
 # analysis tools (--schedule) read to label each N2 sample.
 #
+# Every switch is read back: after SETTLE seconds each host of NODES must hold it in its active config
+# (GET /config), or the switch is posted again, up to RETRIES more times. choco can answer "queued" for a
+# switch that never reaches a node, so a run without NODES is not checked.
+#
 # Settings, from the environment:
 #   BLOCK   seconds per block (600)          BLOCKS  number of blocks (6; even gives as many on as off)
-#   LEAD    seconds of lead per switch (20)   TARGET  choco group or node, e.g. cx/cx47 (cx)
-#   CHOCO   the choco command (choco)         SCHEDULE  the schedule CSV, appended (mask_schedule.csv)
+#   LEAD    seconds of lead per switch (20)   TARGET  choco groups or nodes, space-separated, e.g.
+#   CHOCO   the choco command (choco)                 "cx/cx51 cx/cx27 cx/cx52" (cx: every X-engine)
+#   SCHEDULE  the schedule CSV, appended (mask_schedule.csv)
+#   NODES   hosts to read each switch back from, e.g. "cx51 cx27 cx52" (none: no read-back)
+#   PORT    their REST port (12048)           SETTLE  seconds from a post to its read-back (5)
+#   RETRIES extra posts of a switch that did not arrive (2)
 set -u
 CHOCO=${CHOCO:-choco}
 TARGET=${TARGET:-cx}
@@ -22,25 +30,64 @@ BLOCK=${BLOCK:-600}
 BLOCKS=${BLOCKS:-6}
 LEAD=${LEAD:-20}
 SCHEDULE=${SCHEDULE:-mask_schedule.csv}
+NODES=${NODES:-}
+PORT=${PORT:-12048}
+SETTLE=${SETTLE:-5}
+RETRIES=${RETRIES:-2}
 [ -s "$SCHEDULE" ] || echo "valid_at_time_ns,enabled,posted_time_ns" > "$SCHEDULE"
+[ -n "$NODES" ] || echo "NODES is not set: the switches are not read back"
 stamp() { date -u +%FT%TZ; }
 
+holds() {  # endpoint, wanted: every host of NODES holds "wanted" in its active config
+    local node got
+    [ -n "$NODES" ] || return 0
+    sleep "$SETTLE"
+    for node in $NODES; do
+        got=$(curl -s -m 5 "http://$node:$PORT/config" | python3 -c '
+import json, sys
+block = json.load(sys.stdin).get(sys.argv[1], {})
+show = lambda v: str(int(v)) if isinstance(v, (int, float)) and not isinstance(v, bool) else str(v).lower()
+print(" ".join(show(block.get(key)) for key in sys.argv[2:]))' "$1" $3 2>/dev/null)
+        if [ "$got" != "$2" ]; then
+            echo "$(stamp) $node holds $1 '$got', wanted '$2'"
+            return 1
+        fi
+    done
+}
+
 mask() {
-    local posted at
-    posted=$(date +%s%N)
-    at=$(( (posted / 1000000000 + LEAD) * 1000000000 ))
-    echo "$(stamp) mask $1 from valid_at_time_ns $at"
-    if "$CHOCO" set "$TARGET" dtv_mask_enabled "{\"enabled\": $1, \"valid_at_time_ns\": $at}"; then
-        echo "$at,$1,$posted" >> "$SCHEDULE"
-    else
-        echo "$(stamp) choco set dtv_mask_enabled $1 FAILED"
-    fi
+    local posted at target sent try
+    for ((try = 0; try <= RETRIES; try++)); do
+        posted=$(date +%s%N)
+        at=$(( (posted / 1000000000 + LEAD) * 1000000000 ))
+        echo "$(stamp) mask $1 from valid_at_time_ns $at"
+        sent=1
+        for target in $TARGET; do
+            "$CHOCO" set "$target" dtv_mask_enabled "{\"enabled\": $1, \"valid_at_time_ns\": $at}" \
+                || { echo "$(stamp) choco set $target dtv_mask_enabled $1 FAILED"; sent=0; }
+        done
+        if ((sent)) && holds dtv_mask_enabled "$1 $at" "enabled valid_at_time_ns"; then
+            echo "$at,$1,$posted" >> "$SCHEDULE"
+            return 0
+        fi
+    done
+    echo "$(stamp) mask $1 DID NOT ARRIVE in $((RETRIES + 1)) posts"
+    failed=1
 }
 
 write() {
-    echo "$(stamp) recording $1"
-    "$CHOCO" set "$TARGET" dtv_write_enabled "{\"enabled\": $1}" \
-        || echo "$(stamp) choco set dtv_write_enabled $1 FAILED"
+    local target sent try
+    for ((try = 0; try <= RETRIES; try++)); do
+        echo "$(stamp) recording $1"
+        sent=1
+        for target in $TARGET; do
+            "$CHOCO" set "$target" dtv_write_enabled "{\"enabled\": $1}" \
+                || { echo "$(stamp) choco set $target dtv_write_enabled $1 FAILED"; sent=0; }
+        done
+        if ((sent)) && holds dtv_write_enabled "$1" "enabled"; then return 0; fi
+    done
+    echo "$(stamp) recording $1 DID NOT ARRIVE in $((RETRIES + 1)) posts"
+    failed=1
 }
 
 wait_until() {
@@ -49,6 +96,7 @@ wait_until() {
     [ "$1" -gt "$now" ] && sleep $(($1 - now))
 }
 
+failed=0
 mask false
 write true
 start=$(date +%s)
@@ -60,4 +108,5 @@ wait_until $((start + BLOCKS * BLOCK - LEAD))
 mask false
 sleep "$LEAD"
 write false
+if ((failed)); then echo "$(stamp) done, with switches that did not arrive"; exit 1; fi
 echo "$(stamp) done"

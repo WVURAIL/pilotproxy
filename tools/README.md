@@ -17,7 +17,9 @@ Run each command with --help. Store new outputs separately from existing data.
   pathfinder_baseband_replay.py (each whole detector block of a triggered baseband dump through the stage's
   packing and the CPU reference, compared bit for bit with the dtv_stat Kotekan recorded).
   With a fine_decision_v3 bundle (--bundle-dir), check_pathfinder_dtv_run.py and compare_pathfinder_dtv_mask.py
-  decide the v3 channels from their dtv_stat rows at the word N2 applies.
+  decide the v3 channels from their dtv_stat rows at the word N2 applies. check_pathfinder_dtv_run.py exits 2
+  (FAIL: nothing was compared) when no channel has a window, and 1 (FAIL:) when a channel has no window or no
+  present block.
 - Detect-only runs: sweep_dtv_words.py (each frame's keep word ceil(2^16 n / d), and the kept fraction at every
   word per channel and UTC hour, from Pathfinder recv files or CHIME raw files),
   report_chime_fixed_words.py (CHIME: kept fraction and cost of each bound word per night, and the control's

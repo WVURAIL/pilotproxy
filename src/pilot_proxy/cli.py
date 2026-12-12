@@ -291,8 +291,11 @@ def _cmd_fixed_words(args: argparse.Namespace) -> None:
     from pilot_proxy.fixed_word import words_from_inputs
 
     if args.output.exists():
-        raise SystemExit(f"{args.output} exists; a word table is never overwritten")
-    table = words_from_inputs(args.inputs_dir, inputs=args.summed_inputs, worst_case=args.worst_case)
+        raise SystemExit(f"FAIL: {args.output} exists; a word table is never overwritten")
+    try:
+        table = words_from_inputs(args.inputs_dir, inputs=args.summed_inputs, worst_case=args.worst_case)
+    except ValueError as exc:
+        raise SystemExit(f"FAIL: {exc}") from exc
     write_json_strict(args.output, table)
     for channel, row in table["channels"].items():
         budget = {True: "within budget", False: "over budget", None: "no archive result"}[row["within_budget"]]
@@ -303,11 +306,15 @@ def _cmd_fixed_words(args: argparse.Namespace) -> None:
 def _cmd_bind_fixed_words(args: argparse.Namespace) -> None:
     from pilot_proxy.fixed_word_bundle import bind_fixed_words
 
-    summary = bind_fixed_words(bundle_dir=args.bundle_dir, words=args.words, reviewer=args.reviewer,
-                               epoch=args.epoch, control_word_q16=args.control_word_q16, output_dir=args.output_dir,
-                               qualify_report=args.qualify, allow_worst_case=args.allow_worst_case,
-                               allow_over_budget=args.allow_over_budget)
+    try:
+        summary = bind_fixed_words(bundle_dir=args.bundle_dir, words=args.words, reviewer=args.reviewer,
+                                   epoch=args.epoch, control_word_q16=args.control_word_q16,
+                                   output_dir=args.output_dir, qualify_report=args.qualify,
+                                   allow_worst_case=args.allow_worst_case, allow_over_budget=args.allow_over_budget)
+    except ValueError as exc:
+        raise SystemExit(f"FAIL: {exc}") from exc
     print(json.dumps(summary, indent=2))
+
 
 def _cmd_pathfinder_words(args: argparse.Namespace) -> None:
     from pilot_proxy.pathfinder_words import pathfinder_words

@@ -212,3 +212,66 @@ def test_validator_still_reads_a_binding_v2_record(exported, tmp_path):
         row["provenance"]["fixed_word"] = dict(schema="pilotproxy-fixed-word-binding-v2",
                                                words_sha256=record["words_sha256"], word_q16=record["word_q16"])
     assert _edited(tmp_path / "bound", tmp_path, older) == []
+
+
+# ---- the two commands through cli.main, as an operator runs them
+
+def _cli(*argv):
+    from pilot_proxy import cli
+
+    assert cli.main([str(a) for a in argv]) == 0
+
+
+def test_cli_fixed_words_writes_the_committed_tables(tmp_path, capsys):
+    words, worst = tmp_path / "words.json", tmp_path / "worst.json"
+    _cli("fixed-words", "--inputs-dir", TABLE.parent, "--summed-inputs", 2048, "--output", words)
+    assert json.loads(words.read_text()) == json.loads(TABLE.read_text())
+    out = capsys.readouterr().out
+    assert "channel 29: word 72743 " in out and "channel 15: " in out and "over budget" in out
+    _cli("fixed-words", "--inputs-dir", TABLE.parent, "--summed-inputs", 2048, "--worst-case", "--output", worst)
+    assert json.loads(worst.read_text()) == json.loads(WORST.read_text())
+    # another input count gives other words; an existing table is never written over
+    other = tmp_path / "other.json"
+    _cli("fixed-words", "--inputs-dir", TABLE.parent, "--summed-inputs", 1024, "--output", other)
+    assert json.loads(other.read_text())["inputs"] == 1024
+    assert json.loads(other.read_text())["channels"]["29"]["word_q16"] != 72743
+    before = words.read_bytes()
+    with pytest.raises(SystemExit, match="never overwritten"):
+        _cli("fixed-words", "--inputs-dir", TABLE.parent, "--summed-inputs", 1024, "--output", words)
+    assert words.read_bytes() == before
+
+
+def test_cli_bind_fixed_words_binds_the_words_and_passes_every_option(exported, tmp_path, table, capsys):
+    base = ["bind-fixed-words", "--bundle-dir", exported, "--reviewer", "D. Gormley", "--epoch", "test epoch",
+            "--control-word-q16", 73989]
+    _cli(*base, "--words", TABLE, "--output-dir", tmp_path / "bound")
+    summary = json.loads(capsys.readouterr().out)
+    assert summary["bound_channels"] == list(WITHIN) and summary["qualified"] is False
+    assert summary["words_sha256"] == hashlib.sha256(TABLE.read_bytes()).hexdigest()
+    assert not validate_runtime_weight_bundle(bundle_dir=tmp_path / "bound").get("errors")
+    rows = _profiles(tmp_path / "bound")
+    assert {c: rows[c]["cfar_multiplier_q16"] for c in WITHIN} == {c: table["channels"][str(c)]["word_q16"]
+                                                                  for c in WITHIN}
+    assert rows[37]["status"] == "control" and rows[37]["cfar_multiplier_q16"] == 73989
+    assert all("mask_qualification" not in rows[c]["provenance"] for c in WITHIN)
+
+    report = tmp_path / "detect_only_report.json"
+    report.write_text('{"run": "detect-only"}')
+    _cli(*base, "--words", TABLE, "--output-dir", tmp_path / "qualified", "--qualify", report)
+    assert json.loads(capsys.readouterr().out)["qualified"] is True
+    digest = hashlib.sha256(report.read_bytes()).hexdigest()
+    rows = _profiles(tmp_path / "qualified")
+    assert all(rows[c]["provenance"]["mask_qualification"] == dict(test_report_sha256=digest, reviewer="D. Gormley")
+               for c in WITHIN)
+
+    # the worst-case table needs both flags; each one reaches the binder
+    with pytest.raises(ValueError, match="worst-case table"):
+        _cli(*base, "--words", WORST, "--output-dir", tmp_path / "worst", "--allow-over-budget")
+    with pytest.raises(ValueError, match="no archive result"):
+        _cli(*base, "--words", WORST, "--output-dir", tmp_path / "worst", "--allow-worst-case")
+    _cli(*base, "--words", WORST, "--output-dir", tmp_path / "worst", "--allow-worst-case", "--allow-over-budget")
+    summary = json.loads(capsys.readouterr().out)
+    assert summary["worst_case"] is True and summary["over_budget_allowed"] == list(WITHIN)
+    rows = _profiles(tmp_path / "worst")
+    worst = json.loads(WORST.read_text())["channels"]
+    assert {c: rows[c]["cfar_multiplier_q16"] for c in WITHIN} == {c: worst[str(c)]["word_q16"] for c in WITHIN}

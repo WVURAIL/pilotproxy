@@ -8,7 +8,7 @@ import importlib
 import sys
 from pathlib import Path
 
-BASE_MODULES = ("h5py", "matplotlib", "yaml", "scipy", "cryptography")
+BASE_MODULES = ("h5py", "hdf5plugin", "matplotlib", "yaml", "scipy", "cryptography")
 
 
 def _module_path(module: object) -> str:

@@ -411,7 +411,7 @@ bit, and bits 4 to 6 are 0 (`analysis/records.py`).
 | frequency map change mid-run | the detector stops with a fatal error on a `coarse_freq` change (`cudaPilotProxyDetector.cpp:644-647`), as does `N2Accumulate` (`N2Accumulate.cpp:517-521`). The affected nodes restart |
 | host wall-clock step | no effect: the timeout uses the monotonic clock |
 | F-engine resync | cluster-wide. Every node restarts and reads the new epoch. Packets of the old epoch are refused, and the queued frames leave masked `EPOCH` |
-| receiver stage fails | stop the pipeline with an error, never stall it. `N2Accumulate` waits on each input with no timeout (`N2Accumulate.cpp:370-421`), so a watchdog must stop the pipeline if a frame has not left the queue within `C` frames of its write |
+| receiver stage fails | stop the pipeline with an error, never stall it. `N2Accumulate` waits on each input with no timeout (`N2Accumulate.cpp:370-421`), so the receiver never holds a frame once `C - spare - 1` frames wait (the end-of-queue rule masks it out), and an error in the stage stops Kotekan (`FATAL_ERROR`, or an exception that ends the process) for the service daemon to restart. Nothing stops a receiver thread that hangs without an error |
 | metadata mismatch into the consumer | fatal, as today (`N2Accumulate.cpp:435-536`). The stage copies the frame's metadata from the local gate frame, so this is a receiver bug |
 
 ### 3.9 What "mask" means, and where it is counted
@@ -693,7 +693,7 @@ Run a clean pass, then repeat with each of these:
     without the relay.
 11. **The relay layer stopped.** Link-down on every sibling of every channel, the GPU at its normal
     pace, and recovery on the first packet.
-12. **The receiver stage killed.** The watchdog stops the pipeline with an error; it does not stall.
+12. **The receiver stage fails.** An error in the stage stops Kotekan with an error; it does not stall.
 13. **The queue.** Every packet delayed by just under the wait: every frame kept, the
     correlation-buffer occupancy at most `C - 1`, and the GPU never waiting for a free slot.
 14. **The operator switch.** Under mask every relayed bin is masked, under pass bit-identical to a

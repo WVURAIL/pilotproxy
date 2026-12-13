@@ -281,21 +281,19 @@ def test_epoch_change_clears_the_queue():
     assert rx.codes()[0] == msg.KEPT and rx.r.refused["epoch"] == 1
 
 
-def test_operator_switch_masks_or_passes_every_relayed_bin():
+def test_operator_switch_passes_every_relayed_bin():
     rx = Rx(timeout=0, k=10)
     rx.write(0)
-    rx.r.set_mode("mask", 0.5 * T)
+    rx.r.set_mode("pass", 0.5 * T)
     rx.write(1)
-    assert rx.codes() == {0: msg.OFF | X, 1: msg.OFF | X}
-    rx.r.set_mode("pass", 1.5 * T)
+    assert rx.codes() == {0: msg.OFF, 1: msg.OFF}  # passed through: no reject bit
+    rx.r.set_mode("wait", 1.5 * T)
     rx.write(2)
-    assert rx.codes()[2] == msg.OFF  # passed through: no reject bit
-    rx.r.set_mode("wait", 2.5 * T)
-    rx.write(3)
-    rx.packet(3, F, K)
-    assert rx.codes()[3] == msg.DTV | X
-    with pytest.raises(ValueError):
-        rx.r.set_mode("off")
+    rx.packet(2, F, K)
+    assert rx.codes()[2] == msg.DTV | X
+    for mode in ("mask", "off"):
+        with pytest.raises(ValueError):
+            rx.r.set_mode(mode)
 
 
 @pytest.mark.parametrize("change, reason", [(dict(epoch=EPOCH + 1), "epoch"), (dict(hash=HASH ^ 1), "hash"),

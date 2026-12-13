@@ -320,11 +320,11 @@ pilot clock more than `F` frames ahead. It does not end link-down.
   brings its bit. The late decision is counted.
 - **Epoch change.** On an F-engine resync the queued frames leave, with their waiting channels
   masked `EPOCH`, and the receiver's state clears.
-- **Operator switch.** A setting stops the waiting. Under mask every relayed bin is masked `OFF`;
-  under pass every relayed bin passes with code `OFF` and no reject bit. Frames waiting when the
-  switch is set are resolved the same way. A packet accepted under pass decides nothing and is not
-  kept for a later frame. On a sister that writes after the pilot, the packet for the first frame
-  after switch-on arrives before that frame's write, under pass, and is dropped: the frame is
+- **Operator switch.** Switched off, the receiver stops waiting: every relayed bin passes with code
+  `OFF` and no reject bit, and frames waiting when the switch is set off are resolved the same way.
+  A packet accepted while off decides nothing and is not kept for a later frame. On a sister that
+  writes after the pilot, the packet for the first frame after switch-on arrives before that frame's
+  write, while the switch is still off, and is dropped: the frame is
   decided by the next packet's repeat of `s - 1`, and is masked by the gap, timeout or end-of-queue
   rule when that packet is lost. The stage and the model do the same.
 - **Threads.** The network thread receives and applies packets. The frame-clocked thread writes
@@ -380,7 +380,7 @@ the #1924 head cbe3e5144 a `dtv_buf` byte of 1 masks and any byte other than 0 o
 | `QUEUE_END` | 7 | the GPU needed the frame's slot | yes |
 | `LINK_DOWN` | 8 | the channel was in link-down | yes |
 | `EPOCH` | 9 | the epoch changed while the frame waited | yes |
-| `OFF` | 10 | the operator switch | under mask |
+| `OFF` | 10 | the operator switch is off | no |
 | `MASKED` | 11 | the bin is in `P`, or its channel's pilot bin is (at once) | yes |
 
 **The gate byte and the code.** The (B) DTV input of `N2Accumulate`, `in_dtv_gate_buf`, is the
@@ -519,7 +519,7 @@ Section 3.9. (B) is implemented on the Kotekan branch `pilotproxy-fixed-word` (k
   correlation frame, and the period equals `sub_integration_ntime`. These are checked like the
   other five streams (`:435-521`), and frames must be consecutive (`:531-536`).
 - **Action** per (frame, `f`), from the gate byte (Section 3.7):
-  - 1 (`KEPT`, `NOT_RELAYED`, and `OFF` under pass): no change;
+  - 1 (`KEPT`, `NOT_RELAYED` and `OFF`): no change;
   - 0 (every code with the reject bit): the frame's even/odd pair is skipped at `f`. It adds
     nothing to the visibilities, the variance or the valid count. Its received ticks are left out
     of `n_rfi_only_fpga_ticks` and reported in the metric
@@ -696,7 +696,7 @@ Run a clean pass, then repeat with each of these:
 12. **The receiver stage fails.** An error in the stage stops Kotekan with an error; it does not stall.
 13. **The queue.** Every packet delayed by just under the wait: every frame kept, the
     correlation-buffer occupancy at most `C - 1`, and the GPU never waiting for a free slot.
-14. **The operator switch.** Under mask every relayed bin is masked, under pass bit-identical to a
+14. **The operator switch.** Switched off, every relayed bin is bit-identical to a
     run without the relay.
 15. **An epoch change.** Every node restarts, and no old-epoch packet marks a frame.
 

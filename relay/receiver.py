@@ -55,8 +55,8 @@ class Receiver:
         self.relayed = frozenset(self.coarse_freq if sister_freq_ids is None else sister_freq_ids)
         self.local = msg.local_channels(instrument, roles, [k for k in self.coarse_freq if k in self.relayed])
         self.on_release, self.on_alarm = on_release, on_alarm
-        if mode not in ("wait", "mask", "pass"):
-            raise ValueError(f"mode {mode!r}: wait, mask or pass")
+        if mode not in ("wait", "pass"):
+            raise ValueError(f"mode {mode!r}: wait or pass")
         self.mode = mode
         self.lock = threading.Lock()
         self.counts: Counter = Counter()  # release code (without the reject bit) -> (channel, frame) records
@@ -80,20 +80,17 @@ class Receiver:
 
     # operator
     def set_mode(self, mode: str, now: float = 0.0):
-        """wait: the release rules. mask: every relayed bin masked at once. pass: every relayed bin passed through."""
-        if mode not in ("wait", "mask", "pass"):
-            raise ValueError(f"mode {mode!r}: wait, mask or pass")
+        """wait: the release rules. pass: every relayed bin passed through, code OFF with no reject bit."""
+        if mode not in ("wait", "pass"):
+            raise ValueError(f"mode {mode!r}: wait or pass")
         with self.lock:
             self.mode = mode
             if mode != "wait":
                 for fr in self.queue:
                     for c, code in fr.state.items():
                         if code is PENDING:
-                            fr.state[c] = self._off()
+                            fr.state[c] = msg.OFF
                 self._release(now)
-
-    def _off(self) -> int:
-        return msg.OFF | (msg.REJECT_BIT if self.mode == "mask" else 0)
 
     def set_epoch(self, epoch: int, now: float):
         """An F-engine resync: the queued frames leave, undecided channels masked EPOCH, and the state clears."""
@@ -145,7 +142,7 @@ class Receiver:
 
     def _initial(self, c: int, f: int) -> int | None:
         if self.mode != "wait":
-            return self._off()
+            return msg.OFF
         d = self.early.get((c, f))
         if d is not None:
             return _code(d)

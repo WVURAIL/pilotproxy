@@ -80,7 +80,7 @@ The receiver is the queue between the GPU correlator and `N2Accumulate`: `host_n
 | End of queue | A write leaves `C - spare - 1` frames waiting, and `f` is the oldest. On the CHIME upgrade that is the next write | `QUEUE_END` |
 | Link-down | `K = 3` consecutive writes passed with no packet of the channel. A frame masked by the timeout or the end of the queue while the channel is in link-down is counted link-down. Any packet of the channel ends link-down | `LINK_DOWN` |
 | Epoch | The node's epoch changes. The queue is released and its state cleared | `EPOCH` |
-| Operator switch | The switch is set to mask (or to pass, with no reject bit) | `OFF` |
+| Operator switch | The switch is off: every relayed bin passes, with no reject bit | `OFF` |
 
 A frame once masked stays masked, even when a late or reordered packet brings its bit. The GPU never waits: the end-of-queue rule frees a slot at the write. The network thread receives and applies packets. The frame-clocked thread writes frames and runs the timeouts. They share the queue under a lock. A channel in link-down for more than 1 s raises an alarm. The receiver counts every release by code and channel, and every refused packet by reason.
 

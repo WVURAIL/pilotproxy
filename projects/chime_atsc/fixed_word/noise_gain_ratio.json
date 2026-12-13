@@ -1,0 +1,41 @@
+{
+ "schema": "pilotproxy-noise-gain-ratio-v1",
+ "note": "h_c, the model noise gain at the target over that at the references (pilot_passband.json model): the pilot's excess over the null is delta/h_c",
+ "provenance": {
+  "records": "dissertation-proposal/data/assembly",
+  "sha256": {
+   "coupling/phase_call.json": "8400fcaafee421b30311882bf56f15dd34942ba25b7188482c024e776b832672",
+   "pilot_passband.json": "a9b19247f0d37ffec4f521bf70dd4f8353b740bd5e74c889a0283ea4ed9b72aa",
+   "model_thresholds.json": "46bd9b9d0d4e887ad8d16d5ae3bf9c6bb22269300492551ba47e211f379f1cca",
+   "analytic/inputs/second_test_direct.json": "40b62d53501f353a638141a959a6c7126f02c48e2b57dbf262b4d59fc605e581",
+   "analytic/inputs/second_test.json": "6af08f5e836e9f23b9c642a3eb90ce32cc7b269117b0c3d554a99d97ce7757c2",
+   "analytic/archive.json": "14aa38736a3fe7d9e8888b70ab1469bff878de7f5f65732661d3605ea00c1c0a",
+   "analytic/inputs/power_limits.json": "7b53309cd58448bb70d46aba438c08c5ac8715e5473856cf1c82339665dba328"
+  }
+ },
+ "channels": {
+  "14": 1.000258922718531,
+  "15": 0.9993885003700461,
+  "16": 1.0012867835331603,
+  "17": 1.0006278326981317,
+  "18": 0.996852677945474,
+  "19": 1.0008738185241968,
+  "20": 1.0011285885743864,
+  "21": 0.996379656756807,
+  "22": 1.0009011893992352,
+  "23": 1.0010747933153623,
+  "24": 0.9975290021552371,
+  "25": 1.0007644833471745,
+  "26": 1.000269491639698,
+  "27": 1.0005377857110263,
+  "28": 1.000258446921528,
+  "29": 0.9985214154011747,
+  "30": 1.001272464846295,
+  "31": 1.0005958001297786,
+  "32": 0.9956739274977996,
+  "33": 1.0008186657936793,
+  "34": 1.0010007086083739,
+  "35": 0.9965284386128738,
+  "36": 1.0003715910170239
+ }
+}

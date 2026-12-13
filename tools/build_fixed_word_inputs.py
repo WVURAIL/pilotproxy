@@ -11,16 +11,18 @@ profile and weights. All by channel:
                       rule of pilot_proxy.fixed_word: a channel that passes has f_c = ln(1/(1 - Phi(3)))/N_s and
                       f_n = 1/N_s, N_s = 365 daily phases of the survey; any other f_c = 1, f_n = 1/N_s and a
                       remainder f_s = 1 - 1/N_s.
-  second_test.json    test and bias_at_limit b from analytic/inputs/second_test.json; growth_per_power G from
-                      coupling/noise_budget.json "s_meas" for the noise test and, for the remainder test,
-                      analytic/inputs/remainder_reference.json, the forecast at P_ref = a_lim/(N_s - 1); f_n
-                      and f_s of the rule.
+  second_test.json    test and bias_at_limit b (full precision) from analytic/inputs/second_test.json;
+                      growth_per_power G from analytic/inputs/second_test_direct.json, the growth per power at
+                      which the closed form of the test returns the second shelf solved on the direct forecast;
+                      f_n and f_s of the rule, which must be those of the direct solve.
   power_limits.json   power limit a_lim (model_thresholds.json): the searched limit or, if lower, the shared
                       tolerance of the channel's bins (shared_tolerance.json); checked against
                       analytic/inputs/power_limits.json
   pilot_passband.json r_c of the channelizer model (pilot_passband.json "model")
   null_level.json     mu_0 = 2 |w_t|^2 / (|w_lo|^2 + |w_up|^2) of the deployed weights, times the model ratio of
                       the target to the reference noise gain (pilot_passband.json "model")
+  noise_gain_ratio.json  that model ratio h_c of the target to the reference noise gain: the pilot's excess over
+                      the null is delta / h_c
   receiver.json       the receiver profile id, its SHA-256 and input count, and each channel's mu_0, which
                       bind-fixed-words compares with the bundle
   budget.json         the archive result of each word (analytic/archive.json): within budget, cost, kappa
@@ -45,8 +47,8 @@ DTV_CHANNELS = tuple(range(14, 37))
 RECEIVER = CONFIGS_DIR / "receiver_profiles" / "chime_dtv_fengine.json"
 CORE = CONFIGS_DIR / "detector_core" / "pilotproxy_cuda_local_reference_power_ratio.json"
 TEMPLATE = Path(__file__).resolve().parents[1] / "projects" / "chime_atsc" / "second_test.template.json"
-SOURCES = ("coupling/phase_call.json", "pilot_passband.json", "model_thresholds.json", "coupling/noise_budget.json",
-           "analytic/inputs/remainder_reference.json", "analytic/inputs/second_test.json", "analytic/archive.json",
+SOURCES = ("coupling/phase_call.json", "pilot_passband.json", "model_thresholds.json",
+           "analytic/inputs/second_test_direct.json", "analytic/inputs/second_test.json", "analytic/archive.json",
            "analytic/inputs/power_limits.json")
 
 
@@ -82,7 +84,7 @@ def weight_nulls(channels: list[int]) -> tuple[dict[int, float], dict[str, str]]
 
 def build(records: Path, template: dict, channels: tuple[int, ...] = DTV_CHANNELS) -> dict[str, dict]:
     """Return the input files, refusing any channel of `channels` that cannot be filled."""
-    phase, passband, thresholds, noise_budget, remainder_reference, record_second, _, analytic_limits = (
+    phase, passband, thresholds, direct, record_second, _, analytic_limits = (
         _rows(records / name) for name in SOURCES)
     archive = json.loads((records / "analytic/archive.json").read_text())
     second, coupling, dropped = {}, {}, {}
@@ -98,21 +100,14 @@ def build(records: Path, template: dict, channels: tuple[int, ...] = DTV_CHANNEL
         given, ph = record_second[c], phase[c]
         test = given["test"]
         row = dict(test=test, bias_at_limit=given["bias_at_limit"])
-        if test == "noise":
-            if c not in noise_budget:
-                dropped[c] = "no noise budget"
-                continue
-            n = noise_budget[c]["s_meas"]
-            row["growth_per_power"] = n["growth"] / n["P_d_mK2"]
-        else:
-            if c not in remainder_reference:
-                dropped[c] = "no remainder reference"
-                continue
-            m = remainder_reference[c]
-            if m["N"] != fixed_word.SURVEY_PHASES:
-                raise ValueError(f"channel {c}: remainder_reference.json is at N = {m['N']}, not the survey's "
-                                 f"{fixed_word.SURVEY_PHASES}")
-            row["growth_per_power"] = m["growth_per_power"]
+        if c not in direct:
+            dropped[c] = "no direct second test"
+            continue
+        d = direct[c]
+        if (d["test"], d["bias_at_limit"]) != (test, given["bias_at_limit"]):
+            raise ValueError(f"channel {c}: second_test_direct.json is for {d['test']} with b = {d['bias_at_limit']}, "
+                             f"not {test} with b = {given['bias_at_limit']}")
+        row["growth_per_power"] = d["growth_per_power"]
         call = fixed_word.phase_call(ph["s"], ph["floor"])
         if call != ph["call"]:
             raise ValueError(f"channel {c}: phase_call.json calls {ph['call']}, the rule (T_CALL) calls {call}")
@@ -120,6 +115,8 @@ def build(records: Path, template: dict, channels: tuple[int, ...] = DTV_CHANNEL
             raise ValueError(f"channel {c}: model_thresholds.json and analytic/inputs/power_limits.json differ")
         rule = fixed_word.coupling_rule(call, test)
         row.update({k: v for k, v in rule.items() if k != "coupling"})
+        if (d["noise_fraction"], d["steady_fraction"]) != (row["noise_fraction"], row.get("steady_fraction")):
+            raise ValueError(f"channel {c}: second_test_direct.json is not at the fractions of the coupling rule")
         coupling[c] = dict(rule, captures=ph["N"], temporal_factor=ph["s"], temporal_floor=ph["floor"],
                            survey_phases=fixed_word.SURVEY_PHASES, coupling_level=fixed_word.COUPLING_LEVEL,
                            **{"class": call})
@@ -131,11 +128,12 @@ def build(records: Path, template: dict, channels: tuple[int, ...] = DTV_CHANNEL
 
     mu0, receiver = weight_nulls(built)
     profile = json.loads(RECEIVER.read_text())
-    null, rc, limits = {}, {}, {}
+    null, rc, limits, gains = {}, {}, {}, {}
     for c in built:
         model = passband[c]["model"]
         rc[str(c)] = model["r_c"]
-        null[str(c)] = mu0[c] * model["noise_gain_target"] / model["noise_gain_reference"]
+        gains[str(c)] = model["noise_gain_target"] / model["noise_gain_reference"]
+        null[str(c)] = mu0[c] * gains[str(c)]
         limits[str(c)] = thresholds[c]["power_limit"]
     results = {int(r["channel"]): r for r in archive["channels"]}
     budget = {str(c): dict(word_q16=results[c]["words"]["measured"], within_budget=results[c]["archive"]["within_budget"],
@@ -162,6 +160,10 @@ def build(records: Path, template: dict, channels: tuple[int, ...] = DTV_CHANNEL
                                 note="mu_0 of the deployed weights times the model noise-gain ratio of the target "
                                      "to the references (pilot_passband.json model)", provenance=provenance,
                                 channels=null),
+        "noise_gain_ratio.json": dict(schema=schemas["noise_gain_ratio.json"],
+                                      note="h_c, the model noise gain at the target over that at the references "
+                                           "(pilot_passband.json model): the pilot's excess over the null is delta/h_c",
+                                      provenance=provenance, channels=gains),
         "receiver.json": dict(schema=schemas["receiver.json"], **receiver,
                               num_input_streams=int(profile["input_streams"]["num_input_streams"]),
                               note="mu_0 (null_power_ratio) of the deployed weights; bind-fixed-words compares it, "

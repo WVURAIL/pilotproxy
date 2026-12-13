@@ -1,170 +1,169 @@
 {
- "schema": "pilotproxy-second-test-v3",
- "note": "Second test per channel (dissertation proposal). test and bias_at_limit b come from the proposal's analytic/inputs/second_test.json. A channel that passes the phase call takes the noise test, and one that fails it the remainder test. G comes from the reference forecast, and the fractions from the coupling rule, noise_fraction = 1/N_s and the remainder steady_fraction = 1 - 1/N_s. Fractions are of the coupled power.",
+ "schema": "pilotproxy-second-test-v4",
+ "note": "Second test per channel (dissertation proposal). test and bias_at_limit b come from the proposal's analytic/inputs/second_test.json. A channel that passes the phase call takes the noise test, and one that fails it the remainder test. b is at full precision. G is the growth per power at which the closed form of the test returns the second shelf solved on the direct forecast (the proposal's analytic/inputs/second_test_direct.json), and the fractions from the coupling rule, noise_fraction = 1/N_s and the remainder steady_fraction = 1 - 1/N_s. Fractions are of the coupled power.",
  "provenance": {
   "records": "dissertation-proposal/data/assembly",
   "sha256": {
-   "coupling/phase_call.json": "8c216f9aaf4db63cd29802c18d1834e3955c880026bf5393be3018471da695c2",
+   "coupling/phase_call.json": "8400fcaafee421b30311882bf56f15dd34942ba25b7188482c024e776b832672",
    "pilot_passband.json": "a9b19247f0d37ffec4f521bf70dd4f8353b740bd5e74c889a0283ea4ed9b72aa",
    "model_thresholds.json": "46bd9b9d0d4e887ad8d16d5ae3bf9c6bb22269300492551ba47e211f379f1cca",
-   "coupling/noise_budget.json": "bd19c884c4d9ddfb824655d708868b47304e7c9b824081f5d776937549bc00de",
-   "analytic/inputs/remainder_reference.json": "2053716a8832b8ed19c1b14f96121bf26cd272681376e19c5b2af07d2c3f91c8",
-   "analytic/inputs/second_test.json": "2c62c0865836c9999251dfe2158b9a8893ede8a573b5a9eb6fab1eb65a536d78",
-   "analytic/archive.json": "d4e6657576284e639900da09e9e8a83625fbce1c2c7ef59f5134ff2f72e4175c",
-   "analytic/inputs/power_limits.json": "1f5a0eb8004a7149648a5699f08a87f326767da86121b5fb80ef793f1c90a652"
+   "analytic/inputs/second_test_direct.json": "40b62d53501f353a638141a959a6c7126f02c48e2b57dbf262b4d59fc605e581",
+   "analytic/inputs/second_test.json": "6af08f5e836e9f23b9c642a3eb90ce32cc7b269117b0c3d554a99d97ce7757c2",
+   "analytic/archive.json": "14aa38736a3fe7d9e8888b70ab1469bff878de7f5f65732661d3605ea00c1c0a",
+   "analytic/inputs/power_limits.json": "7b53309cd58448bb70d46aba438c08c5ac8715e5473856cf1c82339665dba328"
   }
  },
  "channels": {
   "14": {
    "test": "noise",
-   "bias_at_limit": 0.586,
-   "growth_per_power": 176724489.56331772,
+   "bias_at_limit": 0.5857257022336715,
+   "growth_per_power": 169713837.6774812,
    "noise_fraction": 0.0027397260273972603
   },
   "15": {
    "test": "remainder",
-   "bias_at_limit": 0.304,
-   "growth_per_power": 174917583.08024094,
+   "bias_at_limit": 0.30389679693801286,
+   "growth_per_power": 174917712.75327086,
    "noise_fraction": 0.0027397260273972603,
    "steady_fraction": 0.9972602739726028
   },
   "16": {
    "test": "noise",
-   "bias_at_limit": 0.039,
-   "growth_per_power": 172073639.49361178,
+   "bias_at_limit": 0.03910117713540975,
+   "growth_per_power": 172156468.9806217,
    "noise_fraction": 0.0027397260273972603
   },
   "17": {
    "test": "remainder",
-   "bias_at_limit": 0.259,
-   "growth_per_power": 171979999.2337864,
+   "bias_at_limit": 0.25857217523936477,
+   "growth_per_power": 171980070.51548907,
    "noise_fraction": 0.0027397260273972603,
    "steady_fraction": 0.9972602739726028
   },
   "18": {
    "test": "noise",
-   "bias_at_limit": 0.392,
-   "growth_per_power": 169944239.39604837,
+   "bias_at_limit": 0.3924064662277349,
+   "growth_per_power": 172789051.60751322,
    "noise_fraction": 0.0027397260273972603
   },
   "19": {
    "test": "remainder",
-   "bias_at_limit": 0.511,
-   "growth_per_power": 184455005.50107688,
+   "bias_at_limit": 0.5113656859425818,
+   "growth_per_power": 184455009.23420042,
    "noise_fraction": 0.0027397260273972603,
    "steady_fraction": 0.9972602739726028
   },
   "20": {
    "test": "remainder",
-   "bias_at_limit": 0.995,
-   "growth_per_power": 194354740.61876982,
+   "bias_at_limit": 0.9948656708047877,
+   "growth_per_power": 194354748.7396757,
    "noise_fraction": 0.0027397260273972603,
    "steady_fraction": 0.9972602739726028
   },
   "21": {
    "test": "noise",
-   "bias_at_limit": 0.979,
-   "growth_per_power": 203405327.0180511,
+   "bias_at_limit": 0.9793781472690614,
+   "growth_per_power": 188314424.01586568,
    "noise_fraction": 0.0027397260273972603
   },
   "22": {
    "test": "remainder",
-   "bias_at_limit": 0.992,
-   "growth_per_power": 212028979.19283968,
+   "bias_at_limit": 0.9922521807387537,
+   "growth_per_power": 212028989.0255876,
    "noise_fraction": 0.0027397260273972603,
    "steady_fraction": 0.9972602739726028
   },
   "23": {
    "test": "noise",
-   "bias_at_limit": 0.524,
-   "growth_per_power": 217834043.31620613,
+   "bias_at_limit": 0.5241431150578194,
+   "growth_per_power": 210351462.87987003,
    "noise_fraction": 0.0027397260273972603
   },
   "24": {
    "test": "remainder",
-   "bias_at_limit": 0.428,
-   "growth_per_power": 222478240.31315133,
+   "bias_at_limit": 0.4279782411019115,
+   "growth_per_power": 222478245.8248487,
    "noise_fraction": 0.0027397260273972603,
    "steady_fraction": 0.9972602739726028
   },
   "25": {
    "test": "noise",
-   "bias_at_limit": 0.448,
-   "growth_per_power": 225990633.47768667,
+   "bias_at_limit": 0.4481733553917049,
+   "growth_per_power": 220328694.88220292,
    "noise_fraction": 0.0027397260273972603
   },
   "26": {
    "test": "remainder",
-   "bias_at_limit": 0.506,
-   "growth_per_power": 230556073.29967776,
+   "bias_at_limit": 0.5056002669372136,
+   "growth_per_power": 230556078.77417037,
    "noise_fraction": 0.0027397260273972603,
    "steady_fraction": 0.9972602739726028
   },
   "27": {
    "test": "remainder",
-   "bias_at_limit": 0.382,
-   "growth_per_power": 236875982.1560421,
+   "bias_at_limit": 0.38237529484707083,
+   "growth_per_power": 236876316.61127052,
    "noise_fraction": 0.0027397260273972603,
    "steady_fraction": 0.9972602739726028
   },
   "28": {
    "test": "remainder",
-   "bias_at_limit": 0.238,
-   "growth_per_power": 245736054.95194754,
+   "bias_at_limit": 0.23778015215528622,
+   "growth_per_power": 245736179.5988225,
    "noise_fraction": 0.0027397260273972603,
    "steady_fraction": 0.9972602739726028
   },
   "29": {
    "test": "noise",
-   "bias_at_limit": 0.081,
-   "growth_per_power": 254565753.12746242,
+   "bias_at_limit": 0.08126949571464216,
+   "growth_per_power": 255598363.863117,
    "noise_fraction": 0.0027397260273972603
   },
   "30": {
    "test": "remainder",
-   "bias_at_limit": 0.085,
-   "growth_per_power": 264711553.58867818,
+   "bias_at_limit": 0.0846387057297622,
+   "growth_per_power": 264711824.36267433,
    "noise_fraction": 0.0027397260273972603,
    "steady_fraction": 0.9972602739726028
   },
   "31": {
    "test": "remainder",
-   "bias_at_limit": 0.201,
-   "growth_per_power": 270210447.78603715,
+   "bias_at_limit": 0.20132295055505844,
+   "growth_per_power": 270210549.33788174,
    "noise_fraction": 0.0027397260273972603,
    "steady_fraction": 0.9972602739726028
   },
   "32": {
    "test": "remainder",
-   "bias_at_limit": 0.334,
-   "growth_per_power": 271914579.2964375,
+   "bias_at_limit": 0.33377638135040605,
+   "growth_per_power": 271914843.27799237,
    "noise_fraction": 0.0027397260273972603,
    "steady_fraction": 0.9972602739726028
   },
   "33": {
    "test": "remainder",
-   "bias_at_limit": 0.462,
-   "growth_per_power": 271945711.8353414,
+   "bias_at_limit": 0.4623107786870632,
+   "growth_per_power": 271946190.7078388,
    "noise_fraction": 0.0027397260273972603,
    "steady_fraction": 0.9972602739726028
   },
   "34": {
    "test": "noise",
-   "bias_at_limit": 0.716,
-   "growth_per_power": 237683161.29262036,
+   "bias_at_limit": 0.7156791295260954,
+   "growth_per_power": 261985115.27387175,
    "noise_fraction": 0.0027397260273972603
   },
   "35": {
    "test": "remainder",
-   "bias_at_limit": 0.629,
-   "growth_per_power": 283310812.05400234,
+   "bias_at_limit": 0.6293649252982656,
+   "growth_per_power": 283310820.1228504,
    "noise_fraction": 0.0027397260273972603,
    "steady_fraction": 0.9972602739726028
   },
   "36": {
    "test": "noise",
-   "bias_at_limit": 0.7,
-   "growth_per_power": 251196404.2417054,
+   "bias_at_limit": 0.6997765981645128,
+   "growth_per_power": 283159982.3544965,
    "noise_fraction": 0.0027397260273972603
   }
  }

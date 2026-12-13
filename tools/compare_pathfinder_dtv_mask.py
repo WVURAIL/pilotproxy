@@ -22,8 +22,11 @@ and for the pilot frequencies, the two states are compared on:
             whole holds no data and has no power.
 
 Writes compare.json and, with matplotlib, one figure per frequency: the power and the fractions
-against time, and the power against the masked share in each state. The exit status is 1 when a
-check fails or a frequency could not be compared. Needs numpy, h5py and hdf5plugin.
+against time, and the power against the masked share in each state. A check with no bins to test
+is not run (NOT RUN), and a frequency passes only when all its checks ran and passed. The exit status
+is 0 when every frequency passes, 1 with a FAIL: line when a check fails, a check is not run or a
+frequency could not be compared, and 2 with "FAIL: nothing was compared" when no check ran.
+Needs numpy, h5py and hdf5plugin.
 """
 import argparse
 import glob
@@ -232,6 +235,46 @@ def compare(freq_id, bins, seqs, mask):
     return report, dict(detector=detector, share=share, on=on, off=off, covered=coverage >= MIN_COVERAGE)
 
 
+RESULT = {True: "PASS", False: "FAIL", None: "NOT RUN"}
+
+
+def frequency_result(report):
+    """Return PASS, FAIL (an error or a failed check) or NOT RUN (a check with no bins to test) of one frequency."""
+    if "error" in report:
+        return "FAIL"
+    checks = report["checks"].values()
+    if False in checks:
+        return "FAIL"
+    return "NOT RUN" if None in checks else "PASS"
+
+
+def verdict(reports):
+    """Return (exit status, the closing line) of the frequencies' reports.
+
+    0 and PASS when every frequency passes. 2 when no check of any frequency ran: nothing was compared. 1 otherwise,
+    naming each frequency that failed, could not be compared or has a check that was not run.
+    """
+    ran = [f for f, r in reports.items() if "error" not in r and any(v is not None for v in r["checks"].values())]
+    if not ran:
+        return 2, f"FAIL: nothing was compared: no check ran for freq_ids {', '.join(reports) or 'none'}"
+    problems = []
+    for freq_id, report in reports.items():
+        result = frequency_result(report)
+        if result == "PASS":
+            continue
+        if "error" in report:
+            problems.append(f"freq_id {freq_id}: {report['error']}")
+            continue
+        failed = [name for name, value in report["checks"].items() if value is False]
+        not_run = [name for name, value in report["checks"].items() if value is None]
+        parts = [f"failed: {'; '.join(failed)}"] if failed else []
+        parts += [f"not run: {'; '.join(not_run)}"] if not_run else []
+        problems.append(f"freq_id {freq_id}: {', '.join(parts)}")
+    if problems:
+        return 1, "FAIL: " + " | ".join(problems)
+    return 0, f"PASS: freq_ids {', '.join(reports)}"
+
+
 def plot(freq_id, bins, flags, path):
     import matplotlib
     matplotlib.use("Agg")
@@ -320,14 +363,17 @@ def main():
             line.append(f"{state} {s['bins']} bins, detector {s['detector_masked']}, excised {s['excised']} "
                         f"(slope {s['excised_slope']}), power {s['power_detector_under_5_percent']} quiet / "
                         f"{s['power_detector_over_50_percent']} busy (slope {s['power_slope']});")
-        print(" ".join(line), report["checks"])
+        print(" ".join(line), {name: RESULT[value] for name, value in report["checks"].items()})
+    for report in reports.values():
+        report["result"] = frequency_result(report)
+    status, closing = verdict(reports)
     if args.output_dir:
         with open(os.path.join(args.output_dir, "compare.json"), "w") as out:
-            json.dump(dict(dtv_dir=args.dtv_dir, vis_dir=args.vis_dir, frequencies=reports), out, indent=1)
-    # a check with no bins to test is None, which is not a failure
-    failed = sorted(f for f, r in reports.items() if "error" in r or False in r["checks"].values())
-    if failed:
-        sys.exit(f"failed or not compared: freq_ids {', '.join(failed)}")
+            json.dump(dict(dtv_dir=args.dtv_dir, vis_dir=args.vis_dir, frequencies=reports,
+                           result=closing.split(":")[0]), out, indent=1)
+    # a check with no bins to test is None: not run, which is not a pass
+    print(closing, file=sys.stdout if status == 0 else sys.stderr)
+    sys.exit(status)
 
 
 if __name__ == "__main__":

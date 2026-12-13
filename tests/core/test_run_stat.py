@@ -297,3 +297,98 @@ def test_compare_tool_keeps_only_the_compared_rows(run):
     # the default frequencies: V1 masks in dtv_mask; V3's dtv_mask rows are not read, as it is decided from dtv_stat
     present, masked = tool.masked_freq_ids(str(run["dtv"]), words)
     assert present == {V3, V1} and masked == {V1}
+
+
+BIN_BLOCKS = 10                                           # detector blocks per visibility bin
+
+
+def _write_vis(path, freq_id, enabled, frac_rfi, start_block=0):
+    """A visibility file of two inputs and one frequency, one bin of BIN_BLOCKS blocks per entry of `enabled`."""
+    bins = len(enabled)
+    prod = np.array([(0, 0), (0, 1), (1, 1)], dtype=[("input_a", "<u2"), ("input_b", "<u2")])
+    with h5py.File(path, "w") as handle:
+        handle.attrs["num_elements"] = 2
+        handle["index_map/freq"] = np.array([(freq_id * 0.1953125, 0.1953125)],
+                                            dtype=[("centre", "<f8"), ("width", "<f8")])
+        handle["index_map/prod"] = prod
+        handle["fpga_start_tick"] = (start_block + BIN_BLOCKS * np.arange(bins)) * 8192
+        handle["frame_length_fpga_ticks"] = np.full(bins, BIN_BLOCKS * 8192)
+        handle["time_center_t_inst_ns"] = 1_800_000_000 * 10**9 + np.arange(bins) * 10**9
+        handle["flags"] = np.ones((1, 2, bins), np.float32)
+        handle["vis"] = np.ones((1, 3, bins), np.complex64)
+        handle["frames_added"] = np.ones((1, bins), np.uint32)
+        handle["frac_dtv_mask_enabled"] = np.asarray(enabled, np.float32)[None]
+        handle["frac_rfi"] = np.asarray(frac_rfi, np.float32)[None]
+
+
+@pytest.fixture
+def switched(tmp_path):
+    """A run of one pilot (freq_id V1) whose detector masks 0 to 9 of each bin's 10 blocks: 6 bins with the mask
+    on, which excise what the detector masked, then 6 with it off, which excise nothing."""
+    masked = [0, 2, 4, 6, 8, 9] * 2
+    mask = np.zeros((BIN_BLOCKS * len(masked), 1), np.int8)
+    for b, m in enumerate(masked):
+        mask[b * BIN_BLOCKS:b * BIN_BLOCKS + m, 0] = 1
+    (tmp_path / "dtv").mkdir()
+    (tmp_path / "vis").mkdir()
+    _write(tmp_path / "dtv" / "dtv_mask.0.h5", "mask", mask, [V1])
+    share = np.array(masked, float) / BIN_BLOCKS
+    return dict(tmp=tmp_path, enabled=[1.0] * 6 + [0.0] * 6, frac_rfi=np.r_[share[:6], np.zeros(6)])
+
+
+def _compare(switched, enabled, frac_rfi, start_block=0):
+    _write_vis(switched["tmp"] / "vis" / "vis_0.h5", V1, enabled, frac_rfi, start_block)
+    out = switched["tmp"] / "compare"
+    done = _run_tool("compare_pathfinder_dtv_mask", "--dtv-dir", switched["tmp"] / "dtv", "--vis-dir",
+                     switched["tmp"] / "vis", "--freq-ids", V1, "--output-dir", out)
+    return done, json.loads((out / "compare.json").read_text())
+
+
+def test_compare_tool_passes_when_every_check_passes_and_fails_a_failed_check(switched):
+    pytest.importorskip("hdf5plugin")      # the tools read Kotekan's bitshuffled files
+    done, report = _compare(switched, switched["enabled"], switched["frac_rfi"])
+    assert done.returncode == 0, done.stderr
+    assert f"PASS: freq_ids {V1}" in done.stdout and report["result"] == "PASS"
+    assert set(report["frequencies"][str(V1)]["checks"].values()) == {True}
+    # the mask on excises nothing: two checks fail
+    done, report = _compare(switched, switched["enabled"], np.zeros(12))
+    assert done.returncode == 1 and f"FAIL: freq_id {V1}: failed: mask on excises" in done.stderr
+    assert report["frequencies"][str(V1)]["result"] == "FAIL" and report["result"] == "FAIL"
+
+
+def test_compare_tool_fails_when_it_compared_nothing(switched):
+    pytest.importorskip("hdf5plugin")      # the tools read Kotekan's bitshuffled files
+    # the visibility bins lie after the dtv_mask blocks: no bin is covered, so every check is None
+    done, report = _compare(switched, switched["enabled"], switched["frac_rfi"], start_block=10_000)
+    assert done.returncode == 2 and "FAIL: nothing was compared" in done.stderr
+    assert set(report["frequencies"][str(V1)]["checks"].values()) == {None}
+    assert report["frequencies"][str(V1)]["result"] == "NOT RUN" and report["result"] == "FAIL"
+    assert "NOT RUN" in done.stdout
+
+
+def test_compare_tool_fails_when_a_check_was_not_run(switched):
+    pytest.importorskip("hdf5plugin")      # the tools read Kotekan's bitshuffled files
+    # the mask was never switched off: the mask-on checks pass, the mask-off check has no bins
+    done, report = _compare(switched, [1.0] * 12, list(switched["frac_rfi"][:6]) * 2)
+    checks = report["frequencies"][str(V1)]["checks"]
+    assert sorted(checks.values(), key=str) == [None, True, True]
+    assert done.returncode == 1
+    assert f"FAIL: freq_id {V1}: not run: excised ignores the detector with the mask off" in done.stderr
+    assert report["frequencies"][str(V1)]["result"] == "NOT RUN" and report["result"] == "FAIL"
+
+
+def test_compare_verdict():
+    tool = _tool("compare_pathfinder_dtv_mask")
+    passed = dict(checks=dict(a=True, b=True))
+    unrun = dict(checks=dict(a=None, b=None))
+    mixed = dict(checks=dict(a=True, b=None))
+    failed = dict(checks=dict(a=False, b=None))
+    assert tool.verdict({}) == (2, "FAIL: nothing was compared: no check ran for freq_ids none")
+    assert tool.verdict({"1": unrun})[0] == 2
+    assert tool.verdict({"1": dict(error="no visibilities")})[0] == 2
+    assert tool.verdict({"1": passed}) == (0, "PASS: freq_ids 1")
+    assert tool.verdict({"1": passed, "2": mixed}) == (1, "FAIL: freq_id 2: not run: b")
+    assert tool.verdict({"1": passed, "2": unrun}) == (1, "FAIL: freq_id 2: not run: a; b")
+    assert tool.verdict({"1": failed}) == (1, "FAIL: freq_id 1: failed: a, not run: b")
+    assert tool.verdict({"1": passed, "2": dict(error="no visibilities")}) == (1, "FAIL: freq_id 2: no visibilities")
+    assert [tool.frequency_result(r) for r in (passed, unrun, mixed, failed)] == ["PASS", "NOT RUN", "NOT RUN", "FAIL"]

@@ -5,6 +5,17 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- `tests/kernel/test_offline_tool_vs_kernel_gpu.py` (in `make test-gpu`) runs the same 2048-input CHIME blocks
+  through the offline detector of `tools/chime_baseband_detect.py` and through the device kernel after the stage's
+  packing, at the fixed words of channels 14, 29 and the channel 37 control, and requires the same
+  `[n_peak, d_rho]` and decision for every block: noise, a pilot at several offsets and powers, a data shelf with
+  and without the pilot, clipping and bad inputs.
+
+- `tools/compare_pathfinder_dtv_mask.py` no longer passes when nothing was compared. A check with no bins to test
+  is reported as `NOT RUN`, and a frequency passes only when all its checks ran and passed. A failed or unrun
+  check, or a frequency it could not compare, gives a `FAIL:` line and exit status 1; when no check ran it prints
+  `FAIL: nothing was compared` and exits 2. `compare.json` carries each frequency's `result` and the run's.
+
 - `tools/chime_baseband_detect.py`, after a review of the reader against Kotekan's sources:
   - a capture run without `--bad-inputs` says in its problems that every input is summed and that the live
     detector, which zeroes the inputs `bufferBadInputs` flags, can decide otherwise. The list is in the capture's

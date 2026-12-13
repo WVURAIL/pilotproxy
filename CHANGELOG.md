@@ -5,6 +5,10 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- `tools/pathfinder_preflight.py` prints the relay receivers' timing options (`spare_frames`, `timeout_frames`,
+  `link_down_frames`, `ahead_frames`, `alarm_s`, set by the Kotekan template variable `dtv_relay_timing`), or
+  `timing default`.
+
 - `tests/kernel/test_offline_tool_vs_kernel_gpu.py` (in `make test-gpu`) runs the same 2048-input CHIME blocks
   through the offline detector of `tools/chime_baseband_detect.py` and through the device kernel after the stage's
   packing, at the fixed words of channels 14, 29 and the channel 37 control, and requires the same

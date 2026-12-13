@@ -68,7 +68,7 @@ def test_preflight_requires_dtv_stat_where_the_detector_writes_it(stat, recv_pro
 BUNDLE = "pathfinder-p1-sweep-75ba842d"
 
 
-def run_config(gate=True, bundle=BUNDLE, relay="shadow", relay_hash="6eadfa1496156779"):
+def run_config(gate=True, bundle=BUNDLE, relay="shadow", relay_hash="6eadfa1496156779", timing=None):
     """A node's config with the gate and relay stage blocks of config/chord/pathfinder.j2."""
     config = node_config(True)
     profiles = f"/usr/local/etc/kotekan/chord/dtv_bundles/{bundle}/pilot_profiles.json"
@@ -80,7 +80,7 @@ def run_config(gate=True, bundle=BUNDLE, relay="shadow", relay_hash="6eadfa14961
     if relay:
         config["receive_dtv_relay"] = {h: {"kotekan_stage": "DtvRelayReceiver", "relay_mode": relay,
                                            "relay_bundle_hash": relay_hash, "relay_sister_freq_ids": [2879],
-                                           "record_dir": "/tmp/record"} for h in halves}
+                                           "record_dir": "/tmp/record", **(timing or {})} for h in halves}
         config["send_dtv_relay"] = {h: {"kotekan_stage": "DtvRelaySender", "relay_bundle_hash": relay_hash,
                                         "relay_multicast": False, "relay_fanout": {"29": ["10.225.1.51"]}}
                                     for h in halves}
@@ -94,6 +94,9 @@ def run_config(gate=True, bundle=BUNDLE, relay="shadow", relay_hash="6eadfa14961
      "the mask reads bundle pathfinder-p1-sweep-75ba842d (has ['pathfinder-run1-day1-ef14658c'])"),
     ([run_config(), run_config()], ["--gate", "--relay", "shadow", "--relay-hash", "6eadfa1496156779"], True,
      "sister freq ids [2879]"),
+    ([run_config()], ["--relay", "shadow"], True, "record_dir /tmp/record, timing default"),
+    ([run_config(timing={"ahead_frames": 4, "relay_port": 11060})], ["--relay", "shadow"], True,
+     "timing {'ahead_frames': 4}"),
     ([run_config(relay=None)], ["--relay", "shadow"], False, "relay receivers and senders run"),
     ([run_config(relay="apply")], ["--relay", "shadow"], False, "the receivers in mode shadow"),
     ([run_config(), run_config(relay_hash="0000000000000000")], ["--relay", "shadow"], False,

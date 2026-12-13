@@ -5,6 +5,11 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- `tools/compare_pathfinder_dtv_mask.py` no longer passes when nothing was compared. A check with no bins to test
+  is reported as `NOT RUN`, and a frequency passes only when all its checks ran and passed. A failed or unrun
+  check, or a frequency it could not compare, gives a `FAIL:` line and exit status 1; when no check ran it prints
+  `FAIL: nothing was compared` and exits 2. `compare.json` carries each frequency's `result` and the run's.
+
 - `tools/chime_baseband_detect.py`, after a review of the reader against Kotekan's sources:
   - a capture run without `--bad-inputs` says in its problems that every input is summed and that the live
     detector, which zeroes the inputs `bufferBadInputs` flags, can decide otherwise. The list is in the capture's

@@ -120,3 +120,121 @@ def test_report_refuses_an_archive_of_other_words(tmp_path):
                            str(raw), "--archive", str(_archive(tmp_path / "archive.json", words)), "--output-dir",
                            str(tmp_path / "c2")], capture_output=True, text=True)
     assert done.returncode == 1 and "channel 21" in done.stderr
+
+
+def _tool():
+    """The tool, imported in-process so that it runs on this tree's library."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("report_chime_fixed_words",
+                                                  ROOT / "tools" / "report_chime_fixed_words.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _main(*argv):
+    """Run the tool in-process; return its exit status."""
+    try:
+        _tool().main([str(a) for a in argv])
+    except SystemExit as stop:
+        return 0 if stop.code is None else (stop.code if isinstance(stop.code, int) else 1)
+    return 0
+
+
+def test_pairs_of_a_live_run(tmp_path):
+    """Even-odd pairs from multiples of 2 x 16384: frames 0-1, 2-3, 4-5, 6-7 of the synthetic run."""
+    (tmp_path / "raw").mkdir()
+    raw = _run(tmp_path)
+    out = tmp_path / "c2"
+    assert _main("--chime-dir", raw, "--archive", _archive(tmp_path / "archive.json"), "--output-dir", out) == 0
+    channels = {c["channel"]: c for c in json.loads((out / "report.json").read_text())["channels"]}
+    # channel 29 keeps ratios 0.9, 1.0, 1.1 and flags 1.2: on each night pair 0-1 is kept and pair 2-3 is not
+    pair = channels[29]["nights"]["2026-12-01"]["paired"]
+    assert (pair["pairs"], pair["kept_pairs"], pair["kappa_pair"], pair["unpaired_frames"]) == (2, 1, 0.5, 0)
+    assert pair["pair_cost_years"] == pytest.approx(0.5 * 2.04 / 0.5) and pair["within_budget"]
+    run = channels[29]["run"]["paired"]
+    assert (run["pairs"], run["kept_pairs"], run["kappa_pair"]) == (4, 2, 0.5)
+    # channel 14 lost frame 3, so pair 2-3 is incomplete and frame 2 has no partner
+    run = channels[14]["run"]["paired"]
+    assert (run["pairs"], run["kept_pairs"], run["unpaired_frames"]) == (3, 3, 1)
+    assert channels[37]["run"]["paired"]["pairs"] == 4
+    lines = (out / "pairs.csv").read_text().splitlines()
+    assert lines[0] == ("atsc_channel,freq_id,word,night,pairs,kept_pairs,kappa_pair,pair_cost_years,within_budget,"
+                        "unpaired_frames")
+    assert "29,614,72743,run,4,2,0.500000,2.040,True,0" in lines
+
+
+def _block(freq_id, seq, utc, ratio=None):
+    if ratio is None:
+        return dict(freq_id=freq_id, fpga_seq_num=seq, utc=utc, status="partial", samples_in_capture=3000)
+    return dict(freq_id=freq_id, fpga_seq_num=seq, utc=utc, n_peak=int(round(1_000_000 * ratio)), d_rho=1_000_000,
+                status="kept")      # the status of chime_baseband_detect is not read: the word decides
+
+
+def _capture_report(path, first_frame, utc, ratios):
+    """A chime_baseband_detect report: on each pilot frequency a partial block, ten whole blocks from frame
+    first_frame of the 16384-sample grid, and a partial block; ratios {freq_id: {block index: n / d}}, 1.0 else."""
+    base = 6_000_000 * 16384
+    blocks = []
+    for freq_id in PILOTS.values():
+        blocks.append(_block(freq_id, base + (first_frame - 1) * 16384, utc))
+        for i in range(10):
+            ratio = ratios.get(freq_id, {}).get(i, 1.0)
+            blocks.append(_block(freq_id, base + (first_frame + i) * 16384, utc, ratio))
+        blocks.append(_block(freq_id, base + (first_frame + 10) * 16384, utc))
+    path.write_text(json.dumps(dict(summary={}, captures=[], blocks=blocks)))
+    return path
+
+
+def test_report_of_baseband_captures(tmp_path):
+    """Two captures of ten frames on two nights, read from chime_baseband_detect reports."""
+    # capture A starts on an odd frame: pairs 2-3, 4-5, 6-7, 8-9 of blocks 1..8, blocks 0 and 9 without a partner;
+    # channel 29 flags block 3 (frame 4), so pair 4-5 is lost. The control has 1.12 in block 5: kept at its own word
+    # (1.173) and at every bound word but channel 29's (1.110).
+    a = _capture_report(tmp_path / "a.json", 1, "2026-12-01T06:00:00.000000+00:00", {614: {3: 3.0}, 491: {5: 1.12}})
+    # capture B starts on an even frame: five pairs, all kept; channel 14 flags every block
+    b = _capture_report(tmp_path / "b.json", 20, "2026-12-02T06:00:00.000000+00:00",
+                        {844: dict.fromkeys(range(10), 3.0)})
+    out = tmp_path / "c2b"
+    assert _main("--baseband-report", a, b, a, "--archive", _archive(tmp_path / "archive.json"),
+                 "--output-dir", out) == 0                          # a report given twice is counted once
+    report = json.loads((out / "report.json").read_text())
+    assert report["source"] == "baseband"
+    channels = {c["channel"]: c for c in report["channels"]}
+    assert list(channels) == [*BOUND, 37]
+    ch29 = channels[29]
+    assert list(ch29["nights"]) == ["2026-11-30", "2026-12-01"]
+    night = ch29["nights"]["2026-11-30"]
+    assert (night["frames"], night["kept"], night["kappa"]) == (10, 9, 0.9)
+    assert (night["paired"]["pairs"], night["paired"]["kept_pairs"], night["paired"]["unpaired_frames"]) == (4, 3, 2)
+    run = ch29["run"]
+    assert (run["frames"], run["kept"], run["kappa"]) == (20, 19, 0.95)
+    assert run["cost_years"] == pytest.approx(0.5 * 2.04 / 0.95)
+    assert (run["paired"]["pairs"], run["paired"]["kept_pairs"]) == (9, 8)
+    assert run["paired"]["kappa_pair"] == pytest.approx(8 / 9)
+    assert run["paired"]["pair_cost_years"] == pytest.approx(0.5 * 2.04 * 9 / 8)
+    assert (channels[14]["run"]["kept"], channels[14]["run"]["paired"]["kept_pairs"]) == (10, 4)
+    assert channels[37]["run"]["kappa"] == 1.0 and channels[37]["run"]["paired"]["pairs"] == 9
+    control = {row["word_of_channel"]: row for row in report["control_at_bound_words"]}
+    assert control[29]["frames"] == 20 and control[29]["flagged_fraction"] == pytest.approx(0.05)
+    assert all(control[c]["flagged_fraction"] == 0.0 for c in (14, 21, 23, 25))
+    assert "29,614,72743,run,20,19,0.950000,1.074,True,0,0" in (out / "nights.csv").read_text().splitlines()
+    assert f"37,491,76891,run,9,9,1.000000,{0.95 * 1.07:.3f},True,2" in (out / "pairs.csv").read_text().splitlines()
+
+
+def test_baseband_reports_that_differ_on_a_block_are_refused(tmp_path):
+    a = _capture_report(tmp_path / "a.json", 1, "2026-12-01T06:00:00.000000+00:00", {})
+    b = _capture_report(tmp_path / "b.json", 1, "2026-12-01T06:00:00.000000+00:00", {706: {2: 1.5}})
+    assert _main("--baseband-report", a, b, "--archive", _archive(tmp_path / "archive.json"),
+                 "--output-dir", tmp_path / "c2b") == 1
+
+
+def test_a_channel_without_a_capture_exits_1(tmp_path):
+    a = _capture_report(tmp_path / "a.json", 1, "2026-12-01T06:00:00.000000+00:00", {})
+    report = json.loads(a.read_text())
+    report["blocks"] = [block for block in report["blocks"] if block["freq_id"] != 675]
+    a.write_text(json.dumps(report))
+    out = tmp_path / "c2b"
+    assert _main("--baseband-report", a, "--archive", _archive(tmp_path / "archive.json"), "--output-dir", out) == 1
+    runs = {c["channel"]: c["run"] for c in json.loads((out / "report.json").read_text())["channels"]}
+    assert runs[25]["frames"] == 0 and runs[25]["kappa"] is None and runs[25]["paired"]["pairs"] == 0

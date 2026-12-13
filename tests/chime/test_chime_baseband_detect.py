@@ -344,3 +344,33 @@ def test_unbound_and_short_captures(tmp_path):
     problems = {c["freq_id"]: c["problems"] for c in report["captures"]}
     assert problems == {500: ["not a bound channel of the bundle"], 614: [ALL_INPUTS_SUMMED]}
     assert report["summary"]["partial_blocks_dropped"] == 1 and report["summary"]["blocks_evaluated"] == 0
+
+
+def test_the_capture_report_reads_the_tool_output(tmp_path, tool_run):
+    """report_chime_fixed_words.py --baseband-report on this tool's report: kept fractions and pairs of 614 and 491."""
+    import importlib.util
+    run_dir, (code, _, output) = tool_run
+    assert code == 0, output
+    spec = importlib.util.spec_from_file_location("report_chime_fixed_words",
+                                                  ROOT / "tools" / "report_chime_fixed_words.py")
+    tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(tool)
+    words = json.loads((ROOT / "projects" / "chime_atsc" / "fixed_word" / "words.json").read_text())
+
+    def record(channel, word):
+        return dict(channel=channel, words=dict(measured=word), archive=dict(kappa=0.5, cost_years=2.0))
+    archive = dict(budget_years=5.0, control=record(37, 76891),
+                   channels=[record(int(c), row["word_q16"]) for c, row in words["channels"].items()
+                             if row.get("within_budget")])
+    (tmp_path / "archive.json").write_text(json.dumps(archive))
+    with pytest.raises(SystemExit) as stop:     # the capture holds only 614 and 491: the other channels are untested
+        tool.main(["--baseband-report", str(run_dir / "report.json"), "--archive", str(tmp_path / "archive.json"),
+                   "--output-dir", str(tmp_path / "c2b")])
+    assert "no tested frame on channel 14, 21, 23, 25" in str(stop.value.code)
+    channels = {c["channel"]: c for c in json.loads((tmp_path / "c2b" / "report.json").read_text())["channels"]}
+    # blocks 1 and 2 are whole: block 1 (odd) has no partner, and block 2 (even) pairs with block 3, which is partial
+    assert (channels[29]["run"]["frames"], channels[29]["run"]["kept"]) == (2, 1)
+    assert (channels[37]["run"]["frames"], channels[37]["run"]["kept"]) == (2, 2)
+    assert channels[29]["run"]["paired"] == dict(pairs=0, kept_pairs=0, kappa_pair=None, pair_cost_years=None,
+                                                 within_budget=None, unpaired_frames=2)
+    assert channels[14]["run"]["frames"] == 0

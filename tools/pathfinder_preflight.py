@@ -27,6 +27,8 @@ import urllib.error
 import urllib.request
 
 PRODUCTS = ("mask",)
+# The DtvRelayReceiver options of the template variable dtv_relay_timing (kotekan#1995)
+RELAY_TIMING = ("spare_frames", "timeout_frames", "link_down_frames", "ahead_frames", "alarm_s")
 
 
 def get(host, port, path):
@@ -126,7 +128,8 @@ def main():
         if receivers or senders:
             first, sender = (receivers or [{}])[0], (senders or [{}])[0]
             print(f"     relay: {len(receivers)} receiver(s), mode {sorted({str(r.get('relay_mode')) for r in receivers})}, "
-                  f"sister freq ids {first.get('relay_sister_freq_ids')}, record_dir {first.get('record_dir')}; "
+                  f"sister freq ids {first.get('relay_sister_freq_ids')}, record_dir {first.get('record_dir')}, "
+                  f"timing {({k: first[k] for k in RELAY_TIMING if k in first}) or 'default'}; "
                   f"{len(senders)} sender(s), multicast {sender.get('relay_multicast')}, "
                   f"fanout {sender.get('relay_fanout')}, interface {sender.get('relay_interface')}; "
                   f"bundle hash {sorted(hashes)}")

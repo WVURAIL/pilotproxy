@@ -48,9 +48,10 @@ BAD_INPUTS = (5, 700, 1500, 2047)
 
 
 def _kernel_or_skip() -> PilotProxyKernel:
-    if not DEFAULT_LIB_PATH.exists():
+    try:
+        kernel = PilotProxyKernel(DEFAULT_LIB_PATH)
+    except FileNotFoundError:  # pragma: no cover - library not built
         pytest.skip(f"libpilotproxy.so is not built: {DEFAULT_LIB_PATH}")
-    kernel = PilotProxyKernel(DEFAULT_LIB_PATH)
     if kernel.specs.K != WINDOW:
         pytest.skip(f"the library is built for K={kernel.specs.K}; the CHIME bundle needs K={WINDOW}")
     if not kernel.supports_fine_stat_v3():

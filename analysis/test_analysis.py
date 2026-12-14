@@ -1219,6 +1219,59 @@ def test_gate_check_takes_the_schedule(tmp_path):
     assert gate_check.main(args) == 1
 
 
+def posted_to_some_nodes(own_state=(0.0, 1.0)):
+    """A schedule off then on, posted to the node of bin 2531; bin 768, on a node that never got it, records the
+    mask on throughout. One N2 sample in each period."""
+    t0 = syn.FRAME0_NS + 10**12
+    sched = rec.Schedule([(t0, False), (t0 + 100 * 10**9, True)], syn.FRAME0_NS, syn.SEQ_NS)
+    start = np.array([(t0 + s * 10**9 - syn.FRAME0_NS) // syn.SEQ_NS for s in (10, 150)], np.int64)
+    one = lambda enabled: dict(start=start, length=np.full(2, 10 * N_PF), enabled=np.array(enabled, np.float64),
+                               dtv=np.zeros(2, np.int64))
+    return sched, {2531: one(own_state), 768: one((1.0, 1.0))}
+
+
+def test_schedule_is_compared_only_on_the_bins_it_was_posted_to(tmp_path):
+    """Pathfinder, 14 Dec 2026: the switches went to three of eight nodes, and the receiver's N2 files hold all
+    eight nodes' bins."""
+    name = "frac_dtv_mask_enabled agrees with the schedule"
+    sched, n2 = posted_to_some_nodes()
+    every = rec.label_states(n2, sched, N_PF)
+    assert every["disagreements"] == 1 and every["first_disagreements"][0]["freq"] == 768
+    sched, n2 = posted_to_some_nodes()
+    own = rec.label_states(n2, sched, N_PF, {2531})
+    assert own["disagreements"] == 0 and list(n2[768]["schedule"]) == ["unscheduled"] * 2
+    assert list(n2[768]["state"]) == ["on", "on"] and list(n2[2531]["state"]) == ["off", "on"]
+    report, checks = rec.schedule_checks(n2, sched, disagreements=own["disagreements"])
+    assert checks[name] and report["schedule_samples_compared"] == 2
+    sched, n2 = posted_to_some_nodes(own_state=(1.0, 1.0))  # a bin the schedule was posted to still has to follow it
+    wrong = rec.label_states(n2, sched, N_PF, {2531})
+    assert wrong["disagreements"] == 1 and not rec.schedule_checks(n2, sched, disagreements=1)[1][name]
+    bins = tmp_path / "bins.json"
+    bins.write_text("[2531, 2532]")
+    assert rec.read_schedule_bins(bins, n2) == {2531, 2532} and rec.read_schedule_bins(None, n2) is None
+    for text in ("[5, 6]", "[]", '["2531"]', '{"2531": 1}'):  # no bin of the files, or not a list of freq IDs
+        bins.write_text(text)
+        with pytest.raises(ValueError):
+            rec.read_schedule_bins(bins, n2)
+
+
+def test_gate_check_takes_the_bins_the_schedule_was_posted_to(tmp_path):
+    sched, bins = tmp_path / "s.csv", tmp_path / "bins.json"
+    start = SEQ0 + N_PF * 10 * np.arange(8)
+    syn.write_schedule(sched, [(syn.seq_time(s, PF), b % 2) for b, s in enumerate(start)])
+    args = ["--bundle", str(tmp_path / "b.json"), "--stat", str(tmp_path / "stat.npz"), "--n2", str(tmp_path / "n2.h5")]
+    assert p1b_run(tmp_path) == 0
+    bins.write_text("[2531, 2869]")
+    out = tmp_path / "r.json"
+    assert gate_check.main(args + ["--schedule", str(sched), "--schedule-bins", str(bins), "--out", str(out)]) == 0
+    assert json.loads(out.read_text())["schedule"]["scheduled_bins"] == 2
+    with pytest.raises(ValueError, match="needs --schedule"):
+        gate_check.main(args + ["--schedule-bins", str(bins)])
+    bins.write_text("[5]")
+    with pytest.raises(ValueError, match="none of its 1 freq IDs"):
+        gate_check.main(args + ["--schedule", str(sched), "--schedule-bins", str(bins)])
+
+
 def metric_run(active, metric="kotekan_N2accumulate_frac_flagged_fpga_ticks_dtv", reason=None,
                seconds=range(0, 301, 10)):
     """A schedule with the mask on over [100 s, 200 s) and off from 0 s to 300 s; the DTV gauge every 10 s is

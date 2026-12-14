@@ -2,7 +2,7 @@
 
     python3 -m analysis.gate_check --instrument pathfinder --bundle BUNDLE/pilot_profiles.json \
         --stat 'DTV_DIR/**/dtv_stat.*.h5' --n2 'VIS_DIR/*.h5' [--metrics metrics.csv] [--mask-control] \
-        [--schedule mask_schedule.csv] [--pair-origin SEQ] [--out report.json]
+        [--schedule mask_schedule.csv [--schedule-bins bins.json]] [--pair-origin SEQ] [--out report.json]
 
 For each pilot the gate decides, the frames it flags are those whose dtv_stat row at the word is untested, has
 d_rho = 0, or fails n_peak 2^16 <= u d_rho. N2Accumulate pairs even and odd frames and skips a pair when either
@@ -108,13 +108,16 @@ def check_metrics(rows: list[dict], gated: set[int]) -> dict:
 
 
 def run(instrument: int, bundle: dict, stat_paths, n2_paths, metrics_path=None, mask_control=False,
-        origin=None, schedule_path=None, timebase=None, lag_ns=None) -> dict:
+        origin=None, schedule_path=None, timebase=None, lag_ns=None, schedule_bins=None) -> dict:
     n_f = msg.FRAME_LENGTH[instrument]
     pilots = rec.bundle_words(bundle, mask_control)
     pairs = rec.load_pairs(stat_paths, n_f)
     n2 = rec.load_n2(n2_paths, instrument)
     schedule = rec.read_schedule(schedule_path, n2_paths, timebase)
-    labels = rec.label_states(n2, schedule, n_f)
+    if schedule_bins is not None and schedule is None:
+        raise ValueError("--schedule-bins needs --schedule")
+    scheduled = rec.read_schedule_bins(schedule_bins, n2)
+    labels = rec.label_states(n2, schedule, n_f, scheduled)
     if origin is None:
         origin = min(int(a["start"][0]) for a in n2.values() if a["start"].size)
     report = dict(pair_origin=origin, pilots={}, other_bins={})
@@ -174,6 +177,8 @@ def run(instrument: int, bundle: dict, stat_paths, n2_paths, metrics_path=None, 
         skipped.update(sr.pop("skipped", {}))
         not_run.update(sr.pop("not_run", {}))
         report["schedule"] = dict(labels, **sr)
+        if scheduled is not None:
+            report["schedule"]["scheduled_bins"] = len(scheduled & set(n2))
         checks.update(sc)
     report["checks"], report["not_run"], report["skipped"] = checks, not_run, skipped
     return report
@@ -192,7 +197,7 @@ def main(argv=None) -> int:
     p.add_argument("--out", help="write the report as JSON")
     a = p.parse_args(argv)
     r = run(rec.INSTRUMENTS[a.instrument], rec.read_bundle(a.bundle), a.stat, a.n2, a.metrics, a.mask_control,
-            a.pair_origin, a.schedule, rec.timebase_arg(a), rec.lag_arg(a))
+            a.pair_origin, a.schedule, rec.timebase_arg(a), rec.lag_arg(a), a.schedule_bins)
     for k, x in r["pilots"].items():
         if "error" in x:
             print(f"{k} ch{x['channel']}: {x['error']}")

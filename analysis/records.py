@@ -740,9 +740,27 @@ class Schedule:
         return out
 
 
-def label_states(n2: dict, schedule: Schedule | None, n_f: int) -> dict:
+def read_schedule_bins(path, n2: dict) -> set[int] | None:
+    """The freq IDs a schedule was posted to, from a JSON list: the bins of the nodes that got the switches. A
+    receiver's N2 files hold every node's bins, and a node the schedule was not posted to keeps its own mask
+    state. None (no path) is every bin. A list with no bin of the N2 files is refused: it would leave the
+    schedule compared with nothing."""
+    if path is None:
+        return None
+    ids = json.loads(Path(path).read_text())
+    if not isinstance(ids, list) or not ids or not all(type(k) is int for k in ids):
+        raise ValueError(f"{path}: expected a JSON list of freq IDs")
+    if not set(ids) & set(n2):
+        raise ValueError(f"{path}: none of its {len(set(ids))} freq IDs is in the N2 files")
+    return set(ids)
+
+
+def label_states(n2: dict, schedule: Schedule | None, n_f: int, scheduled: set[int] | None = None) -> dict:
     """Give each N2 sample its mask state, a["state"]: on, off, switched, unresolved or unscheduled (the last three
     left out).
+
+    scheduled: the freq IDs the schedule was posted to (read_schedule_bins; None: all). The samples of any other
+    bin are unscheduled: frac_dtv_mask_enabled alone gives their state, and no schedule check counts them.
 
     frac_dtv_mask_enabled decides where the files have it, the schedule elsewhere (a mixed sample is switched). A
     sample the schedule gives as unresolved is unresolved whatever the file says: frac_dtv_mask_enabled is
@@ -757,6 +775,8 @@ def label_states(n2: dict, schedule: Schedule | None, n_f: int) -> dict:
         state = np.array([state_of(v) if h else None for v, h in zip(a["enabled"], have)], dtype=object)
         if schedule is not None:
             sched = schedule.samples(a["start"], a["length"], n_f)
+            if scheduled is not None and int(k) not in scheduled:
+                sched = np.full(sched.shape, "unscheduled", dtype=object)
             a["schedule"] = sched
             as_file = np.where(sched == "mixed", "switched", sched)
             for t in np.flatnonzero(have & ~np.isin(sched, ["unscheduled", "unresolved"]) & (as_file != state)):
@@ -851,6 +871,8 @@ def schedule_checks(n2: dict, schedule: Schedule, metrics: list[dict] | None = N
 
 def add_schedule_args(p, metrics: bool = True):
     p.add_argument("--schedule", help="mask schedule CSV: valid_at_time_ns, enabled[, posted_time_ns]")
+    p.add_argument("--schedule-bins", help="JSON list of the freq IDs the schedule was posted to: the bins of the "
+                   "nodes that got the switches (default: every bin of the N2 files)")
     p.add_argument("--frame0-ns", type=int, help="unix ns of FPGA seq 0 (default: frame0_unix_ns of the N2 files)")
     p.add_argument("--seq-ns", type=int, help="ns per FPGA seq (default: fpga_seq_length_ns of the N2 files)")
     p.add_argument("--metrics-lag-s", type=float, help="how long after an N2 sample its DTV skips show in the "

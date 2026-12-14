@@ -2,7 +2,8 @@
 
     python3 -m analysis.mask_onoff --instrument chime --bundle BUNDLE/pilot_profiles.json \
         --stat 'DTV_DIR/*.npz' --n2 'N2_DIR/*.h5' [--records 'RX_DIR/*.npz'] [--mask-control] \
-        [--schedule mask_schedule.csv [--metrics metrics.csv]] [--pair-origin SEQ] [--out OUT_DIR]
+        [--schedule mask_schedule.csv [--schedule-bins bins.json] [--metrics metrics.csv]] [--pair-origin SEQ]
+        [--out OUT_DIR]
 
 The CHIME counterpart of pilotproxy's compare_pathfinder_dtv_mask.py, for every bin of each relayed channel and
 of the control. Each N2 bin is labelled by frac_dtv_mask_enabled: on (1), off (0) or switched (left out). CHIME's
@@ -220,7 +221,8 @@ def plot(c: int, n2: dict, bins: list[int], spec: dict, path: Path):
 
 
 def run(instrument: int, bundle: dict, stat_paths, n2_paths, record_paths=(), mask_control=False, origin=None,
-        out_dir: Path | None = None, schedule_path=None, metrics_path=None, timebase=None, lag_ns=None) -> dict:
+        out_dir: Path | None = None, schedule_path=None, metrics_path=None, timebase=None, lag_ns=None,
+        schedule_bins=None) -> dict:
     n_f = msg.FRAME_LENGTH[instrument]
     roles = msg.bundle_roles(bundle, mask_control=mask_control)
     pilots = rec.bundle_words(bundle, mask_control)
@@ -233,7 +235,9 @@ def run(instrument: int, bundle: dict, stat_paths, n2_paths, record_paths=(), ma
     want = {k for c in channels for k in claimed[c]}
     n2 = rec.load_n2(n2_paths, instrument, want, power=True)
     schedule = rec.read_schedule(schedule_path, n2_paths, timebase)
-    labels = rec.label_states(n2, schedule, n_f)
+    if schedule_bins is not None and schedule is None:
+        raise ValueError("--schedule-bins needs --schedule")
+    labels = rec.label_states(n2, schedule, n_f, rec.read_schedule_bins(schedule_bins, n2))
     if origin is None:
         origin = min(int(a["start"][0]) for a in n2.values() if a["start"].size)
     channel_flags = {c: (pairs[k][0], rec.flags(pairs[k][1], w)) for k, (c, w) in pilots.items() if k in pairs}
@@ -316,7 +320,7 @@ def main(argv=None) -> int:
     if a.out:
         a.out.mkdir(parents=True, exist_ok=True)
     r = run(rec.INSTRUMENTS[a.instrument], rec.read_bundle(a.bundle), a.stat, a.n2, a.records, a.mask_control,
-            a.pair_origin, a.out, a.schedule, a.metrics, rec.timebase_arg(a), rec.lag_arg(a))
+            a.pair_origin, a.out, a.schedule, a.metrics, rec.timebase_arg(a), rec.lag_arg(a), a.schedule_bins)
     for c, x in r["channels"].items():
         on = [v["on"] for v in x["row4"].values()]
         failed = sum(v["on"]["failed"] + v["off"]["failed"] for v in x["row4"].values())

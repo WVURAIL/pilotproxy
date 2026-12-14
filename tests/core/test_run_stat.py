@@ -302,8 +302,10 @@ def test_compare_tool_keeps_only_the_compared_rows(run):
 BIN_BLOCKS = 10                                           # detector blocks per visibility bin
 
 
-def _write_vis(path, freq_id, enabled, frac_rfi, start_block=0):
-    """A visibility file of two inputs and one frequency, one bin of BIN_BLOCKS blocks per entry of `enabled`."""
+def _write_vis(path, freq_id, enabled, frac_rfi, start_block=0, gate_skipped=None):
+    """A visibility file of two inputs and one frequency, one bin of BIN_BLOCKS blocks per entry of `enabled`.
+    With gate_skipped (the share of each bin the DTV gate skipped) the file carries the tick counts, as the gate
+    build writes them: the skips leave valid_fpga_count and are not in frac_rfi."""
     bins = len(enabled)
     prod = np.array([(0, 0), (0, 1), (1, 1)], dtype=[("input_a", "<u2"), ("input_b", "<u2")])
     with h5py.File(path, "w") as handle:
@@ -319,6 +321,12 @@ def _write_vis(path, freq_id, enabled, frac_rfi, start_block=0):
         handle["frames_added"] = np.ones((1, bins), np.uint32)
         handle["frac_dtv_mask_enabled"] = np.asarray(enabled, np.float32)[None]
         handle["frac_rfi"] = np.asarray(frac_rfi, np.float32)[None]
+        if gate_skipped is not None:
+            length = BIN_BLOCKS * 8192
+            lost = 8192 // 4                                  # lost samples are not excision
+            gone = np.rint((np.asarray(frac_rfi, float) + np.asarray(gate_skipped, float)) * length)
+            handle["pl_fpga_count"] = np.full((1, bins), lost, np.uint32)
+            handle["valid_fpga_count"] = (length - lost - gone).astype(np.uint32)[None]
 
 
 @pytest.fixture
@@ -336,8 +344,8 @@ def switched(tmp_path):
     return dict(tmp=tmp_path, enabled=[1.0] * 6 + [0.0] * 6, frac_rfi=np.r_[share[:6], np.zeros(6)])
 
 
-def _compare(switched, enabled, frac_rfi, start_block=0):
-    _write_vis(switched["tmp"] / "vis" / "vis_0.h5", V1, enabled, frac_rfi, start_block)
+def _compare(switched, enabled, frac_rfi, start_block=0, gate_skipped=None):
+    _write_vis(switched["tmp"] / "vis" / "vis_0.h5", V1, enabled, frac_rfi, start_block, gate_skipped)
     out = switched["tmp"] / "compare"
     done = _run_tool("compare_pathfinder_dtv_mask", "--dtv-dir", switched["tmp"] / "dtv", "--vis-dir",
                      switched["tmp"] / "vis", "--freq-ids", V1, "--output-dir", out)
@@ -354,6 +362,19 @@ def test_compare_tool_passes_when_every_check_passes_and_fails_a_failed_check(sw
     done, report = _compare(switched, switched["enabled"], np.zeros(12))
     assert done.returncode == 1 and f"FAIL: freq_id {V1}: failed: mask on excises" in done.stderr
     assert report["frequencies"][str(V1)]["result"] == "FAIL" and report["result"] == "FAIL"
+
+
+def test_compare_tool_counts_the_gates_skips_as_excised(switched):
+    """The gate build skips the masked frames without adding them to frac_rfi. The excised fraction then comes
+    from the tick counts: a run whose gate skips what the detector masked passes with frac_rfi zero throughout,
+    and one whose gate skips nothing fails."""
+    pytest.importorskip("hdf5plugin")      # the tools read Kotekan's bitshuffled files
+    done, report = _compare(switched, switched["enabled"], np.zeros(12), gate_skipped=switched["frac_rfi"])
+    assert done.returncode == 0, done.stderr
+    on = report["frequencies"][str(V1)]["mask_on"]
+    assert report["result"] == "PASS" and on["excised_slope"] == 1.0 and on["excised_below_detector"] == 0
+    done, report = _compare(switched, switched["enabled"], np.zeros(12), gate_skipped=np.zeros(12))
+    assert done.returncode == 1 and report["frequencies"][str(V1)]["result"] == "FAIL"
 
 
 def test_compare_tool_fails_when_it_compared_nothing(switched):

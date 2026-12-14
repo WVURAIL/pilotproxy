@@ -12,9 +12,11 @@ and for the pilot frequencies, the two states are compared on:
   detector  the fraction of the bin's blocks that the detector masked, from the dtv_mask files, or for
             a fine_decision_v3 channel of --bundle-dir from its dtv_stat rows at the word N2 applies.
             It should not depend on the state.
-  excised   frac_rfi, the fraction of the bin that the correlator excised. With the mask on it
-            must be at least the share of the bin that the detector masked, and it rises one for
-            one with that share (slope 1). With the mask off it does not follow it (slope 0).
+  excised   the fraction of the bin's ticks that the correlator excised, for RFI or by the DTV gate:
+            1 - (valid + lost) / length from the file's tick counts (valid_fpga_count, pl_fpga_count).
+            frac_rfi does not count the gate's skips, so it is used only in files without the counts.
+            With the mask on it must be at least the share of the bin that the detector masked, and it
+            rises one for one with that share (slope 1). With the mask off it does not follow it (slope 0).
   power     the median autocorrelation over the good inputs, in bins where the detector masked
             under 5% of the bin and in bins where it masked over half, and its slope against the
             masked share. With the mask off, the masked blocks add their power to the bin, so it
@@ -23,7 +25,9 @@ and for the pilot frequencies, the two states are compared on:
 
 Writes compare.json and, with matplotlib, one figure per frequency: the power and the fractions
 against time, and the power against the masked share in each state. A check with no bins to test
-is not run (NOT RUN), and a frequency passes only when all its checks ran and passed. The exit status
+is not run (NOT RUN), as is a slope when the masked share varies by less than its own two-block
+edge slack (a detector that masks every block, say), and a frequency passes only when all its checks
+ran and passed. The exit status
 is 0 when every frequency passes, 1 with a FAIL: line when a check fails, a check is not run or a
 frequency could not be compared, and 2 with "FAIL: nothing was compared" when no check ran.
 Needs numpy, h5py and hdf5plugin.
@@ -149,8 +153,12 @@ def read_vis(vis_dir, freq_ids):
                 row["time_ns"].append(time_ns)
                 row["added"].append(handle["frames_added"][f].astype(bool))
                 row["power"].append(power)
-                for name in ("frac_dtv_mask_enabled", "frac_rfi"):
-                    row[name].append(handle[name][f].astype(np.float64))
+                row["frac_dtv_mask_enabled"].append(handle["frac_dtv_mask_enabled"][f].astype(np.float64))
+                if "valid_fpga_count" in handle and "pl_fpga_count" in handle:
+                    used = handle["valid_fpga_count"][f].astype(np.float64) + handle["pl_fpga_count"][f]
+                    row["excised"].append(1.0 - used / np.maximum(length, 1))
+                else:  # a file without the tick counts: RFI excision only
+                    row["excised"].append(handle["frac_rfi"][f].astype(np.float64))
     out = {}
     for freq_id, row in rows.items():
         arrays = {k: np.concatenate(v) for k, v in row.items()}
@@ -158,7 +166,7 @@ def read_vis(vis_dir, freq_ids):
         # removed whole has frac_lost 1 and is kept, with no power.
         keep = arrays["added"] & (arrays["length"] > 0)
         # a bin excised whole holds no data
-        arrays["power"][arrays["frac_rfi"] >= 0.99] = np.nan
+        arrays["power"][arrays["excised"] >= 0.99] = np.nan
         order = np.argsort(arrays["start"][keep], kind="stable")
         out[freq_id] = {k: v[keep][order] for k, v in arrays.items()}
     return out
@@ -192,13 +200,14 @@ def summarize(bins, detector, share, sel, tol):
         return float(np.median(x)) if x.size else None
 
     def slope(x, y, use):
+        # the share is known to two blocks at each bin edge (tol): a range inside that slack fits no slope
         use = use & np.isfinite(y)
-        if np.count_nonzero(use) < 3 or np.ptp(x[use]) == 0:
+        if np.count_nonzero(use) < 3 or np.ptp(x[use]) <= 2.0 * float(np.max(tol[use])):
             return None
         return round(float(np.polyfit(x[use], y[use], 1)[0]), 4)
 
     hit = sel & (detector > 0)
-    excised, power = bins["frac_rfi"], bins["power"]
+    excised, power = bins["excised"], bins["power"]
     return dict(
         bins=int(sel.sum()), bins_with_detector_masks=int(hit.sum()),
         detector_masked=mean(detector[sel]), excised=mean(excised[sel]),
@@ -302,7 +311,7 @@ def plot(freq_id, bins, flags, path):
     side.set(xlabel="share of the bin the detector masked", title="power against the detector's share")
     side.legend(loc="best", fontsize=8)
     bottom.plot(minutes, flags["share"], color="#2ca02c", label="detector masked")
-    bottom.plot(minutes, bins["frac_rfi"], color="#d62728", label="excised (frac_rfi)")
+    bottom.plot(minutes, bins["excised"], color="#d62728", label="excised")
     bottom.plot(minutes, bins["frac_dtv_mask_enabled"], color="0.4", lw=0.8, ls="--", label="mask enabled")
     bottom.set_ylabel("fraction of bin")
     bottom.set_xlabel("minutes from the first bin")

@@ -3,7 +3,7 @@
 Input formats
 -------------
 Pairs (dtv_stat). Either Kotekan's dtv_stat HDF5 files (Pathfinder recv files, one-frame, several-frame or
-combined; read with pilotproxy's pilot_proxy.run_files, which must be importable), or an .npz with
+combined; read with pilot_proxy.run_files), or an .npz with
     seq          int64 [T]        FPGA sequence of the first sample of each frame
     coarse_freq  int   [F]        freq IDs of the columns
     stat         uint64 [T, F, 2] [n_peak, d_rho] per frame and freq
@@ -74,6 +74,7 @@ from pathlib import Path
 import numpy as np
 
 from pilot_proxy.relay import messages as msg
+from pilot_proxy.run_files import _h5py, iter_windows
 
 INSTRUMENTS = {"pathfinder": msg.PATHFINDER, "chime": msg.CHIME_UPGRADE}
 UNTESTED_D = np.uint64(2**64 - 1)
@@ -166,7 +167,6 @@ def load_pairs(paths, n_f: int) -> dict[int, tuple[np.ndarray, np.ndarray]]:
             z = np.load(path)
             chunks = [(z["seq"], z["coarse_freq"], z["stat"], None)]
         else:
-            from pilot_proxy.run_files import iter_windows
             chunks = [(int(a["fpga_seq_num"]) + n_f * np.arange(np.shape(d)[0], dtype=np.int64), a["coarse_freq"], d,
                        a.get("fpga_seq_time_nsec")) for a, d in iter_windows(path)]
         for seq, coarse, stat, t_ns in chunks:
@@ -273,15 +273,6 @@ class Frames:
 
 UNKNOWN_DTV = ("CHIME's archive and raw vis files keep fpga_seq_length, fpga_seq_total and rfi_total only, so the "
                "DTV-skipped ticks are not separable from the lost ones")
-
-
-def _h5py():
-    import h5py
-    try:
-        import hdf5plugin  # noqa: F401  (the bitshuffle filter of Kotekan's files)
-    except ImportError:
-        pass
-    return h5py
 
 
 def freq_ids(instrument: int, centre_mhz: np.ndarray) -> np.ndarray:

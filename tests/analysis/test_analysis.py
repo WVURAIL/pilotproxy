@@ -140,7 +140,6 @@ def test_archive_sample_length_is_the_step_of_fpga_count():
 def test_load_pairs_reads_kotekan_s_dtv_stat_hdf5_files(tmp_path):
     """recv's one-frame files through pilotproxy's reader: the frames of a window follow its fpga_seq_num by N_f,
     an unused column (coarse_freq -1) is dropped, and a window that two files hold is read once."""
-    pytest.importorskip("pilot_proxy.run_files")
     import h5py
 
     stat = np.stack([syn.pairs(6, 1), syn.pairs(6, 2), syn.pairs(6, 3)], axis=1)

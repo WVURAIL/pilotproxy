@@ -21,6 +21,11 @@ and for the pilot frequencies, the two states are compared on:
             rises with the share. With it on, they are excised, so it stays flat. A bin excised
             whole holds no data and has no power.
 
+The control of --bundle-dir, when the run did not set dtv_mask_control (no --mask-control), is decided from
+its dtv_stat rows at its word like a pilot, and checked for the absence of masking: excised ignores the
+detector in both states. Bins whose blocks cover more than the bin (two acquisitions read together) or whose
+frac_rfi or frac_dtv_mask_enabled is not a finite fraction in [0, 1] make the frequency fail.
+
 Writes compare.json and, with matplotlib, one figure per frequency: the power and the fractions
 against time, and the power against the masked share in each state. A check with no bins to test
 is not run (NOT RUN), and a frequency passes only when all its checks ran and passed. The exit status
@@ -210,7 +215,25 @@ def summarize(bins, detector, share, sel, tol):
         power_slope=slope(share, power, sel))
 
 
-def compare(freq_id, bins, seqs, mask):
+def invalid_bins(bins, coverage):
+    """Return why the bins cannot be compared, or "": blocks covering more than the bin, or a fraction of a covered bin
+    that is not finite or not in [0, 1]."""
+    problems = []
+    over = int(np.count_nonzero(coverage > 1.0))
+    if over:
+        problems.append(f"{over} bins hold more blocks than they span (overlapping acquisitions?)")
+    covered = coverage > 0
+    for name in ("frac_rfi", "frac_dtv_mask_enabled"):
+        x = bins[name][covered]
+        bad = int(np.count_nonzero(~(np.isfinite(x) & (x >= 0.0) & (x <= 1.0))))
+        if bad:
+            problems.append(f"{bad} covered bins with {name} not a finite fraction in [0, 1]")
+    return "; ".join(problems)
+
+
+def compare(freq_id, bins, seqs, mask, active=True):
+    """Compare one frequency's two states. An inactive control (`active` False) is checked for the absence of
+    masking: excised ignores the detector with the mask on as with it off."""
     detector, coverage, share = detector_fraction(seqs, mask, bins["start"], bins["length"])
     enabled = bins["frac_dtv_mask_enabled"]
     usable = np.isfinite(detector) & (coverage >= MIN_COVERAGE)
@@ -218,19 +241,29 @@ def compare(freq_id, bins, seqs, mask):
     off = usable & (enabled <= OFF)
     # a block cut by a bin edge is not counted, so allow two blocks of slack
     tol = 2.0 * BLOCK_SAMPLES / bins["length"]
-    report = dict(atsc_channel=atsc_channel(freq_id), pilot=freq_id in PILOTS,
+    report = dict(atsc_channel=atsc_channel(freq_id), pilot=freq_id in PILOTS, masking_expected=active,
                   bins=int(bins["start"].size), bins_without_detector_cover=int(np.count_nonzero(~usable)),
                   bins_switched=int(np.count_nonzero(usable & ~on & ~off)),
                   mask_on=summarize(bins, detector, share, on, tol),
                   mask_off=summarize(bins, detector, share, off, tol))
     on_report, off_report = report["mask_on"], report["mask_off"]
+    invalid = invalid_bins(bins, coverage)
+    if invalid:
+        report["error"] = invalid
+    off_check = off_report["excised_slope"] < 0.5 if off_report["excised_slope"] is not None else None
+    if not active:
+        report["checks"] = {
+            "excised ignores the detector with the mask on (slope below 0.5): the control is not masked":
+                on_report["excised_slope"] < 0.5 if on_report["excised_slope"] is not None else None,
+            "excised ignores the detector with the mask off (slope below 0.5)": off_check,
+        }
+        return report, dict(detector=detector, share=share, on=on, off=off, covered=coverage >= MIN_COVERAGE)
     report["checks"] = {
         "mask on excises every block the detector masked":
             on_report["excised_below_detector"] == 0 if on_report["bins_with_detector_masks"] else None,
         "excised follows the detector with the mask on (slope above 0.5)":
             on_report["excised_slope"] > 0.5 if on_report["excised_slope"] is not None else None,
-        "excised ignores the detector with the mask off (slope below 0.5)":
-            off_report["excised_slope"] < 0.5 if off_report["excised_slope"] is not None else None,
+        "excised ignores the detector with the mask off (slope below 0.5)": off_check,
     }
     return report, dict(detector=detector, share=share, on=on, off=off, covered=coverage >= MIN_COVERAGE)
 
@@ -254,7 +287,7 @@ def verdict(reports):
     0 and PASS when every frequency passes. 2 when no check of any frequency ran: nothing was compared. 1 otherwise,
     naming each frequency that failed, could not be compared or has a check that was not run.
     """
-    ran = [f for f, r in reports.items() if "error" not in r and any(v is not None for v in r["checks"].values())]
+    ran = [f for f, r in reports.items() if any(v is not None for v in r.get("checks", {}).values())]
     if not ran:
         return 2, f"FAIL: nothing was compared: no check ran for freq_ids {', '.join(reports) or 'none'}"
     problems = []
@@ -322,14 +355,17 @@ def main():
                         help="Default: every freq_id the detector masks at least once, and the pilots.")
     parser.add_argument("--bundle-dir", help="Bundle of the run: its fine_decision_v3 channels are read from dtv_stat.")
     parser.add_argument("--mask-control", action="store_true",
-                        help="The run set dtv_mask_control, so the v3 control is decided like a pilot.")
+                        help="The run set dtv_mask_control, so the v3 control is masked like a pilot. Without it the "
+                             "control is checked for the absence of masking.")
     parser.add_argument("--output-dir")
     args = parser.parse_args()
 
     if not args.bundle_dir and glob.glob(os.path.join(args.dtv_dir, "**", "dtv_stat.*.h5"), recursive=True):
         # without the bundle a v3 channel would be read from its dtv_mask rows, which hold 0
         raise SystemExit(f"{args.dtv_dir} holds dtv_stat files: pass --bundle-dir, or its v3 channels read as never masked")
-    words = v3_words(args.bundle_dir, mask_control=args.mask_control)
+    # the control is decided from dtv_stat either way; without --mask-control it is checked for no masking
+    words = v3_words(args.bundle_dir, mask_control=True)
+    inactive = set(words) - set(v3_words(args.bundle_dir, mask_control=args.mask_control))
     freq_ids = args.freq_ids
     if not freq_ids:
         present, masked = masked_freq_ids(args.dtv_dir, words)
@@ -350,7 +386,7 @@ def main():
             missing = "dtv_stat" if freq_id in words else "dtv_mask"
             reports[str(freq_id)] = dict(error="no visibilities" if freq_id not in vis else f"no {missing} rows")
             continue
-        report, flags = compare(freq_id, vis[freq_id], *masks[freq_id])
+        report, flags = compare(freq_id, vis[freq_id], *masks[freq_id], active=freq_id not in inactive)
         reports[str(freq_id)] = report
         if args.output_dir:
             try:

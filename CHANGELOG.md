@@ -9,6 +9,18 @@ All notable changes to PilotProxy are recorded here. The project follows
   the errors, switched the mask on and exited 0. A row that cannot be appended during the run stops the blocks,
   switches the mask and recording off and exits 1.
 
+- `tools/pathfinder_preflight.py --relay` fails a relay stage without a `relay_bundle_hash`. Two stages without one
+  compared equal as `None`.
+
+- `tools/pathfinder_dtv_switch.py` reads back the mask's `valid_at_time_ns` as well as its state. A node that kept
+  an earlier switch's time passed.
+
+- `tools/compare_pathfinder_dtv_mask.py` fails a frequency with bins holding more blocks than they span (two
+  acquisitions read together gave 199% coverage and passed) or a covered bin whose `frac_rfi` or
+  `frac_dtv_mask_enabled` is not a finite fraction in [0, 1]. Without `--mask-control`, the bundle's control is
+  decided from its `dtv_stat` rows and checked for the absence of masking (excised ignores the detector in both
+  states); with it, as a pilot. `compare.json` records each frequency's `masking_expected`.
+
 - `tools/pathfinder_preflight.py` prints the relay receivers' timing options (`spare_frames`, `timeout_frames`,
   `link_down_frames`, `ahead_frames`, `alarm_s`, set by the Kotekan template variable `dtv_relay_timing`), or
   `timing default`.

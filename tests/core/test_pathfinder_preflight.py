@@ -101,6 +101,8 @@ def run_config(gate=True, bundle=BUNDLE, relay="shadow", relay_hash="6eadfa14961
     ([run_config(relay="apply")], ["--relay", "shadow"], False, "the receivers in mode shadow"),
     ([run_config(), run_config(relay_hash="0000000000000000")], ["--relay", "shadow"], False,
      "every relay stage holds the same bundle hash"),
+    ([run_config(relay_hash=None), run_config(relay_hash=None)], ["--relay", "shadow"], False,
+     "every relay stage names its relay_bundle_hash (4 without)"),
     ([run_config(relay_hash="0000000000000000")], ["--relay-hash", "6eadfa1496156779"], False,
      "relay bundle hash 6eadfa1496156779 (has ['0000000000000000'])"),
     ([run_config(gate=False, relay=None)], [], True, "relay: none"),   # without the flags the settings are only printed

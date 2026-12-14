@@ -21,7 +21,7 @@ def write_bundle(directory, qualification):
     return directory / "pilot_profiles.json"
 
 
-def serve(profiles_path):
+def serve(profiles_path, keep_time=False):
     # the stage takes pilot_profiles_path from the block above it, as Kotekan's config lookup allows
     config = {"merge_dtv_mask": {"pilot_profiles_path": str(profiles_path),
                                  "half_0": {"kotekan_stage": "DtvRfiMask", "enabled_updatable_config": "/dtv_mask_enabled"}},
@@ -44,6 +44,8 @@ def serve(profiles_path):
         def do_POST(self):
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             posts.append((self.path, body))
+            if keep_time:   # a node that takes the state but keeps an earlier switch's time
+                body = {k: v for k, v in body.items() if k != "valid_at_time_ns"}
             config[self.path.lstrip("/")].update(body)
             self.reply({})
 
@@ -97,3 +99,13 @@ def test_a_bundle_this_machine_cannot_see_needs_a_copy(tmp_path):
         server.shutdown()
     assert done.returncode == 0, done.stdout + done.stderr
     assert [path for path, _ in posts] == ["/dtv_mask_enabled"]
+
+
+def test_a_mask_held_with_an_earlier_switch_time_is_not_set(tmp_path):
+    server, posts = serve(write_bundle(tmp_path / "bundle", QUALIFIED), keep_time=True)
+    try:
+        done = switch(server, "--mask", "on")
+    finally:
+        server.shutdown()
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert "NOT SET: mask valid_at_time_ns (holds 0" in done.stdout

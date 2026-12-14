@@ -9,7 +9,10 @@ mu_0 and the summed-input count against the bundle, and each channel's archive r
 
 By default the bound bundle is detect-only: no channel carries the ``mask_qualification`` record that
 Kotekan's DtvRfiMask requires before it masks. ``qualify_report`` (``--qualify``) writes that record with the
-SHA-256 of the report of the channels' detect-only run and the reviewer.
+SHA-256 of the report of the channels' detect-only run and the reviewer. The report must be the report.json of
+tools/report_chime_fixed_words.py for the bound table (its ``table_sha256``), with a result for every bound
+channel at its word over tested frames; an empty file, another JSON file or the report of another table is
+refused. The reviewer's sign-off stays in its own field.
 
 A channel over budget, without an archive result for its word, or whose word keeps under 1/B of noise-only
 frames is refused unless ``allow_over_budget``; a worst-case table is refused unless ``allow_worst_case``.
@@ -84,6 +87,37 @@ def _check_row(channel: int, row: Any, table: dict[str, Any]) -> int:
     return word
 
 
+def _qualification_report(path: Path, table: dict[str, Any], words: dict[int, int]) -> str:
+    """Return the SHA-256 of a detect-only report after checking that it is the report of the bound table, with
+    a kept fraction over tested frames for every bound channel at the word bound for it."""
+    data = path.read_bytes()
+    try:
+        report = json.loads(data)
+    except ValueError:
+        report = None
+    if (not isinstance(report, dict) or not isinstance(report.get("channels"), list)
+            or report.get("source") not in ("dtv_stat", "baseband")):
+        raise ValueError(f"{path} is not the report.json of tools/report_chime_fixed_words.py")
+    if report.get("table_sha256") != table["table_sha256"]:
+        raise ValueError(f"{path} reports the words of table {str(report.get('table_sha256'))[:12]}, not the bound "
+                         f"table {table['table_sha256'][:12]}")
+    results: dict[Any, Any] = {}
+    for entry in report["channels"]:
+        channel = entry.get("channel") if isinstance(entry, dict) else None
+        if channel in results:
+            raise ValueError(f"{path} reports channel {channel} twice")
+        results[channel] = entry
+    for channel, word in words.items():
+        entry = results.get(channel)
+        if entry is None:
+            raise ValueError(f"{path} has no result for channel {channel}")
+        if entry.get("word") != word:
+            raise ValueError(f"{path} reports channel {channel} at word {entry.get('word')}, not {word}")
+        if not isinstance(entry.get("run"), dict) or entry["run"].get("kappa") is None:
+            raise ValueError(f"{path} has no tested frame of channel {channel}")
+    return hashlib.sha256(data).hexdigest()
+
+
 def _noise_keeps(row: dict[str, Any]) -> bool:
     """Return whether the word keeps at least 1/B of noise-only frames under the noise model."""
     return 1.0 - row["noise_flag_rate"] >= 1.0 / BUDGET_YEARS
@@ -106,8 +140,6 @@ def bind_fixed_words(*, bundle_dir: Path, words: Path, reviewer: str, epoch: str
     if type(control_word_q16) is not int or not 0 < control_word_q16 < (1 << 64):
         raise ValueError("the control word must be an integer in [1, 2**64 - 1]")
     report_digest = None
-    if qualify_report is not None:
-        report_digest = hashlib.sha256(Path(qualify_report).read_bytes()).hexdigest()
     validation = validate_runtime_weight_bundle(bundle_dir=bundle_dir)
     if validation.get("errors"):
         raise ValueError(f"{bundle_dir} failed validation: {validation['errors']}")
@@ -172,12 +204,16 @@ def bind_fixed_words(*, bundle_dir: Path, words: Path, reviewer: str, epoch: str
                                "detector geometry, not calibrated." if status == "calibrated" else
                                f"Control word given when binding {words.name}; it masks only with mask_control.",
                           fixed_word=record)
-        if status == "calibrated" and report_digest is not None:
-            provenance["mask_qualification"] = dict(test_report_sha256=report_digest, reviewer=reviewer.strip())
         row["fine_calibration"] = dict(status=status, decision_version=FINE_DECISION_VERSION,
                                        cfar_multiplier_q16=word, provenance=provenance)
     if not bound:
         raise ValueError(f"{bundle_dir} has no channel to bind besides the control")
+    if qualify_report is not None:
+        report_digest = _qualification_report(Path(qualify_report), table, {c: rows[c]["word_q16"] for c in bound})
+        for row in bundle["profiles"]:
+            if row["fine_calibration"]["status"] == "calibrated":
+                row["fine_calibration"]["provenance"]["mask_qualification"] = dict(
+                    test_report_sha256=report_digest, reviewer=reviewer.strip())
 
     output_dir.mkdir(parents=True)
     for name in BUNDLE_FILES:

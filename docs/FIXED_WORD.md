@@ -154,7 +154,10 @@ with `--qualify` and the report of that run:
 Each bound channel gets its word as `cfar_multiplier_q16` and a `fixed_word` record with the SHA-256 of the
 word file and the table's own digest, and whether a worst-case table or an over-budget channel was allowed.
 Only `--qualify` writes the `mask_qualification` record that Kotekan's DtvRfiMask requires before it masks,
-with the SHA-256 of the report and the reviewer; without it the bundle is detect-only.
+with the SHA-256 of the report and the reviewer; without it the bundle is detect-only. The report is the
+`report.json` of `tools/report_chime_fixed_words.py` on the detect-only run: bind refuses an empty or other file,
+the report of another table (its `table_sha256`), and a report without a result over tested frames for each
+bound channel at its word.
 
 Bind refuses:
 

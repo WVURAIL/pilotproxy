@@ -39,7 +39,7 @@ beside that word's model noise flag rate (noise_flag_rate in words.json).
 
 The pilot of channel c is read from the coarse frequency that holds it (14: 844, 21: 736, 23: 706, 25: 675,
 29: 614, 37: 491). Writes report.json, nights.csv, pairs.csv and control.csv, and exits 1 when a channel has no tested
-frame. The words of words.json and archive.json must agree. Needs numpy and pilot-proxy.
+frame. report.json names the word table by its table_sha256: bind-fixed-words --qualify takes it only for that table. The words of words.json and archive.json must agree. Needs numpy and pilot-proxy.
 """
 import argparse
 import json
@@ -215,8 +215,8 @@ def report(chime_dir, words, archive, baseband_reports=None):
                             flagged_fraction=(1 - k / tested) if tested else None,
                             model_noise_flag_rate=words["channels"][str(c)]["noise_flag_rate"])
                        for c, k in zip(bound, kept)]
-    return dict(budget_years=budget, source="baseband" if blocks is not None else "dtv_stat", channels=channels,
-                control_at_bound_words=control)
+    return dict(budget_years=budget, source="baseband" if blocks is not None else "dtv_stat",
+                table_sha256=words.get("table_sha256"), channels=channels, control_at_bound_words=control)
 
 
 def main(argv=None):

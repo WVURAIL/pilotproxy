@@ -5,6 +5,12 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- `bind-fixed-words --qualify` checks the report before it writes `mask_qualification`: it must be the
+  `report.json` of `tools/report_chime_fixed_words.py` for the bound table (the report now records the table's
+  `table_sha256`), with each bound channel once, at its bound word and over tested frames. A zero-byte report, an
+  unrelated words file or the report of another table qualified every channel. The reviewer stays a field of its
+  own, and the control is still bound with status `control` and no qualification.
+
 - `analysis.replay_reference` reports `rows_without_statistic`, the count of all-ones pilot rows, in
   `reference.json` and its output. It keeps deciding such a row as any other: the file-fed replay's
   `DtvRelaySender` reads the same row and decides it so (kept at a word above 2^16), and the reference must match

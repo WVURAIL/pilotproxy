@@ -57,6 +57,8 @@ def test_report(tmp_path):
                     "--archive", str(_archive(tmp_path / "archive.json")), "--output-dir", str(out)],
                    check=True, capture_output=True)
     report = json.loads((out / "report.json").read_text())
+    # bind-fixed-words --qualify takes this report only for the table it names
+    assert report["table_sha256"] == WORDS["table_sha256"]
     channels = {c["channel"]: c for c in report["channels"]}
     assert list(channels) == [*BOUND, 37]
     # channel 29, word 72479 (eta 1.106): ratios 0.9, 1.0 and 1.1 are kept, 1.2 is not

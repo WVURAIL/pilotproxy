@@ -5,6 +5,10 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- `tools/pathfinder_mask_schedule.sh` switches nothing when its `SCHEDULE` cannot be written (exit 2). It printed
+  the errors, switched the mask on and exited 0. A row that cannot be appended during the run stops the blocks,
+  switches the mask and recording off and exits 1.
+
 - `tools/pathfinder_preflight.py` prints the relay receivers' timing options (`spare_frames`, `timeout_frames`,
   `link_down_frames`, `ahead_frames`, `alarm_s`, set by the Kotekan template variable `dtv_relay_timing`), or
   `timing default`.

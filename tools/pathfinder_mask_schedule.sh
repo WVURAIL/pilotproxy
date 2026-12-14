@@ -9,7 +9,9 @@
 # valid_at_time_ns LEAD seconds ahead, so every X-engine switches at the same frame. The Pathfinder
 # visibilities record frac_dtv_mask_enabled; CHIME's archived N2 does not, so each accepted switch is
 # also appended to SCHEDULE, a CSV of valid_at_time_ns,enabled,posted_time_ns that dtv-relay's
-# analysis tools (--schedule) read to label each N2 sample.
+# analysis tools (--schedule) read to label each N2 sample. A SCHEDULE that cannot be written stops
+# the script before any switch (exit 2); one that fails later stops the blocks, switches the mask and
+# recording off and exits 1. Piped through tee, the script's status is ${PIPESTATUS[0]}, not $?.
 #
 # Every switch is read back: after SETTLE seconds each host of NODES must hold it in its active config
 # (GET /config), or the switch is posted again, up to RETRIES more times. choco can answer "queued" for a
@@ -34,9 +36,14 @@ NODES=${NODES:-}
 PORT=${PORT:-12048}
 SETTLE=${SETTLE:-5}
 RETRIES=${RETRIES:-2}
-[ -s "$SCHEDULE" ] || echo "valid_at_time_ns,enabled,posted_time_ns" > "$SCHEDULE"
-[ -n "$NODES" ] || echo "NODES is not set: the switches are not read back"
 stamp() { date -u +%FT%TZ; }
+# the schedule labels the N2 samples, so a run that cannot write it switches nothing
+if ! { [ -s "$SCHEDULE" ] || echo "valid_at_time_ns,enabled,posted_time_ns" > "$SCHEDULE"; } 2>/dev/null \
+        || ! { : >> "$SCHEDULE"; } 2>/dev/null; then
+    echo "$(stamp) cannot write the schedule $SCHEDULE: nothing was switched"
+    exit 2
+fi
+[ -n "$NODES" ] || echo "NODES is not set: the switches are not read back"
 
 holds() {  # endpoint, wanted: every host of NODES holds "wanted" in its active config
     local node got
@@ -67,7 +74,12 @@ mask() {
                 || { echo "$(stamp) choco set $target dtv_mask_enabled $1 FAILED"; sent=0; }
         done
         if ((sent)) && holds dtv_mask_enabled "$1 $at" "enabled valid_at_time_ns"; then
-            echo "$at,$1,$posted" >> "$SCHEDULE"
+            if ! { echo "$at,$1,$posted" >> "$SCHEDULE"; } 2>/dev/null; then
+                # an unlabelled switch: stop the blocks, and the end switches the mask and recording off
+                echo "$(stamp) cannot append $at,$1,$posted to $SCHEDULE: stopping the schedule"
+                failed=1
+                stop=1
+            fi
             return 0
         fi
     done
@@ -97,16 +109,18 @@ wait_until() {
 }
 
 failed=0
+stop=0
 mask false
-write true
+((stop)) || write true
 start=$(date +%s)
-for ((k = 1; k < BLOCKS; k++)); do
+for ((k = 1; k < BLOCKS && !stop; k++)); do
     wait_until $((start + k * BLOCK - LEAD))
     if ((k % 2)); then mask true; else mask false; fi
 done
-wait_until $((start + BLOCKS * BLOCK - LEAD))
+((stop)) || wait_until $((start + BLOCKS * BLOCK - LEAD))
 mask false
 sleep "$LEAD"
 write false
+if ((stop)); then echo "$(stamp) stopped: the schedule could not be written; mask and recording switched off"; exit 1; fi
 if ((failed)); then echo "$(stamp) done, with switches that did not arrive"; exit 1; fi
 echo "$(stamp) done"

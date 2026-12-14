@@ -1059,13 +1059,14 @@ CH_BUNDLE = syn.bundle({29: 614}, control=491)
 
 
 def c4_run(tmp_path, removed=True, bins=12, per_bin=40, file_state=True, schedule=None, extra_dtv=None, fmt="n2",
-           gated=True, tool=mask_onoff, keep_share=0.6, drop=(), opposite=False, neighbour=False):
+           gated=True, tool=mask_onoff, keep_share=0.6, drop=(), opposite=False, neighbour=False, blank=()):
     """Channel 29 and the control on CHIME; N2 bins alternate mask off and on. schedule: a function of the bin
     starts giving the schedule rows, written to a CSV; file_state False leaves frac_dtv_mask_enabled out. fmt: n2
     (hdf5N2Write), archive or raw (CHIME's VisTranspose and VisWriter files, which keep no DTV counts). gated False
     writes no DTV skips. drop: channel 29 bins left out of the N2 file; opposite: its sister bins in the opposite
     mask state to the pilot bin, their DTV skips following their own state; neighbour: channel 28 (pilot 629) is
-    relayed as well, so the pilot bin 614, on the 28/29 edge, keeps only frames both pilots keep."""
+    relayed as well, so the pilot bin 614, on the 28/29 edge, keeps only frames both pilots keep. blank: frames of
+    channel 29 whose row the file holds as all ones (no statistic); the gate and the power follow the true rows."""
     tmp_path.mkdir(parents=True, exist_ok=True)
     n = bins * per_bin
     seq = SEQ0 // N_PF * N_CH + N_CH * np.arange(n)
@@ -1081,7 +1082,9 @@ def c4_run(tmp_path, removed=True, bins=12, per_bin=40, file_state=True, schedul
         syn.write_pairs(tmp_path / "stat.npz", seq, [614, 629], np.stack([stat, stat28], axis=1))
         skip614 = syn.pair_skips((keep & ~rec.flags(stat28, syn.WORD)).astype(np.uint8))
     else:
-        syn.write_pairs(tmp_path / "stat.npz", seq, [614], stat[:, None])
+        written = stat.copy()
+        written[list(blank)] = np.uint64(2**64 - 1)
+        syn.write_pairs(tmp_path / "stat.npz", seq, [614], written[:, None])
     channel = [k for k in channel if k not in drop]
     on = np.arange(bins) % 2 == 1
     x = rec.ratio(stat) - 1
@@ -1187,6 +1190,23 @@ def test_c4_predicts_the_pilot_bin_from_its_own_gate(tmp_path):
     r = c4_run(tmp_path, neighbour=True)
     x = r["channels"]["29"]
     assert x["row4"]["614"]["on"]["failed"] == 0 and x["row5"]["agrees"] and x["row5"]["far_below"], x["row5"]
+
+
+def test_c4_takes_a_pilot_row_without_a_statistic_as_unknown(tmp_path):
+    """The gate skipped a flagged frame of mask-on bin 1 whose row the file holds as all ones. That row is no
+    decision: the bin is uncovered (left out and counted), not failed as a kept frame that was skipped, and the row
+    is counted in missing_frames. A row of all ones in a mask-off bin changes nothing but the count."""
+    flagged = rec.flags(syn.pairs(12 * 40, 7, keep_share=0.6), syn.WORD)
+    i = int(np.flatnonzero(flagged[40:80])[0]) + 40
+    whole = c4_run(tmp_path / "whole")["channels"]["29"]
+    r = c4_run(tmp_path / "on", blank=[i])
+    ch = r["channels"]["29"]
+    assert ch["missing_frames"] == 1 and whole["missing_frames"] == 0
+    assert ch["row4"]["614"]["uncovered"] == 1 and ch["row4"]["614"]["on"]["failed"] == 0
+    assert ch["row4"]["614"]["on"]["bins"] == whole["row4"]["614"]["on"]["bins"] - 1
+    assert ch["row4_pass"] and r["checks"]["row 4 and row 5 pass on every channel"]
+    off = c4_run(tmp_path / "off", blank=[2])["channels"]["29"]  # frame 2 lies in mask-off bin 0
+    assert off["missing_frames"] == 1 and off["row4"] == whole["row4"]
 
 
 def test_c4_refuses_a_records_pattern_that_names_no_file(tmp_path):

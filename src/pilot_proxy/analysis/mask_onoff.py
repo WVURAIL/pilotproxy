@@ -14,7 +14,9 @@ bins the schedule has off must have no DTV-skipped ticks, and with --metrics the
 follow the schedule's on and off periods. A schedule or metrics check with nothing to compare (a schedule that
 covers no N2 sample, metrics without a sample) is reported NOT RUN and does not pass (records.schedule_checks).
 
-Row 4. A bin's frames are flagged when the pilot of any relayed channel it lies in rejects them at the word. With
+Row 4. A bin's frames are flagged when the pilot of any relayed channel it lies in rejects them at the word. A pilot
+row of all ones holds no statistic (records.missing): the frame is taken as one without a row, so a mask-on bin
+whose pairs need it is uncovered, and missing_frames counts such rows of the channel's pilot. With
 --mask-control the control is relayed, so its bins are flagged by its pilot like any other channel's. With --records, frames the receiver masked by a rule (gap,
 timeout, end-of-queue, link-down, epoch) are flagged as well. Under the pair gate a flagged frame skips its
 pair. Per N2 bin, the excised fraction, (frame_length - valid - pl - rfi_only) / frame_length, is set against
@@ -240,14 +242,17 @@ def run(instrument: int, bundle: dict, stat_paths, n2_paths, record_paths=(), ma
     labels = rec.label_states(n2, schedule, n_f, rec.read_schedule_bins(schedule_bins, n2))
     if origin is None:
         origin = min(int(a["start"][0]) for a in n2.values() if a["start"].size)
-    channel_flags = {c: (pairs[k][0], rec.flags(pairs[k][1], w)) for k, (c, w) in pilots.items() if k in pairs}
+    # a row without a statistic (records.missing) is a frame without a row: unknown to the comparison (Frames)
+    gone = {k: rec.missing(stat) for k, (_, stat) in pairs.items()}
+    channel_flags = {c: (pairs[k][0][~gone[k]], rec.flags(pairs[k][1][~gone[k]], w))
+                     for k, (c, w) in pilots.items() if k in pairs}
     report = dict(pair_origin=origin, channels={}, skipped={})
     not_run = {} if roles.words else {"row 4 and row 5": "the bundle relays no channel"}
     checks_ok, unchecked_row4, relayed_checked = [], False, False
     for c in channels:
         bins = sorted(k for k in n2 if c in msg.bin_channels(instrument, k))
         pilot = roles.pilots[c]
-        r = dict(pilot=pilot, bins=bins, row4={})
+        r = dict(pilot=pilot, bins=bins, missing_frames=int(gone[pilot].sum()) if pilot in gone else 0, row4={})
         flags_of = {}
         for k in bins:
             flags_of[k] = bf = bin_flags(k, instrument, channel_flags, records)
@@ -328,7 +333,8 @@ def main(argv=None) -> int:
         short = sum(v["lost_below_flagged"] for v in x["row4"].values())
         print(f"ch{c}: {len(x['bins'])} bins, row 4 {row4} ({failed} N2 bins differ, mask-on N2 bins "
               f"{sum(v['bins'] for v in on)}, {sum(v['ambiguous'] for v in x['row4'].values())} left out as not "
-              f"attributable, {short} mask-on bins with fewer lost ticks than flagged); "
+              f"attributable, {short} mask-on bins with fewer lost ticks than flagged; {x['missing_frames']} pilot "
+              f"rows without a statistic not counted); "
               f"row 5 {x['row5']}")
     if "schedule" in r:
         print("schedule: N2 samples " + ", ".join(f"{k} {v}" for k, v in r["schedule"]["schedule_states"].items()))

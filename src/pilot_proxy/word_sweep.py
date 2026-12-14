@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from pilot_proxy.fine_decision import MISSING_ROW, MULTIPLIER_ONE
+from pilot_proxy.fine_decision import MISSING_ROW, MULTIPLIER_ONE, stat_rows
 
 MISSING = -1
 NOT_TESTED = 0
@@ -33,19 +33,18 @@ def keep_words(stat) -> np.ndarray:
     The word is exact. Floats give every row whose ratio is clear of an integer, and the rows near one are
     computed with integers, as in masks_from_stat.
     """
-    stat = np.asarray(stat, dtype=np.uint64)
-    if stat.shape[-1] != 2:
-        raise ValueError("stat rows must end in [n_peak, d_rho]")
+    stat = stat_rows(stat)
     n, d = stat[..., 0], stat[..., 1]
     with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
         ratio = n.astype(np.float64) * MULTIPLIER_ONE / d.astype(np.float64)
         near = np.abs(ratio - np.round(ratio)) <= 1e-9 * np.maximum(ratio, 1.0)
         out = np.where(ratio < 2.0**62, np.ceil(ratio), 0).astype(np.int64)
     out[ratio >= 2.0**62] = NEVER
-    for index in zip(*np.nonzero(near & (d != 0))):
+    for index in np.argwhere(near & (d != 0)):  # argwhere also takes the 0-d arrays of a single row
+        index = tuple(index)
         word = (int(n[index]) * MULTIPLIER_ONE + int(d[index]) - 1) // int(d[index])
         out[index] = min(word, NEVER)
-    out = np.maximum(out, 1)
+    out = np.asarray(np.maximum(out, 1))
     out[d == 0] = NEVER
     out[(n == 0) & (d == np.uint64(MISSING_ROW))] = NOT_TESTED
     out[(n == np.uint64(MISSING_ROW)) & (d == np.uint64(MISSING_ROW))] = MISSING
@@ -56,6 +55,8 @@ def kept_counts(words, grid) -> tuple[np.ndarray, int]:
     """Return the frames kept at each word of the grid, and the frames present (keep word not MISSING)."""
     present = np.sort(np.asarray(words, dtype=np.int64)[np.asarray(words) != MISSING])
     grid = np.asarray(grid, dtype=np.int64)
+    if grid.size and (grid.min() < 1 or grid.max() >= NEVER):
+        raise ValueError(f"grid words must be in [1, {NEVER - 1}]: NEVER marks frames no word keeps")
     return np.searchsorted(present, grid, side="right"), int(present.size)
 
 

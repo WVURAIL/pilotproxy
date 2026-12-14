@@ -5,6 +5,12 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- `masks_from_stat` and `keep_words` take recorded rows through the new `fine_decision.stat_rows`, which refuses a
+  fraction, a negative value or a masked array instead of casting it (a cast turned -1 into `MISSING_ROW` and 1.5
+  into 1), and decide a single `[n_peak, d_rho]` row as they decide it in a batch (NumPy 2.5 refused the 0-d row on
+  the integer path). `kept_counts` refuses grid words outside `[1, NEVER - 1]`, so the `NEVER` sentinel is never
+  counted as kept. Valid rows decide as before.
+
 - `tools/supplement_fine_campaign_plan.py` refuses a supplementary cache whose payloads are not the record's waveforms
   (by digest) in the record's slot order (payload index = position) and at the record's input power, recomputed from
   the file: the plan keeps the record's input powers and the driver reads payloads by position. Its docstring and

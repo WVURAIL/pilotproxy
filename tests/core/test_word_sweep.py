@@ -133,3 +133,37 @@ def test_sweep_tool_on_chime_raw_files(tmp_path):
     # words 65536 and 98304 keep the first two; the frame with d_rho = 0 is kept by none
     assert report["frames"] == 4 and report["no_decision"] == 1 and report["kept_fraction"] == {"98304": 0.5}
     assert report["frames_without_time"] == 0
+
+
+def test_a_single_row_decides_as_it_does_in_a_batch():
+    row = [3, 1]  # keep word exactly 3 * 2**16, on the integer path
+    for word in (3 * MULTIPLIER_ONE - 1, 3 * MULTIPLIER_ONE):
+        assert int(masks_from_stat(row, word)) == int(masks_from_stat([row], word)[0])
+    assert int(keep_words(row)) == int(keep_words([row])[0]) == 3 * MULTIPLIER_ONE
+
+
+@pytest.mark.parametrize("stat", [
+    [[1.5, 1]],                                     # a fraction cast to 1
+    [[-1, -1]],                                     # -1 cast to MISSING_ROW
+    np.array([[-1, 5]], dtype=np.int64),
+    np.ma.array([[9, 1]], mask=[[True, True]]),     # a masked sample read as a decided row
+])
+def test_recorded_rows_that_a_cast_would_change_are_refused(stat):
+    with pytest.raises(ValueError, match="stat rows"):
+        masks_from_stat(stat, MULTIPLIER_ONE)
+    with pytest.raises(ValueError, match="stat rows"):
+        keep_words(stat)
+
+
+def test_rows_that_hold_the_sentinels_as_python_integers_still_decide():
+    rows = [[0, MISSING_ROW], [MISSING_ROW, MISSING_ROW], [5, 1]]
+    assert masks_from_stat(rows, MULTIPLIER_ONE).tolist() == [0, -1, 1]
+    assert keep_words(rows).tolist() == [NOT_TESTED, MISSING, 5 * MULTIPLIER_ONE]
+
+
+def test_the_grid_cannot_reach_the_never_sentinel():
+    words = np.array([5, NEVER])  # NEVER: no decision, or no word keeps the frame
+    assert kept_counts(words, [NEVER - 1])[0].tolist() == [1]
+    for grid in ([NEVER], [0, 5]):
+        with pytest.raises(ValueError, match="grid words"):
+            kept_counts(words, grid)

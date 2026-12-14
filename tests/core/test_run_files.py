@@ -253,8 +253,9 @@ def test_combine_keeps_two_cadences_apart(tmp_path):
     acq = tmp_path / "acq_1"
     acq.mkdir()
     for index, cadence in enumerate([8192, 8192, 4096]):
-        path = write_window(acq / f"dtv_fine_powers.{index:08d}.h5", [2531, -1], 32768 * index, index * 10**9, 1)
-        with h5py.File(acq / f"dtv_fine_powers.{index:08d}.h5", "a") as handle:
+        path = acq / f"dtv_fine_powers.{index:08d}.h5"
+        write_window(path, [2531, -1], 32768 * index, index * 10**9, 1)
+        with h5py.File(path, "a") as handle:
             handle["dtv_fine_powers"].attrs["time_downsampling_fpga"] = cadence
     files = [r for r in combine(acq, tmp_path / "out", "fine_powers") if "file" in r]
     assert sorted(r["windows"] for r in files) == [1, 2]

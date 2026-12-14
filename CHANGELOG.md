@@ -12,6 +12,13 @@ All notable changes to PilotProxy are recorded here. The project follows
   `analysis.shadow` takes such a pilot row as no row. Rerun on Run 3, the gate report differs only in those fields
   and the two shadow reports are unchanged.
 
+- `pilot_proxy.analysis` reads the receiver record fields Kotekan adds with its relay review fixes: `shadow` keys
+  frames by (run, epoch, seq), takes the decision lag from `t_decision` and counts decisions with `t_decision >
+  t_deadline` as overdue; records without those fields are read as before. The mask schedule follows Kotekan's
+  switch rule: from the first frame whose start time is at or after `valid_at_time_ns`, every post kept until it
+  applies. `tools/pathfinder_mask_schedule.sh` reposts a switch that did not read back with the same
+  `valid_at_time_ns` while it is at least 1 s ahead, and otherwise backs it out before posting a new time.
+
 - The DTV mask relay (WVURAIL/dtv-relay at cd39fce, with its history) is part of the package: the relay reference is
   `pilot_proxy.relay` (`messages`, `receiver`, `node`, `preflight`, `rehearsal`) and the run analysis is
   `pilot_proxy.analysis` (`records`, `gate_check`, `shadow`, `replay_reference`, `mask_onoff`, `synthetic`). Their

@@ -8,14 +8,18 @@
 # off, ...), and after the last block the mask and recording go off. Each mask switch carries
 # valid_at_time_ns LEAD seconds ahead, so every X-engine switches at the same frame. The Pathfinder
 # visibilities record frac_dtv_mask_enabled; CHIME's archived N2 does not, so each accepted switch is
-# also appended to SCHEDULE, a CSV of valid_at_time_ns,enabled,posted_time_ns that the
-# pilot_proxy.analysis tools (--schedule) read to label each N2 sample. A SCHEDULE that cannot be written stops
+# also appended to SCHEDULE (the accepted post of each switch only; the log has every post), a CSV of
+# valid_at_time_ns,enabled,posted_time_ns that the pilot_proxy.analysis tools (--schedule) read to label
+# each N2 sample. A SCHEDULE that cannot be written stops
 # the script before any switch (exit 2); one that fails later stops the blocks, switches the mask and
 # recording off and exits 1. Piped through tee, the script's status is ${PIPESTATUS[0]}, not $?.
 #
 # Every switch is read back: after SETTLE seconds each host of NODES must hold it in its active config
 # (GET /config), or the switch is posted again, up to RETRIES more times. choco can answer "queued" for a
-# switch that never reaches a node, so a run without NODES is not checked.
+# switch that never reaches a node, so a run without NODES is not checked. A switch is posted again with the
+# same valid_at_time_ns while that time is at least 1 s ahead, so every node that got either post switches at
+# the same frame. Once it is not, the opposite state is posted for the old time first, which backs the switch
+# out on every node that holds it, and the switch is then posted with a new time.
 #
 # Settings, from the environment:
 #   BLOCK   seconds per block (600)          BLOCKS  number of blocks (6; even gives as many on as off)
@@ -63,10 +67,20 @@ print(" ".join(show(block.get(key)) for key in sys.argv[2:]))' "$1" $3 2>/dev/nu
 }
 
 mask() {
-    local posted at target sent try
+    local posted at="" target sent try back
+    [ "$1" = true ] && back=false || back=true
     for ((try = 0; try <= RETRIES; try++)); do
         posted=$(date +%s%N)
-        at=$(( (posted / 1000000000 + LEAD) * 1000000000 ))
+        if [ -n "$at" ] && ((at - posted < 1000000000)); then
+            echo "$(stamp) mask $1 from valid_at_time_ns $at is less than 1 s ahead: mask $back for it first"
+            for target in $TARGET; do
+                "$CHOCO" set "$target" dtv_mask_enabled "{\"enabled\": $back, \"valid_at_time_ns\": $at}" \
+                    || echo "$(stamp) choco set $target dtv_mask_enabled $back FAILED"
+            done
+            at=""
+            posted=$(date +%s%N)
+        fi
+        [ -n "$at" ] || at=$(( (posted / 1000000000 + LEAD) * 1000000000 ))
         echo "$(stamp) mask $1 from valid_at_time_ns $at"
         sent=1
         for target in $TARGET; do

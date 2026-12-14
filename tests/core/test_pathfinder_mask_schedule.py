@@ -91,6 +91,8 @@ def test_every_switch_goes_to_the_named_nodes_and_is_read_back(site):
 
 
 def test_a_switch_choco_queued_but_did_not_deliver_is_posted_again(site):
+    """With LEAD 0 the first post's time is not 1 s ahead at the retry: the opposite state goes to every node for
+    that time first, then the switch with a new time."""
     run, state = site
     done, calls, rows = run(lose={"cx/127.0.0.2 dtv_mask_enabled true": 1, "cx/127.0.0.1 dtv_write_enabled true": 1})
     assert done.returncode == 0
@@ -99,6 +101,25 @@ def test_a_switch_choco_queued_but_did_not_deliver_is_posted_again(site):
     on = [body["valid_at_time_ns"] for target, endpoint, body in calls
           if endpoint == "dtv_mask_enabled" and body["enabled"] and target == "cx/127.0.0.2"]
     assert len(on) == 2 and str(on[1]) == rows[1][0]
+    assert "is less than 1 s ahead: mask false for it first" in done.stdout
+    for node in NODES:   # first post, its back-out at the same time, then the new post
+        masks = [body for target, endpoint, body in calls if endpoint == "dtv_mask_enabled" and target == f"cx/{node}"]
+        assert [(b["enabled"], b["valid_at_time_ns"]) for b in masks[1:4]] == [(True, on[0]), (False, on[0]),
+                                                                              (True, on[1])]
+
+
+def test_a_retry_while_the_time_is_ahead_keeps_the_time(site):
+    """With 4 s of lead the retry, 1 s after the post, comes while the first time is still ahead: it posts the same
+    valid_at_time_ns, so a node that got the first post and one that got only the retry switch at the same frame.
+    No back-out."""
+    run, state = site
+    done, calls, rows = run(lose={"cx/127.0.0.2 dtv_mask_enabled true": 1}, LEAD="4", SETTLE="1")
+    assert done.returncode == 0 and "127.0.0.2 holds dtv_mask_enabled" in done.stdout
+    assert "less than 1 s ahead" not in done.stdout
+    assert [enabled for _, enabled in rows] == ["false", "true", "false"]
+    on = [(target, body["valid_at_time_ns"]) for target, endpoint, body in calls
+          if endpoint == "dtv_mask_enabled" and body["enabled"]]
+    assert len(on) == 2 * len(NODES) and {at for _, at in on} == {int(rows[1][0])}
 
 
 def test_a_switch_that_never_arrives_fails_the_run(site):

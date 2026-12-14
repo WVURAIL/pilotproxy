@@ -404,7 +404,9 @@ the #1924 head cbe3e5144 a `dtv_buf` byte of 1 masks and any byte other than 0 o
 writes 0 at every bin whose code has the reject bit; under `relay_mode: shadow` it copies the local
 gate unchanged and runs its rules whatever `/dtv_mask_enabled` says (Section 3.9). The codes do
 not reach `N2Accumulate`. The receiver counts them by channel
-(`kotekan_dtvrelayreceiver_released_total`) and, with `record_dir` set, writes them to its record
+(`kotekan_dtvrelayreceiver_released_total`; decisions used after their frame's deadline in
+`kotekan_dtvrelayreceiver_overdue_decisions_total`, record files dropped, renamed or not written in
+`kotekan_dtvrelayreceiver_record_errors_total{reason}`) and, with `record_dir` set, writes them to its record
 file, one uint8 per (frame, local bin): bits 0 to 3 hold the code value above, bit 7 is the reject
 bit, and bits 4 to 6 are 0 (`pilot_proxy.analysis.records`).
 

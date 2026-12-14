@@ -4,9 +4,11 @@
         --stat 'DTV_DIR/**/dtv_stat.*.h5' --records 'RX_DIR/*.npz' [--mask-control] [--sister-freq-ids K ...] \
         [--seq-range FIRST LAST] [--out report.json]
 
-The records are the receiver records of records.py. The files of one pipeline, those with its coarse_freq list, are
-joined in seq order, so every count below runs across file boundaries. --seq-range keeps the frames whose seq lies
-in [FIRST, LAST]: one part of a run, such as the frames between two restarts. On each pipeline, a relayed channel
+The records are the receiver records of records.py. The files of one pipeline, those with its coarse_freq list (and,
+in records that carry them, one run and epoch), are joined in seq order, so every count below runs across file
+boundaries; frames are keyed by (run, epoch, seq), so a restart or a resync starts a new pipeline. --seq-range keeps
+the frames whose seq lies in [FIRST, LAST]: one part of a run, such as the frames between two restarts of a build
+whose records carry no run field. On each pipeline, a relayed channel
 whose pilot bin the pipeline does not hold is a sister channel there; its code is the code of its bins that lie in
 that channel alone. With --mask-control the control, channel 37, is relayed and checked like any other channel.
 With --sister-freq-ids (the run's relay_sister_freq_ids) only those bins are checked: the others do not wait. The
@@ -27,18 +29,20 @@ channel's word. Per channel, over every sister pipeline:
     one pipeline. Both counts run on each pipeline from the first to the last frame for which a packet of the
     channel arrived, so that pipelines started or stopped on different frames do not count; the frames left out
     before and after are reported. A pipeline with no arrival of the channel fails the check;
-  - no frame is kept without its bit: a kept frame must carry the arrival of an accepted decision;
-  - the lag from the frame's write to the first arrival of its bit, 99.9th percentile under one frame. A bit
-    accepted after its frame's deadline (t_deadline in the record, or --timeout-frames after the write) while the
-    frame was still held is used, by the receiver's release rule; such bits are counted and reported beside the
-    lag, not failed;
+  - no frame is kept without its bit: a kept frame must carry the arrival of an accepted decision (in records with
+    t_decision, the time its usable decision set the code);
+  - the lag from the frame's write to its decision, 99.9th percentile under one frame: t_decision where the record
+    has it, else the first arrival of a packet carrying a decision for the frame. A decision taken after its
+    frame's deadline (t_deadline in the record, or --timeout-frames after the write) while the frame was still
+    held is used, by the receiver's release rule; such decisions (t_decision > t_deadline) are counted and
+    reported beside the lag as overdue, not failed;
   - every code byte is a release code with its reject bit set as the code requires, and no checked bin is
     not-relayed.
 Frames released off (a receiver in apply mode with the mask switched off; a shadow receiver runs its rules with
-the switch on or off) or epoch are counted and left out; the reasons are shares of the frames counted. At an
-on-to-off switch the receiver releases the frames still waiting as off, without a decision: the first two off
-frames after a frame that is not off are reported as "not compared (switch boundary)", never as a pass or a
-mismatch.
+the switch on or off) or epoch are counted and left out; the reasons are shares of the frames counted. A receiver
+that releases the frames still waiting at an on-to-off switch as off, without a decision (builds that do not
+finish queued frames under their own mode), leaves up to two such frames: the first two off frames after a frame
+that is not off are reported as "not compared (switch boundary)", never as a pass or a mismatch.
 
 The comparison is complete when every listed sister bin (--sister-freq-ids) has a record and every frame from the
 first to the last recorded frame of each pipeline is recorded once. A missing bin or frame is reported NOT RUN,
@@ -94,34 +98,42 @@ def checked_channels(instrument: int, roles: msg.Roles, sister_freq_ids=None) ->
     return sorted({b[0] for b in own if len(b) == 1})
 
 
-def pipelines(records: list[dict], n_f: int, seq_range=None) -> list[dict]:
-    """Each pipeline's record files, those with one coarse_freq list, joined in seq order and cut to seq_range.
+def _scalar(r: dict, field: str) -> int | None:
+    """The record's run or epoch, None when the file has no such field."""
+    if field not in r:
+        return None
+    v = np.unique(r[field])
+    if v.size != 1:
+        raise ValueError(f"record {r['path']}: {field} holds {v.size} values, not one")
+    return int(v[0])
 
-    A frame two files hold is kept once when their rows agree. When they differ the records are refused, naming
-    both files: the files carry no run or epoch field before Kotekan adds them, and a restart that reuses
-    sequence numbers is the likely cause. Files that do carry run or epoch fields must all name one run and
-    epoch. "missing" counts the frames absent between the first and the last, and "gaps" gives the first few as
-    (first missing seq, frames)."""
-    runs = {tuple(tuple(np.unique(r[f]).tolist()) if f in r else None for f in ("run", "epoch")) for r in records}
-    if len(runs) > 1:
-        raise ValueError(f"the records hold more than one (run, epoch): {sorted(map(str, runs))}; analyse each run "
-                         f"on its own")
+
+def pipelines(records: list[dict], n_f: int, seq_range=None) -> list[dict]:
+    """Each pipeline's record files, those with one coarse_freq list, run and epoch, joined in seq order and cut to
+    seq_range.
+
+    Frames are keyed by (run, epoch, seq): files of another run or epoch are another pipeline. Files without run
+    and epoch fields (records written before Kotekan added them) are one pipeline per coarse_freq list. A frame
+    two files of one pipeline hold is kept once when their rows agree. When they differ the records are refused,
+    naming both files: without run fields, a restart that reuses sequence numbers is the likely cause. "missing"
+    counts the frames absent between the first and the last, and "gaps" gives the first few as (first missing
+    seq, frames)."""
     groups = defaultdict(list)
     for r in records:
-        groups[tuple(int(k) for k in r["coarse_freq"])].append(r)
+        groups[(tuple(int(k) for k in r["coarse_freq"]), _scalar(r, "run"), _scalar(r, "epoch"))].append(r)
     out = []
-    for freqs, files in groups.items():
+    for (freqs, run_id, epoch), files in groups.items():
         names = {tuple(int(c) for c in r["channels"]) for r in files}
         if len(names) > 1:
             raise ValueError(f"the record files of pipeline {files[0]['name']} ({freqs[0]}, ...) list different "
                              f"channels {sorted(names)}")
         chans = names.pop()
-        fields = ["seq", "codes", "t_write", "t_arrival"] + [f for f in ("t_release", "t_deadline")
+        fields = ["seq", "codes", "t_write", "t_arrival"] + [f for f in ("t_release", "t_deadline", "t_decision")
                                                               if all(f in r for r in files)]
         for r in files:
             T = np.shape(r["seq"])[0] if np.ndim(r["seq"]) == 1 else -1
             want = dict(seq=(T,), codes=(T, len(freqs)), t_write=(T,), t_arrival=(T, len(chans)),
-                        t_release=(T,), t_deadline=(T,))
+                        t_release=(T,), t_deadline=(T,), t_decision=(T, len(chans)))
             bad = [f for f in fields if np.shape(r[f]) != want[f]]
             if T < 0 or bad:
                 raise ValueError(f"record {r['name']}: {', '.join(bad) or 'seq'} not of the shape the coarse_freq, "
@@ -143,7 +155,9 @@ def pipelines(records: list[dict], n_f: int, seq_range=None) -> list[dict]:
         a = {f: v[first] for f, v in a.items()}
         step = np.diff(a["seq"]) // n_f
         gaps = [(int(a["seq"][i]) + n_f, int(step[i]) - 1) for i in np.flatnonzero(step > 1)]
-        out.append(dict(a, name=files[0]["name"], coarse_freq=list(freqs), channels=list(chans), files=len(files),
+        suffix = "" if run_id is None and epoch is None else f" run {run_id} epoch {epoch}"
+        out.append(dict(a, name=files[0]["name"], label=f"{files[0]['name']} {freqs[0]}{suffix}", suffix=suffix,
+                        coarse_freq=list(freqs), channels=list(chans), files=len(files), run=run_id, epoch=epoch,
                         missing=int(sum(g[1] for g in gaps)), gaps=gaps[:10]))
     return out
 
@@ -183,7 +197,7 @@ def run(instrument: int, bundle: dict, stat_paths, record_paths, max_rule=1e-5, 
         return (int((missing & ~tail).sum()), n) if 0 < n <= stat_tail_frames else (int(missing.sum()), 0)
     codes = defaultdict(Counter)
     lags = defaultdict(list)
-    late = defaultdict(list)  # per channel: lags of bits accepted after their frame's deadline
+    late = defaultdict(list)  # per channel: lags of decisions taken after their frame's deadline
     wrong = Counter()
     wrong_reason = Counter()  # a reject labelled DTV where the pilot made no decision, or the other way round
     compared = Counter()
@@ -203,8 +217,10 @@ def run(instrument: int, bundle: dict, stat_paths, record_paths, max_rule=1e-5, 
     pipes = pipelines(rec.load_receiver(record_paths), n_f, seq_range)
     for r in pipes:
         freqs, seq, code = r["coarse_freq"], r["seq"], r["codes"]
-        label = f"{r['name']} {freqs[0]}"
+        label = r["label"]
         chans = r["channels"]
+        # the decision time: when the usable decision set the code, or else the first arrival of a decision
+        t_dec = r["t_decision"] if "t_decision" in r else r["t_arrival"]
         bound = {c for c in roles.words if roles.pilots[c] in freqs}
         bins = [tuple(c for c in msg.bin_channels(instrument, k) if c in roles.words)
                 if sister_freq_ids is None or k in sister_freq_ids else () for k in freqs]
@@ -233,17 +249,18 @@ def run(instrument: int, bundle: dict, stat_paths, record_paths, max_rule=1e-5, 
             wrong[c] += int((decided & (t >= 0) & (kept != (t == 1))).sum())
             wrong_reason[c] += int((decided & (t >= 0) & ~kept & ((base == msg.UNDECIDED) != (t == 2))).sum())
             arrived = np.isfinite(r["t_arrival"][:, j])
-            without_bit[c] += int((kept & (base == msg.KEPT) & ~arrived).sum())
-            lag = (r["t_arrival"][:, j] - r["t_write"]) * 1e3
-            lags[c] += lag[arrived].tolist()
-            late[c] += lag[arrived & (r["t_arrival"][:, j] > deadline)].tolist()
+            has_dec = np.isfinite(t_dec[:, j])
+            without_bit[c] += int((kept & (base == msg.KEPT) & ~has_dec).sum())
+            lag = (t_dec[:, j] - r["t_write"]) * 1e3
+            lags[c] += lag[has_dec].tolist()
+            late[c] += lag[has_dec & (t_dec[:, j] > deadline)].tolist()
             off = base == msg.OFF
             start = off & ~np.r_[True, off[:-1]]  # the first OFF frame after a frame that is not OFF
             boundary[c] += int(sum(min(2, n) for n in run_lengths(off, start)))
             counted, ruled = ~np.isin(base, LEFT_OUT_CODES), np.isin(base, list(RULES))
             span = (int(seq[arrived].min()), int(seq[arrived].max())) if arrived.any() else None
             if span is None:  # no packet of the channel ever arrived here: every frame counts
-                silent[c].add(f"{r['name']} {freqs[cols[0]]}")
+                silent[c].add(f"{r['name']} {freqs[cols[0]]}{r['suffix']}")
                 span = (seq.min(), seq.max()) if seq.size else (0, 0)
             before, after = seq < span[0], seq > span[1]
             inside = ~before & ~after
@@ -267,7 +284,7 @@ def run(instrument: int, bundle: dict, stat_paths, record_paths, max_rule=1e-5, 
             edge_after_rows[b] += left
             remote = [c for c in b if c not in bound]  # a bound channel's decision is the pipeline's own
             legs = [chans.index(c) for c in remote if c in chans]
-            have = (np.isfinite(r["t_arrival"][:, legs]).all(axis=1) if len(legs) == len(remote)
+            have = (np.isfinite(t_dec[:, legs]).all(axis=1) if len(legs) == len(remote)
                     else np.zeros(seq.size, bool))
             edge_without_bit[b] += int((kept & (base == msg.KEPT) & ~have).sum())
     frame_ms = msg.FRAME_SECONDS * 1e3
@@ -319,13 +336,14 @@ def run(instrument: int, bundle: dict, stat_paths, record_paths, max_rule=1e-5, 
     absent = [int(k) for k in sister_freq_ids or () if int(k) not in held]
     if absent:
         not_run["every listed sister bin has a record"] = f"no record holds freq {absent}"
-    unrecorded = {f"{r['name']} {r['coarse_freq'][0]}": dict(missing=r["missing"], gaps=r["gaps"])
+    unrecorded = {r["label"]: dict(missing=r["missing"], gaps=r["gaps"])
                   for r in pipes if r["missing"]}
     if unrecorded:
         not_run["every frame of each pipeline is recorded"] = "; ".join(
             f"{k}: {v['missing']} frames missing, first at seq {v['gaps'][0][0]}" for k, v in unrecorded.items())
     late_all = [x for c in late for x in late[c]]
-    return dict(channels=channels, relayed_channels=expected, no_sister_record=missing,
+    extra = dict(lag_from="t_decision") if any("t_decision" in r for r in pipes) else {}
+    return dict(**extra,channels=channels, relayed_channels=expected, no_sister_record=missing,
                 edge_bin_mismatches=edges(edge), edge_bin_kept_without_bit=edges(edge_without_bit),
                 edge_bin_no_pilot_row=edges(edge_no_pilot), edge_bin_after_last_pilot_row=edges(edge_after_rows),
                 stat_tail_frames=stat_tail_frames, illegal_codes=illegal, unrecorded=unrecorded,

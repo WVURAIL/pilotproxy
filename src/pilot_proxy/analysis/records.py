@@ -42,11 +42,16 @@ t_write), with the per-bin row it writes and the arrival of each bit:
     t_arrival    float64 [T, C]      monotonic s of the first packet carrying a decision for the frame, NaN if none
     t_release    float64 [T]         optional: monotonic s of the frame's release
     t_deadline   float64 [T]         optional: monotonic s at which the frame's timeout fell due (inf with none)
-    run, pipeline, epoch             optional: the run, pipeline and epoch that wrote the file (read when present)
+    t_decision   float64 [T, C]      optional: monotonic s at which the pilot's usable decision (keep or flag) set
+                                     the channel's code; NaN when a rule, a no-decision packet or the switch set it
+    epoch        int64               optional: the packets' F-engine epoch in ns; a file holds one epoch
+    run          int64               optional: UNIX ns at which the stage opened the relay
 A bit that arrived after t_deadline while the frame was still held was used (docs/RELAY_DESIGN.md, the release rules).
 DtvRelayReceiver writes this record when `record_dir` is set (kotekan#1995, branch pilotproxy-fixed-word), one
-file per `record_frames` frames, named <record_name>_<first seq>.npz. Every node gives its files the same name
-field by default, so the files of one pipeline are the ones with its coarse_freq list.
+file per `record_frames` frames, named <record_name>_<first seq>.npz, or <record_name>_<first seq>_<run>.npz when
+that name is taken. Every node gives its files the same name field by default, so the files of one pipeline are
+the ones with its coarse_freq list; with run and epoch, those of one (run, epoch) as well. Records without the
+optional fields are read as before.
 
 Mask schedule (.csv, from tools/pathfinder_mask_schedule.sh), one row per accepted POST of
 /updatable_config/dtv_mask_enabled, in posting order:
@@ -55,10 +60,13 @@ Mask schedule (.csv, from tools/pathfinder_mask_schedule.sh), one row per accept
     posted_time_ns    int   optional: the poster's clock when it posted
 Kotekan (DtvRfiMask, DtvRelayReceiver and N2Accumulate alike) resolves a valid_at_time_ns at or before the time
 of the POST to the next whole 5 s at least 1 s ahead (N2::switch_time_ns); with posted_time_ns the tool does the
-same. It then switches from the first frame whose FPGA seq is at or after
-    S = (valid_at_time_ns - frame0_unix_ns) // fpga_seq_length_ns   (0 before frame0).
-Each stage holds one pending switch, so a POST made before the previous one applied replaces it. Before the first
-row the state is the startup config, which the schedule does not give.
+same. It then switches from the first frame whose start time is at or after valid_at, the first frame whose FPGA
+seq is at or after
+    S = ceil((valid_at_time_ns - frame0_unix_ns) / fpga_seq_length_ns)   (0 before frame0).
+Each stage keeps every POST until it applies; a POST drops the switches it holds at or after its own time. Builds
+before that switch history (chord-dtv-stack 302184dac and earlier) round S down, which differs only when valid_at
+falls inside the first FPGA tick of a frame, and hold one pending switch, which a later POST replaces. Before the
+first row the state is the startup config, which the schedule does not give.
 
 Metrics (.csv, optional), one Prometheus sample per row: time_ns, metric, freq_id, reason, value (empty labels
 blank).
@@ -666,10 +674,12 @@ def _enabled(v: str) -> bool:
 def load_schedule(path, reposts: list | None = None) -> list[tuple[int, bool]]:
     """(switch time in ns, enabled) of each switch that takes effect, in time order.
 
-    A switch posted again to the same state (a read-back that failed, re-posted with a later valid time) is taken
-    at its last time. Each Kotekan stage holds one pending switch, so a stage that took the first POST switches at
-    the first time: DtvRfiMask and N2Accumulate can disagree in between. Each such (first, last) time is appended
-    to reposts when given."""
+    With posted_time_ns, a POST drops the switches still pending at it whose time is at or after its own, and
+    every other switch stays (Kotekan's switch history). A switch posted again to the same state with a later
+    valid time (a read-back that failed) is taken at its last time. A stage that took the first POST switches at
+    the first time, whether it keeps every POST or holds one pending switch, and a stage that took only the later
+    POST switches at the last: DtvRfiMask and N2Accumulate can disagree in between. Each such (first, last) time
+    is appended to reposts when given. A switch posted again with the same valid time leaves no such interval."""
     out = []
     with open(path, newline="") as f:
         for r in csv.DictReader(f):
@@ -679,27 +689,29 @@ def load_schedule(path, reposts: list | None = None) -> list[tuple[int, bool]]:
             first = None
             if posted:
                 t = switch_time_ns(t, int(posted))
-                if out and out[-1][0] > int(posted):  # still pending at this POST: replaced
-                    if out[-1][1] == enabled:
-                        first = out[-1][0]
+                if out and out[-1][0] > int(posted) and out[-1][1] == enabled:  # pending, the same state: a re-post
+                    first = out[-1][0]
+                    out.pop()
+                while out and out[-1][0] > int(posted) and out[-1][0] >= t:  # pending, at or after this POST's time
                     out.pop()
             if out and out[-1][1] == enabled and first is None:
                 first = out[-1][0]  # the same state again: a re-post after the first time passed
                 out.pop()
             if out and t < out[-1][0]:
                 raise ValueError(f"{path}: the switch at {t} ns comes before the one at {out[-1][0]} ns")
-            if first is not None and reposts is not None:
+            if first is not None and first != t and reposts is not None:
                 reposts.append((min(first, t), max(first, t)))
             out.append((t, enabled))
     return out
 
 
 class Schedule:
-    """The mask state the schedule gives each frame, from the first frame whose seq is at or after the switch's S."""
+    """The mask state the schedule gives each frame, from the first frame whose start time is at or after the
+    switch's time (seq at or after S = ceil((t - frame0) / seq_ns))."""
 
     def __init__(self, switches: list[tuple[int, bool]], frame0_ns: int, seq_ns: int, reposts=()):
         t = np.array([s[0] for s in switches], np.int64)
-        self.seq = np.where(t < frame0_ns, 0, (t - frame0_ns) // seq_ns)
+        self.seq = np.where(t < frame0_ns, 0, -((frame0_ns - t) // seq_ns))
         self.enabled = np.array([s[1] for s in switches], bool)
         self.frame0_ns, self.seq_ns = int(frame0_ns), int(seq_ns)
         to_seq = lambda t: max(0, (int(t) - self.frame0_ns) // self.seq_ns)
@@ -918,12 +930,13 @@ def load_receiver(paths) -> list[dict]:
 
 
 def save_receiver(path, name, coarse_freq, seq, codes, channels, t_write, t_arrival, t_release=None,
-                  t_deadline=None):
-    times = {k: np.asarray(v, np.float64) for k, v in (("t_release", t_release), ("t_deadline", t_deadline))
-             if v is not None}
+                  t_deadline=None, t_decision=None, epoch=None, run=None):
+    extra = {k: np.asarray(v, np.float64) for k, v in (("t_release", t_release), ("t_deadline", t_deadline),
+                                                        ("t_decision", t_decision)) if v is not None}
+    extra.update({k: np.array(v, np.int64) for k, v in (("epoch", epoch), ("run", run)) if v is not None})
     np.savez(path, name=np.array(name), coarse_freq=np.asarray(coarse_freq, int), seq=np.asarray(seq, np.int64),
              codes=np.asarray(codes, np.uint8), channels=np.asarray(channels, int),
-             t_write=np.asarray(t_write, np.float64), t_arrival=np.asarray(t_arrival, np.float64), **times)
+             t_write=np.asarray(t_write, np.float64), t_arrival=np.asarray(t_arrival, np.float64), **extra)
 
 
 def load_metrics(path) -> list[dict]:

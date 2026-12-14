@@ -891,6 +891,35 @@ def test_shadow_reports_a_bit_used_after_its_deadline(tmp_path):
     assert r["after_deadline"] == dict(n=0, max_ms=None) and all(r["checks"].values())
 
 
+def test_shadow_reads_the_decision_time_and_the_run_of_a_record(tmp_path):
+    """A record with t_decision, epoch and run (Kotekan's record fields). The lag is t_decision - t_write, overdue
+    decisions are t_decision > t_deadline, and a keep needs a usable decision, not just an arrival: frame 10 had a
+    packet arrive (t_arrival) but no usable decision, and is kept, which fails. Without t_decision the same record
+    passes, as before."""
+    _, stat, sister, _ = replay(tmp_path)
+    n = sister["seq"].size
+    t_write = T * np.arange(n)
+    t_arr = np.stack([t_write + 0.002] * 2, axis=1)
+    t_dec = t_arr + 0.003
+    t_dec[600, 1] = t_write[600] + 0.09  # decided 90 ms after its write, past the 2-frame deadline
+    args = (sister["coarse_freq"], sister["seq"], sister["codes"], [18, 29], t_write, t_arr, t_write + 0.1,
+            t_write + 2 * T)
+    rec.save_receiver(tmp_path / "sister.npz", "sister", *args, t_decision=t_dec, epoch=5, run=7)
+    go = lambda: shadow.run(PF, PF_BUNDLE, [str(tmp_path / "stat.npz")], [str(tmp_path / "sister.npz")])
+    r = go()
+    assert all(r["checks"].values()), r["checks"]
+    assert r["lag_from"] == "t_decision" and r["lag_ms"]["p50"] == 5.0
+    assert r["after_deadline"] == dict(n=1, max_ms=90.0) and r["channels"]["29"]["after_deadline"]["n"] == 1
+    kept = int(np.flatnonzero((sister["codes"][:, 1] & 0x0F) == msg.KEPT)[0])
+    t_dec[kept, 1] = np.nan
+    rec.save_receiver(tmp_path / "sister.npz", "sister", *args, t_decision=t_dec, epoch=5, run=7)
+    r = go()
+    assert r["channels"]["29"]["kept_without_bit"] == 1 and not r["checks"]["no frame kept without its bit"]
+    rec.save_receiver(tmp_path / "sister.npz", "sister", *args)
+    r = go()
+    assert "lag_from" not in r and all(r["checks"].values()) and r["lag_ms"]["p50"] == 2.0
+
+
 def test_shadow_fails_a_reject_with_the_wrong_reason(tmp_path):
     """A frame the pilot flags, recorded as no-decision: the bit is right, the reason is not."""
     _, stat, sister, _ = replay(tmp_path)
@@ -943,7 +972,7 @@ def test_shadow_reports_the_frames_released_off_at_a_switch(tmp_path):
 @pytest.mark.parametrize("second", ["same", "differs", "other-run", "same-run"])
 def test_shadow_refuses_rows_two_files_give_differently(tmp_path, second):
     """Two files of one pipeline share frames 300 to 399. Equal rows are one frame; different rows are refused,
-    naming both files and a restart as the likely cause. Files with run fields must name one run."""
+    naming both files and a restart as the likely cause. Files of two runs are two pipelines."""
     _, stat, sister, _ = replay(tmp_path)
     n = sister["seq"].size
     t_write = T * np.arange(n)
@@ -965,9 +994,10 @@ def test_shadow_refuses_rows_two_files_give_differently(tmp_path, second):
     if second == "differs":
         with pytest.raises(ValueError, match="rx_a.npz and .*rx_b.npz: a restart that reused sequence numbers"):
             go()
-    elif second == "other-run":
-        with pytest.raises(ValueError, match="more than one"):
-            go()
+    elif second == "other-run":  # frames are keyed by (run, epoch, seq): two runs are two pipelines
+        r = go()
+        assert all(r["checks"].values()) and not r["not_run"] and r["pipelines"] == 2
+        assert r["channels"]["29"]["frames"] == n + 100
     else:
         r = go()
         assert all(r["checks"].values()) and not r["not_run"] and r["channels"]["29"]["frames"] == n
@@ -1216,6 +1246,11 @@ def test_schedule_follows_kotekan_s_switch_rule(tmp_path):
     # a time a frame starts at switches from that frame, a time just after it from the next
     assert sched.samples([s0 + 13 * n_f], [n_f], n_f).tolist() == ["off"]
     assert sched.samples([s0 + 14 * n_f], [n_f], n_f).tolist() == ["on"]
+    # the first frame whose start time is at or after the switch's time, also within the first FPGA tick
+    for dt, first_on in ((0, 13), (1, 14), (-1, 13)):
+        sched = rec.Schedule([(t(s0), False), (t(s0 + 13 * n_f) + dt, True)], syn.FRAME0_NS, syn.SEQ_NS)
+        assert sched.samples(s0 + n_f * np.array([12, 13, 14]), [n_f] * 3, n_f).tolist() == \
+            ["off"] + ["on" if k >= first_on else "off" for k in (13, 14)], dt
 
 
 def test_a_reposted_switch_leaves_its_interval_unresolved(tmp_path):
@@ -1243,15 +1278,31 @@ def test_a_reposted_switch_leaves_its_interval_unresolved(tmp_path):
     assert all(r["checks"].values()), r["checks"]
 
 
-def test_schedule_resolves_past_times_and_replaces_pending_switches(tmp_path):
+def test_schedule_resolves_past_times_and_keeps_every_pending_switch(tmp_path):
     posted = 1_765_000_123_400_000_000
     assert rec.switch_time_ns(posted - 1, posted) == 1_765_000_125_000_000_000  # next whole 5 s at least 1 s on
     assert rec.switch_time_ns(posted + 1, posted) == posted + 1
     rows = [(posted + 20 * 10**9, True, posted), (posted + 40 * 10**9, False, posted + 10 * 10**9),
             (0, True, posted + 60 * 10**9)]
     syn.write_schedule(tmp_path / "s.csv", rows)
-    # the second POST came before the first switch applied, so it replaced it
-    assert rec.load_schedule(tmp_path / "s.csv") == [(posted + 40 * 10**9, False), (1_765_000_185_000_000_000, True)]
+    # the second POST came before the first switch applied, at a later time: both switches apply
+    assert rec.load_schedule(tmp_path / "s.csv") == [(posted + 20 * 10**9, True), (posted + 40 * 10**9, False),
+                                                      (1_765_000_185_000_000_000, True)]
+    # a POST before a pending switch's time drops it
+    rows = [(posted + 40 * 10**9, True, posted), (posted + 20 * 10**9, False, posted + 10 * 10**9)]
+    syn.write_schedule(tmp_path / "s.csv", rows)
+    assert rec.load_schedule(tmp_path / "s.csv") == [(posted + 20 * 10**9, False)]
+
+
+def test_a_switch_reposted_with_the_same_time_leaves_nothing_unresolved(tmp_path):
+    """pathfinder_mask_schedule.sh retries a failed read-back with the same valid time while it is ahead."""
+    posted = 1_765_000_123_400_000_000
+    at = posted + 20 * 10**9
+    syn.write_schedule(tmp_path / "s.csv", [(at, True, posted), (at, True, posted + 6 * 10**9)])
+    reposts = []
+    assert rec.load_schedule(tmp_path / "s.csv", reposts) == [(at, True)] and reposts == []
+    syn.write_schedule(tmp_path / "s.csv", [(at, True, posted), (at + 10**9, True, posted + 6 * 10**9)])
+    assert rec.load_schedule(tmp_path / "s.csv", reposts) == [(at + 10**9, True)] and reposts == [(at, at + 10**9)]
 
 
 def test_c4_labels_bins_from_the_schedule_without_frac_dtv_mask_enabled(tmp_path):

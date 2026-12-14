@@ -1,6 +1,6 @@
 """Check a relay deployment before a run against the constraints of the guide.
 
-    python3 relay/preflight.py pilot_profiles.json frequency_lists.json [--permanent ID ...]
+    python -m pilot_proxy.relay.preflight pilot_profiles.json frequency_lists.json [--permanent ID ...]
         [--bundle-hash HEX] [--instrument pathfinder|chime] [--mask-control]
         [--c C --spare S --timeout T --k K --ahead F --alarm A]
 

@@ -5,12 +5,12 @@ import json
 import numpy as np
 import pytest
 
-from relay import messages as msg
-from relay.receiver import Receiver
+from pilot_proxy.relay import messages as msg
+from pilot_proxy.relay.receiver import Receiver
 
-from . import gate_check, mask_onoff, replay_reference, shadow
-from . import records as rec
-from . import synthetic as syn
+from pilot_proxy.analysis import gate_check, mask_onoff, replay_reference, shadow
+from pilot_proxy.analysis import records as rec
+from pilot_proxy.analysis import synthetic as syn
 
 PF, CH = msg.PATHFINDER, msg.CHIME_UPGRADE
 N_PF, N_CH = msg.FRAME_LENGTH[PF], msg.FRAME_LENGTH[CH]

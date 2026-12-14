@@ -1,9 +1,9 @@
 """Short runs of the multi-process rehearsal: pipelines in their own processes at the real frame rate."""
 import pytest
 
-from relay import messages as msg
-from relay import rehearsal as rh
-from relay.node import multicast_available
+from pilot_proxy.relay import messages as msg
+from pilot_proxy.relay import rehearsal as rh
+from pilot_proxy.relay.node import multicast_available
 
 
 def test_kept_without_bit_follows_the_lock_order_not_the_clock_reads():

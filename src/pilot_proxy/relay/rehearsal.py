@@ -1,7 +1,7 @@
 """Offline rehearsal of the relay: pipelines in separate processes at the real frame rate, with injected faults.
 
-    python3 -m relay.rehearsal --list
-    python3 -m relay.rehearsal OUT_DIR SCENARIO [SCENARIO ...] [--seconds S] [--depth C]
+    python -m pilot_proxy.relay.rehearsal --list
+    python -m pilot_proxy.relay.rehearsal OUT_DIR SCENARIO [SCENARIO ...] [--seconds S] [--depth C]
 
 Each host process runs pipelines of relay/node.py: a frame-clocked thread that writes one frame per period into
 the receiver queue and publishes the pilot's packets, and a network thread. Pilots send straight to the sister
@@ -49,7 +49,7 @@ from . import node as nd
 EPOCH, START = 1_700_000_000_000_000_000, 1000
 HASH = 0x5245_4845_4152_5345
 RELAYED = range(14, 37)
-REPO = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[2]  # the directory that holds pilot_proxy: the children run -m from it
 WARM = 1.0  # s excluded at the start
 LAYOUTS = {"pf": (msg.PATHFINDER, 16, 2), "chime": (msg.CHIME_UPGRADE, 64, 4)}  # instrument, pipelines, per host
 
@@ -483,7 +483,7 @@ class Proc:
 
     def __init__(self, args, log):
         self.log = open(log, "a")
-        self.p = subprocess.Popen(args, stdout=self.log, stderr=subprocess.STDOUT, cwd=REPO.parent)
+        self.p = subprocess.Popen(args, stdout=self.log, stderr=subprocess.STDOUT, cwd=ROOT)
         self.cpu = []
         try:
             import psutil
@@ -541,7 +541,7 @@ def run(sc: Scenario, out_dir: Path) -> dict:
                                events=sc.events.get(i, []), stalls=sc.stalls.get(i, [])) for i in hosts[h]])
         path = out_dir / f"host{h}-{incarnation}.cfg"
         path.write_text(json.dumps(cfg))
-        return Proc([sys.executable, "-m", "relay.rehearsal", "--host-config", str(path)], out_dir / f"host{h}.log")
+        return Proc([sys.executable, "-m", "pilot_proxy.relay.rehearsal", "--host-config", str(path)], out_dir / f"host{h}.log")
 
     procs = {h: host_cfg(h, 0) for h in range(len(hosts))}
     stopped = []  # the incarnations the parent stopped

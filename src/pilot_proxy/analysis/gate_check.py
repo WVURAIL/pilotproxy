@@ -1,6 +1,6 @@
 """P1b gate check: the DTV skips of N2Accumulate against the frames each pilot flags, with local decisions only.
 
-    python3 -m analysis.gate_check --instrument pathfinder --bundle BUNDLE/pilot_profiles.json \
+    python -m pilot_proxy.analysis.gate_check --instrument pathfinder --bundle BUNDLE/pilot_profiles.json \
         --stat 'DTV_DIR/**/dtv_stat.*.h5' --n2 'VIS_DIR/*.h5' [--metrics metrics.csv] [--mask-control] \
         [--schedule mask_schedule.csv [--schedule-bins bins.json]] [--pair-origin SEQ] [--out report.json]
 
@@ -43,7 +43,7 @@ import sys
 
 import numpy as np
 
-from relay import messages as msg
+from pilot_proxy.relay import messages as msg
 
 from . import records as rec
 

@@ -5,7 +5,7 @@ import json
 
 import numpy as np
 
-from relay import messages as msg
+from pilot_proxy.relay import messages as msg
 
 WORD = 75000  # eta about 1.144
 FRAME0_NS, SEQ_NS = 1_765_000_000_000_000_000, 2560  # the N2 files' time base on CHIME: 2.56 us per FPGA seq

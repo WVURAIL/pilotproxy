@@ -7,10 +7,10 @@ from collections import Counter
 
 import pytest
 
-from relay import messages as msg
-from relay import node as nd
-from relay import preflight
-from relay.test_receiver import BUNDLE, EPOCH, HASH, N_F, PILOT_BINS, ROLES, WORDS, profile
+from pilot_proxy.relay import messages as msg
+from pilot_proxy.relay import node as nd
+from pilot_proxy.relay import preflight
+from test_receiver import BUNDLE, EPOCH, HASH, N_F, PILOT_BINS, ROLES, WORDS, profile
 
 START, PIPELINES = 1000, 4
 LISTS = [tuple(k for k in range(2048, 4096) if k % PIPELINES == p) for p in range(PIPELINES)]

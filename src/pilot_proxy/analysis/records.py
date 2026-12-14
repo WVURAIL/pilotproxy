@@ -73,7 +73,7 @@ from pathlib import Path
 
 import numpy as np
 
-from relay import messages as msg
+from pilot_proxy.relay import messages as msg
 
 INSTRUMENTS = {"pathfinder": msg.PATHFINDER, "chime": msg.CHIME_UPGRADE}
 UNTESTED_D = np.uint64(2**64 - 1)

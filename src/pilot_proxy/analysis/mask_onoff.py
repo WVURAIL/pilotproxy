@@ -1,6 +1,6 @@
 """C4 on/off comparison: the whole-channel mask in N2, against the recorded pairs, by mask state.
 
-    python3 -m analysis.mask_onoff --instrument chime --bundle BUNDLE/pilot_profiles.json \
+    python -m pilot_proxy.analysis.mask_onoff --instrument chime --bundle BUNDLE/pilot_profiles.json \
         --stat 'DTV_DIR/*.npz' --n2 'N2_DIR/*.h5' [--records 'RX_DIR/*.npz'] [--mask-control] \
         [--schedule mask_schedule.csv [--schedule-bins bins.json] [--metrics metrics.csv]] [--pair-origin SEQ]
         [--out OUT_DIR]
@@ -56,8 +56,8 @@ from pathlib import Path
 
 import numpy as np
 
-from relay import messages as msg
-from relay.receiver import RULES
+from pilot_proxy.relay import messages as msg
+from pilot_proxy.relay.receiver import RULES
 
 from . import records as rec
 

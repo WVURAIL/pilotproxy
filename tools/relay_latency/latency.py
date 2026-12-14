@@ -1,8 +1,8 @@
 """One-way latency of the relay's 32-byte packet on one host: the C sender and receivers, and the same loop in
 Python, so the transport and the Python overhead can be told apart.
 
-    cc -O2 -o OUT/udp_latency bench/udp_latency.c
-    python3 bench/latency.py OUT          # every case, C then Python; prints one line per case
+    cc -O2 -o OUT/udp_latency tools/relay_latency/udp_latency.c
+    python tools/relay_latency/latency.py OUT         # every case, C then Python; prints one line per case
 
 Cases: one packet per 41.94304 ms frame to 15 receivers (a Pathfinder pilot and its sisters), by multicast and by
 a unicast fan-out list; 23 packets back to back each frame (every relayed channel at once); and a burst of
@@ -21,8 +21,8 @@ import time
 from array import array
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from relay import node as nd  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
+from pilot_proxy.relay import node as nd  # noqa: E402
 
 GROUP = "239.77.0.29"
 PERIOD_NS = 41_943_040

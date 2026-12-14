@@ -1,6 +1,6 @@
 """P2/C3 shadow comparison: every sister's received bit against the pilot's own decision, per (channel, frame).
 
-    python3 -m analysis.shadow --instrument pathfinder --bundle BUNDLE/pilot_profiles.json \
+    python -m pilot_proxy.analysis.shadow --instrument pathfinder --bundle BUNDLE/pilot_profiles.json \
         --stat 'DTV_DIR/**/dtv_stat.*.h5' --records 'RX_DIR/*.npz' [--mask-control] [--sister-freq-ids K ...] \
         [--seq-range FIRST LAST] [--out report.json]
 
@@ -53,8 +53,8 @@ from collections import Counter, defaultdict
 
 import numpy as np
 
-from relay import messages as msg
-from relay.receiver import RULES
+from pilot_proxy.relay import messages as msg
+from pilot_proxy.relay.receiver import RULES
 
 from . import records as rec
 

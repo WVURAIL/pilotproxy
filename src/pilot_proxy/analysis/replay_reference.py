@@ -1,9 +1,9 @@
 """P3 offline reference: the gate bytes and DTV skips a file-fed Kotekan replay of recorded pairs must reproduce.
 
-    python3 -m analysis.replay_reference --instrument pathfinder --bundle BUNDLE/pilot_profiles.json \
+    python -m pilot_proxy.analysis.replay_reference --instrument pathfinder --bundle BUNDLE/pilot_profiles.json \
         --stat 'P1_DIR/**/dtv_stat.*.h5' --layout layout.json --case clean --bin-frames 230 OUT_DIR \
         [--mask-control] [--sister-freq-ids K ...] [--depth C] [--frames N] [--n2 'REPLAY_VIS/*.h5']
-    python3 -m analysis.replay_reference --list
+    python -m pilot_proxy.analysis.replay_reference --list
 
 layout.json maps each replay pipeline's name to its coarse_freq list. The recorded pairs drive the pilots: each
 frame, a pipeline holding a pilot bin writes its local gate byte (0 where the pair at the word rejects the frame,
@@ -54,9 +54,9 @@ from pathlib import Path
 
 import numpy as np
 
-from relay import messages as msg
-from relay import rehearsal as rh
-from relay.receiver import Receiver
+from pilot_proxy.relay import messages as msg
+from pilot_proxy.relay import rehearsal as rh
+from pilot_proxy.relay.receiver import Receiver
 
 from . import records as rec
 

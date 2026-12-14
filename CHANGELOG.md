@@ -5,6 +5,10 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- `cuda/fxfft_ref.c` refuses an input beyond the limit of its size (`FX_INPUT_ABS_MAX`, 2**21 at 128 down to 2**16
+  at 2048), as the frozen `fxfft256_ref.c` does; it transformed them. The tests run the limit and the first value
+  past it at every size.
+
 - `target_layout` refuses a measured-pilot override that lands in another coarse channel than the nominal pilot's;
   the bank is read by the nominal pilot's coarse channel, so a -1 kHz override of CHORD channel 30 gave a bank that
   could not be read. Overrides inside the channel place the template as before.

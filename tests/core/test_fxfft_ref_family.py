@@ -104,3 +104,19 @@ def test_unsupported_size_is_a_compile_error(tmp_path):
     )
     assert proc.returncode != 0
     assert "FX_N must be one of" in proc.stderr
+
+
+LIMIT = {128: 1 << 21, 256: 1 << 20, 512: 1 << 18, 1024: 1 << 17, 2048: 1 << 16}
+
+
+@pytest.mark.parametrize("n", FAMILY)
+def test_c_reference_refuses_the_first_input_beyond_its_size_limit(tmp_path, n):
+    exe = _build(tmp_path, n)
+    x = np.zeros((1, n // 2, 2), dtype=np.int32)
+    x[0, 3, 1] = -LIMIT[n]
+    assert np.array_equal(_run(exe, tmp_path, x, n), fxfft(x.astype(np.int64), n_out=n))
+    x[0, 3, 1] = -LIMIT[n] - 1
+    fin, fout = tmp_path / "in.bin", tmp_path / "out.bin"
+    fin.write_bytes(struct.pack("<I", 1) + x.astype("<i4").tobytes())
+    proc = subprocess.run([str(exe), str(fin), str(fout)], capture_output=True, text=True)
+    assert proc.returncode == 2 and "exceeds contract" in proc.stderr

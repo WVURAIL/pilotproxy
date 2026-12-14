@@ -1,12 +1,12 @@
 /* One-way latency of the relay's 32-byte packet on one host, in C, with no Python in the path.
  *
- *   cc -O2 -o udp_latency bench/udp_latency.c
+ *   cc -O2 -o udp_latency tools/relay_latency/udp_latency.c
  *   ./udp_latency [-r receivers] [-n packets] [-b per_period] [-i period_ns] [-u] [-p port] [-o prefix]
  *
  * The sender sends b packets every period (default one packet per 41.94304 ms frame) to one multicast group on
  * loopback, or with -u to a unicast fan-out list of the receivers. Each receiver is its own process, blocks in
  * recv() and records the CLOCK_MONOTONIC time of arrival minus the send time carried in the packet. Each writes
- * its latencies, int64 ns, to <prefix>.<i>; bench/latency.py summarises them. -i 0 sends back to back.
+ * its latencies, int64 ns, to <prefix>.<i>; latency.py summarises them. -i 0 sends back to back.
  */
 #define _GNU_SOURCE
 #include <arpa/inet.h>

@@ -7,9 +7,9 @@
 
 layout.json maps each replay pipeline's name to its coarse_freq list. The recorded pairs drive the pilots: each
 frame, a pipeline holding a pilot bin writes its local gate byte (0 where the pair at the word rejects the frame,
-1 elsewhere) and publishes the frame's decision with the one before it, as relay/node.py does. Its own receiver
+1 elsewhere) and publishes the frame's decision with the one before it, as pilot_proxy.relay.node does. Its own receiver
 takes the same decision (DtvRelayReceiver's local feed from stat_buf), not the gate byte. Every pipeline
-runs relay/receiver.py on a simulated clock: frame i is written at i T_f and its packets arrive 5 ms later,
+runs pilot_proxy.relay.receiver on a simulated clock: frame i is written at i T_f and its packets arrive 5 ms later,
 unless the case drops or delays them. The receiver's queue has the depth C of the replay's correlation buffer
 (--depth; default 4 on CHIME and 24 on the Pathfinder), which decides the frames a lost or late packet costs.
 The gate byte of a bin is the local byte, cleared when the receiver rejects the bin (DtvRelayReceiver::emit). A
@@ -17,7 +17,7 @@ frame with no recorded pair for a pilot gets no packet, and its own receiver mas
 --sister-freq-ids (relay_sister_freq_ids), only those bins wait for the relay, and every other bin keeps its
 local byte.
 
-The cases are the offline rehearsal's faults that fix the outcome of every frame (relay/rehearsal.py):
+The cases are the offline rehearsal's faults that fix the outcome of every frame (pilot_proxy.relay.rehearsal):
   clean        no fault
   drop2        every 50 frames, two consecutive packets of every pilot lost
   net-outage   no packet of frames 20 s to 22 s after the start reaches any receiver

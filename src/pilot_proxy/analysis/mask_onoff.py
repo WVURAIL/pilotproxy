@@ -5,7 +5,7 @@
         [--schedule mask_schedule.csv [--schedule-bins bins.json] [--metrics metrics.csv]] [--pair-origin SEQ]
         [--out OUT_DIR]
 
-The CHIME counterpart of pilotproxy's compare_pathfinder_dtv_mask.py, for every bin of each relayed channel and
+The CHIME counterpart of tools/compare_pathfinder_dtv_mask.py, for every bin of each relayed channel and
 of the control. Each N2 bin is labelled by frac_dtv_mask_enabled: on (1), off (0) or switched (left out). CHIME's
 archived N2 does not keep frac_dtv_mask_enabled; there --schedule labels each bin from the posted switches
 (records.py gives the format and kotekan's rule): on, off, or mixed (a switch inside it; left out). Where the files

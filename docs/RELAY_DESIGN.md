@@ -1,8 +1,8 @@
 # DTV Mask Relay: Design
 
-The relay carries one keep bit per frame from the pipeline that holds a digital television (DTV) pilot to every pipeline that holds bins of the same channel. The contract for identifiers, packets, acceptance, release rules and codes is in `docs/INTEGRATION_GUIDE.md`, the guide. This document records what we build.
+The relay carries one keep bit per frame from the pipeline that holds a digital television (DTV) pilot to every pipeline that holds bins of the same channel. The contract for identifiers, packets, acceptance, release rules and codes is in `docs/RELAY_INTEGRATION_GUIDE.md`, the guide. This document records what we build.
 
-The relay is receiver masking, and it is not part of PilotProxy. PilotProxy ends at the statistic `[n_peak, d_rho]` of each bound channel for each frame of 41.94 ms. The pilot node decides that statistic at its channel's fixed word. The relay carries the decision. Each receiver applies it to its own bins.
+The relay is receiver masking, outside the detector. The detector ends at the statistic `[n_peak, d_rho]` of each bound channel for each frame of 41.94 ms. The pilot node decides that statistic at its channel's fixed word. The relay carries the decision. Each receiver applies it to its own bins.
 
 
 ## Identical deployment
@@ -24,7 +24,7 @@ The detector stops when `permanent_mask_freq_ids` names a bin it does not hold, 
 
 A channel whose pilot bin is in `P` is masked outright. The detector does not evaluate it, nobody sends it, and every node codes every bin of it `MASKED` with the reject bit at once. A bundle channel still `pending_campaign` must have its pilot in `P`, as the detector requires.
 
-`relay/preflight.py` checks the bundle and `P` against every node's `coarse_freq` list before a run. It names a relayed channel whose pilot bin no node holds, a pilot bin that two nodes hold, a `relay_bundle_hash` that differs from the installed bundle's, and receiver parameters that break a constraint. A channel whose pilot is on no node would be masked link-down on every sister for the whole run. The operators take it out of the bundle or mask it through `P`.
+`pilot_proxy.relay.preflight` checks the bundle and `P` against every node's `coarse_freq` list before a run. It names a relayed channel whose pilot bin no node holds, a pilot bin that two nodes hold, a `relay_bundle_hash` that differs from the installed bundle's, and receiver parameters that break a constraint. A channel whose pilot is on no node would be masked link-down on every sister for the whole run. The operators take it out of the bundle or mask it through `P`.
 
 
 ## Components
@@ -46,7 +46,7 @@ The stage consumes `dtv_stat`, copies the row `[n_peak, d_rho]` of each bound pi
 | returns 0 | flag (DTV present) |
 | `d_rho = 0`, or the untested row `(0, 2^64 - 1)` | no decision |
 
-It sends one packet per bound channel per frame. The packet carries the decision of its own frame `s` and of frame `s - 1`. The send is non-blocking. A packet that does not fit the socket buffer is dropped, and the receivers' gap rule handles it. The pilot node's own receiver gets the same decisions through a local feed, so its bins of the channel are handled as on any sister. In Kotekan the receiver decides the statistic row itself; in `relay/node.py` the sender hands it the packet.
+It sends one packet per bound channel per frame. The packet carries the decision of its own frame `s` and of frame `s - 1`. The send is non-blocking. A packet that does not fit the socket buffer is dropped, and the receivers' gap rule handles it. The pilot node's own receiver gets the same decisions through a local feed, so its bins of the channel are handled as on any sister. In Kotekan the receiver decides the statistic row itself; in `pilot_proxy.relay.node` the sender hands it the packet.
 
 ### Packet
 
@@ -86,7 +86,7 @@ A frame once masked stays masked, even when a late or reordered packet brings it
 
 A packet may name a frame the node has not yet written, up to `F = 2` frames ahead, as when the sister's clock lags the pilot's. Its decisions wait for the write. A packet further ahead is refused, as is one with another epoch, instrument or bundle hash, or a channel with no local bins. A refused packet changes no frame and does not end link-down. A write and the local feed refuse a `seq` that is not a multiple of `N_f`, as the wire path does.
 
-The rules take the time at which the receiver services an event, not the time the event happened. A frame's deadline is its write time plus `timeout` periods. A poll at time `t` masks every channel still pending on a frame whose deadline is at or before `t`. A packet serviced before that poll resolves the frame, even when its arrival time is past the deadline: the frame is still held, the decision is the pilot's own for that frame and epoch, and using it changes only whether the frame is kept. A packet serviced after the poll finds the frame masked and is counted late. So a bit that arrives 2.01 periods after the write keeps the frame when the packet is serviced first, and leaves it `TIMEOUT` when the poll is. The stage polls about once a millisecond, which bounds the overrun. The receiver record gives the first arrival, the release and the deadline of each frame separately, and `analysis.shadow` counts the bits used after their deadline beside the lag percentile. The gap rule acts at the service of the packet for `s`: it masks a pending frame `f ≤ s - 2` at once, before the timeout, even if a repeat of `f` was still on its way. Switching the operator switch off resolves every channel still pending as `OFF`; a channel already resolved keeps its code. An epoch change releases the queue: pending channels leave `EPOCH`, resolved channels keep their code, and the state clears. A decision for a frame masked by a rule is counted late when it arrives within 8 frames of the frame's write.
+The rules take the time at which the receiver services an event, not the time the event happened. A frame's deadline is its write time plus `timeout` periods. A poll at time `t` masks every channel still pending on a frame whose deadline is at or before `t`. A packet serviced before that poll resolves the frame, even when its arrival time is past the deadline: the frame is still held, the decision is the pilot's own for that frame and epoch, and using it changes only whether the frame is kept. A packet serviced after the poll finds the frame masked and is counted late. So a bit that arrives 2.01 periods after the write keeps the frame when the packet is serviced first, and leaves it `TIMEOUT` when the poll is. The stage polls about once a millisecond, which bounds the overrun. The receiver record gives the first arrival, the release and the deadline of each frame separately, and `pilot_proxy.analysis.shadow` counts the bits used after their deadline beside the lag percentile. The gap rule acts at the service of the packet for `s`: it masks a pending frame `f ≤ s - 2` at once, before the timeout, even if a repeat of `f` was still on its way. Switching the operator switch off resolves every channel still pending as `OFF`; a channel already resolved keeps its code. An epoch change releases the queue: pending channels leave `EPOCH`, resolved channels keep their code, and the state clears. A decision for a frame masked by a rule is counted late when it arrives within 8 frames of the frame's write.
 
 The end of the queue leaves the waiting frames `C - spare - 1` slots: the GPU needs `spare` for its next write, and `N2Accumulate` may hold the previous frame for its even/odd pair. A frame released and not yet consumed does not count as waiting. On the CHIME upgrade, with `C = 4`, a frame therefore waits one write, 42 ms, and the correlator never stalls on the relay. The stage counts the waiting frames on the correlation buffer and the model on its own queue; the integration guide (Section 3.5, end of queue) gives the one case where they differ. The lag from a write to its bit is 5 ms median and 8 ms at p99.9 on loopback (P3 dry run, 2026-12-09), well inside the frame.
 
@@ -98,7 +98,7 @@ Each relayed channel has one UDP multicast group. Every pipeline that holds bins
 
 Where multicast is not available, the pilot sends each packet to a unicast fan-out list: the pipelines that hold bins of the channel, from the frequency map. The receiver is the same. On one host, tests use loopback multicast (`IP_MULTICAST_LOOP`, TTL 0, `IP_MULTICAST_ALL = 0`).
 
-An optional list of bins (`relay_sister_freq_ids` in Kotekan, `sister_freq_ids` here and in `analysis.replay_reference` and `analysis.shadow`) limits the relay to those bins. Every other bin keeps its local gate byte, as without the relay, and the receiver joins only the groups of channels with a listed bin. A first run can then relay one sister bin, by unicast from the pilot to the one node that holds it.
+An optional list of bins (`relay_sister_freq_ids` in Kotekan, `sister_freq_ids` here and in `pilot_proxy.analysis.replay_reference` and `pilot_proxy.analysis.shadow`) limits the relay to those bins. Every other bin keeps its local gate byte, as without the relay, and the receiver joins only the groups of channels with a listed bin. A first run can then relay one sister bin, by unicast from the pilot to the one node that holds it.
 
 
 ## Parameters
@@ -112,7 +112,7 @@ An optional list of bins (`relay_sister_freq_ids` in Kotekan, `sister_freq_ids` 
 | `F`, frames ahead | 2 | Covers a sister whose clock lags its pilot by up to 2 frames |
 | link-down alarm | 1 s | |
 
-`Params` in `relay/messages.py` holds these values, and `check_params` refuses a set that breaks `1 ≤ spare ≤ C − 3`, `K ≥ 2`, `timeout ≥ 0` or `F ≥ 0`. With a larger `spare` the end of the queue forces every frame out at its own write, and every relayed frame is masked. A timeout of 0 turns it off and leaves the end-of-queue rule.
+`Params` in `pilot_proxy.relay.messages` holds these values, and `check_params` refuses a set that breaks `1 ≤ spare ≤ C − 3`, `K ≥ 2`, `timeout ≥ 0` or `F ≥ 0`. With a larger `spare` the end of the queue forces every frame out at its own write, and every relayed frame is masked. A timeout of 0 turns it off and leaves the end-of-queue rule.
 
 
 ## What the design leaves out
@@ -125,18 +125,18 @@ An optional list of bins (`relay_sister_freq_ids` in Kotekan, `sister_freq_ids` 
 - **The relayed set in the packet.** A node with another `P` either does not send a channel or masks it. Neither keeps a frame without its bit.
 
 
-## Prototype and measurements
+## Reference and measurements
 
 | Path | Content |
 |---|---|
-| `relay/messages.py` | Packet encoding, the pilot's decision, the channel roles from the bundle, the parameters |
-| `relay/receiver.py` | The queue and its release rules, with the time passed in |
-| `relay/node.py` | A pipeline: frame-clocked thread, network thread, pilot sender, multicast and unicast sockets |
-| `relay/preflight.py` | Check of the bundle, the frequency lists and the parameters before a run |
-| `relay/rehearsal.py` | Pipelines in separate processes at the real frame rate, both layouts, with injected faults |
-| `bench/` | One-way latency of the packet on one host, in C and in Python |
+| `src/pilot_proxy/relay/messages.py` | Packet encoding, the pilot's decision, the channel roles from the bundle, the parameters |
+| `src/pilot_proxy/relay/receiver.py` | The queue and its release rules, with the time passed in |
+| `src/pilot_proxy/relay/node.py` | A pipeline: frame-clocked thread, network thread, pilot sender, multicast and unicast sockets |
+| `src/pilot_proxy/relay/preflight.py` | Check of the bundle, the frequency lists and the parameters before a run |
+| `src/pilot_proxy/relay/rehearsal.py` | Pipelines in separate processes at the real frame rate, both layouts, with injected faults |
+| `tools/relay_latency/` | One-way latency of the packet on one host, in C and in Python |
 
-`relay/test_receiver.py` has one test per release rule on a simulated clock. `relay/test_node.py` runs four Pathfinder pipelines at the real frame rate over loopback multicast and unicast. `relay/test_rehearsal.py` runs short rehearsals.
+`tests/relay/test_receiver.py` has one test per release rule on a simulated clock. `tests/relay/test_node.py` runs four Pathfinder pipelines at the real frame rate over loopback multicast and unicast. `tests/relay/test_rehearsal.py` runs short rehearsals. The analysis of the test runs is `pilot_proxy.analysis`, with the input formats in `records`: `gate_check` (P1b), `shadow` (P2, C3), `replay_reference` (P3) and `mask_onoff` (C4); `tests/analysis` runs it on synthetic records.
 
 The rehearsal of 2026-12-08 is in `~/work/relay-bit-2026-12-08/results.md`. On one host, in both layouts with the 4-slot queue:
 - The lag from a sister's write to the bit's arrival had p99 8 ms by multicast and 14 ms by the fan-out list, and a maximum of 26 ms over the 10-minute soaks, including the simulated detector time. The harness sends each decision `min(5 ms, 0.1 T_f)` after the frame's nominal write time `t0 + (i + 1) T_f`, which is 4.19 ms at the real frame rate. That delay is measured from the nominal time, not the observed write, so a late write shortens it. Every bit came within the one-frame wait.
@@ -146,10 +146,9 @@ The C benchmark puts the loopback transport at 6 us on the hot path and about 25
 
 ## Build order
 
-1. Prototype the stage on one machine (`relay/`).
-2. Measure on the Pathfinder with the stage logging its release codes and `N2Accumulate` unchanged. This gives the lag, its spread and the skew between nodes. It needs multicast on the X-engine switch and about an hour of telescope time, and it changes no data.
-3. Mask on the Pathfinder with the new `N2Accumulate` input, for a short run.
-4. Port to the CHIME upgrade with the 4-slot queue.
+1. Measure on the Pathfinder with the stage logging its release codes and `N2Accumulate` unchanged. This gives the lag, its spread and the skew between nodes. It needs multicast on the X-engine switch and about an hour of telescope time, and it changes no data.
+2. Mask on the Pathfinder with the new `N2Accumulate` input, for a short run.
+3. Port to the CHIME upgrade with the 4-slot queue.
 
 
 ## Questions for the X-engine team

@@ -138,7 +138,7 @@ def test_archive_sample_length_is_the_step_of_fpga_count():
 
 
 def test_load_pairs_reads_kotekan_s_dtv_stat_hdf5_files(tmp_path):
-    """recv's one-frame files through pilotproxy's reader: the frames of a window follow its fpga_seq_num by N_f,
+    """recv's one-frame files through pilot_proxy.run_files: the frames of a window follow its fpga_seq_num by N_f,
     an unused column (coarse_freq -1) is dropped, and a window that two files hold is read once."""
     import h5py
 
@@ -660,7 +660,7 @@ B29 = syn.bundle({29: 2869}, control=3115)
 
 
 def sister_run(tmp_path, n, sent, files=1, lost_file=None, **kw):
-    """A sister of channel 29 (bin 2870, with 1000) through relay/receiver.py at the Pathfinder's depth: the
+    """A sister of channel 29 (bin 2870, with 1000) through pilot_proxy.relay.receiver at the Pathfinder's depth: the
     pilot's packet of frame i arrives 5 ms after the write when sent(i). The record is written as `files` files of
     equal length, as DtvRelayReceiver writes one per record_frames frames. Returns shadow.run's report."""
     tmp_path.mkdir(parents=True, exist_ok=True)

@@ -3,7 +3,7 @@
     python -m pilot_proxy.relay.rehearsal --list
     python -m pilot_proxy.relay.rehearsal OUT_DIR SCENARIO [SCENARIO ...] [--seconds S] [--depth C]
 
-Each host process runs pipelines of relay/node.py: a frame-clocked thread that writes one frame per period into
+Each host process runs pipelines of pilot_proxy.relay.node: a frame-clocked thread that writes one frame per period into
 the receiver queue and publishes the pilot's packets, and a network thread. Pilots send straight to the sister
 pipelines, by loopback multicast or by a unicast fan-out list. Two layouts: the Pathfinder (16 pipelines, every
 channel on every pipeline) and the CHIME upgrade (64 pipelines of 16 strided bins). Every pipeline has its own

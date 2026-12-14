@@ -732,7 +732,7 @@ and makes no decision. Each consumer applies its own Q16 word with
 (kotekan\#1924). A bundle may also carry
 \code{power_limit_multiplier_q16}, which \code{DtvRfiMask} then applies in its
 place. The DTV relay
-(\code{WVURAIL/dtv-relay}) carries the pair to other backends, and its
+(\code{pilot_proxy.relay}) carries the pair to other backends, and its
 receivers apply the same rule, counting an untested row as missing.}
 {The threshold belongs to the consumer because the backends tolerate
 different residuals. N2 needs a strict word set from the power spectrum

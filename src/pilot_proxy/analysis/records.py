@@ -43,12 +43,12 @@ t_write), with the per-bin row it writes and the arrival of each bit:
     t_release    float64 [T]         optional: monotonic s of the frame's release
     t_deadline   float64 [T]         optional: monotonic s at which the frame's timeout fell due (inf with none)
     run, pipeline, epoch             optional: the run, pipeline and epoch that wrote the file (read when present)
-A bit that arrived after t_deadline while the frame was still held was used (DESIGN.md, the release rules).
+A bit that arrived after t_deadline while the frame was still held was used (docs/RELAY_DESIGN.md, the release rules).
 DtvRelayReceiver writes this record when `record_dir` is set (kotekan#1995, branch pilotproxy-fixed-word), one
 file per `record_frames` frames, named <record_name>_<first seq>.npz. Every node gives its files the same name
 field by default, so the files of one pipeline are the ones with its coarse_freq list.
 
-Mask schedule (.csv, from pilotproxy's tools/pathfinder_mask_schedule.sh), one row per accepted POST of
+Mask schedule (.csv, from tools/pathfinder_mask_schedule.sh), one row per accepted POST of
 /updatable_config/dtv_mask_enabled, in posting order:
     valid_at_time_ns  int   the posted valid_at_time_ns
     enabled           true/false (or 1/0)

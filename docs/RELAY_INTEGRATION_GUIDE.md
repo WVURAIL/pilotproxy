@@ -42,7 +42,7 @@ frame period for its bit. Carry the packets by UDP multicast, one group per chan
 **Status.** The relay is implemented in Kotekan on the branch `pilotproxy-fixed-word` (kotekan#1995):
 `DtvRelaySender` sends the keep bits of a node's pilots, and `DtvRelayReceiver` writes the gate
 that `N2Accumulate` reads (Section 4.2). `config/chord/dtv.j2` and `config/chime/dtv.j2` wire both
-under `dtv_gate` and `dtv_relay`, which default to false. `relay/` is the Python model of the protocol. The detector
+under `dtv_gate` and `dtv_relay`, which default to false. `pilot_proxy.relay` is the Python model of the protocol. The detector
 runs in every Pathfinder X-engine node; without `dtv_relay` only the pilot bin is masked. Under fine
 decision v3 the detector makes no decision itself and publishes the statistic that the pilot node
 decides (Section 1). On `develop` it runs detect only on the CHIME upgrade. Its first Pathfinder run was in
@@ -316,7 +316,7 @@ packets that pass every check, so the alignment is checked once, from recorded d
   The stage and the model clock this rule differently. The stage counts the correlation frames
   whose gate it has not written (`DtvRelayReceiver::room_needed`) and checks on every pass of its
   loop, about once a millisecond. It writes frame `f` into its queue when the local gate frame `f`
-  arrives, which trails the correlator. The model (`relay/receiver.py`, and `analysis.replay_reference` through
+  arrives, which trails the correlator. The model (`pilot_proxy.relay.receiver`, and `pilot_proxy.analysis.replay_reference` through
   it) counts its own queue and checks at its own write. At `C = 4`, when correlation frames `f`
   and `f + 1` are already full as gate frame `f` arrives, the stage releases `f` masked
   `QUEUE_END` at its write, and the model waits for the next write and keeps `f` if its bit comes
@@ -406,7 +406,7 @@ gate unchanged and runs its rules whatever `/dtv_mask_enabled` says (Section 3.9
 not reach `N2Accumulate`. The receiver counts them by channel
 (`kotekan_dtvrelayreceiver_released_total`) and, with `record_dir` set, writes them to its record
 file, one uint8 per (frame, local bin): bits 0 to 3 hold the code value above, bit 7 is the reject
-bit, and bits 4 to 6 are 0 (`analysis/records.py`).
+bit, and bits 4 to 6 are 0 (`pilot_proxy.analysis.records`).
 
 ### 3.8 Failure modes and declared responses
 
@@ -722,8 +722,8 @@ Run a clean pass, then repeat with each of these:
   counts `2 N_f` DTV ticks less its lost samples, and only the remaining pairs add first-stage RFI
   ticks. So `n_rfi_fpga_ticks` equals a run without the relay only where no DTV-rejected pair holds
   first-stage RFI; the comparison is against a reference that applies the same order to the same
-  gate bytes (`analysis.gate_check` holds each sample to these bounds);
-- the DTV-skipped ticks of every N2 sample equal the reference (`analysis.replay_reference --n2`;
+  gate bytes (`pilot_proxy.analysis.gate_check` holds each sample to these bounds);
+- the DTV-skipped ticks of every N2 sample equal the reference (`pilot_proxy.analysis.replay_reference --n2`;
   the N2 files carry no count by relay code, Section 3.9);
 - no frame is kept without its keep bit, and no masked frame without a DTV decision is counted as DTV;
 - `N2Accumulate` never stops with a fatal error except in case 12.

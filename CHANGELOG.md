@@ -5,6 +5,13 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- `fixed-words` checks `budget.json` before it attaches an archive result: `within_budget` must be a JSON boolean
+  (the string "false" approved channel 16 through `bool()`), `kappa` a fraction in [0, 1], `cost_years` finite and
+  positive or null exactly at `kappa` 0, and `within_budget` must follow from the cost and the 5-year budget. The
+  cost is attached only while the current inputs still give it, `(1 + g)^2 / kappa` with
+  `g = G f_n P_s max(x_tol^2, M_2)` (the dissertation's `analytic_archive.py`); doubling channel 21's growth left its
+  word and so its old cost. The stored costs agree to the last bit, so `words.json` is unchanged.
+
 - `fixed_word.second_test_shelf` takes the rationalised roots, `b^2 / (sqrt(1 + b^2) + 1)` and
   `b^2 / (g + sqrt(g^2 + k b^2))`, at a bias at the limit under 0.01: at `b = 1e-8` the direct forms cancelled to a
   shelf of zero. Every stored bias is above 0.01 (the smallest is 0.036), so the stored words and tables are

@@ -169,7 +169,10 @@ Bind refuses:
 - a worst-case table, unless `--allow-worst-case`;
 - a channel over budget, without an archive result for its word, or whose word keeps under `1/B` of
   noise-only frames under the noise model, unless `--allow-over-budget`. The table carries the archive result
-  (`within_budget`, `cost_years`), from `budget.json`, and applies it only to the word it was read at.
+  (`within_budget`, `cost_years`), from `budget.json`, and applies it only to the word it was read at and
+  only while the inputs still give its cost, `(1 + g)^2 / kappa` with `g = G f_n P_s max(x_tol^2, M_2)`.
+  `fixed-words` refuses a `budget.json` row whose `within_budget` is not a JSON boolean, whose cost is not
+  finite and positive (or null exactly at `kappa` 0), or whose `within_budget` does not follow from its cost.
 
 A refusal, of `bind-fixed-words` or of `fixed-words`, prints one `FAIL: <reason>` line and exits with status 1,
 as `pathfinder-words` and `bind-pathfinder-words` do.

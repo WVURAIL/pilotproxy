@@ -571,3 +571,28 @@ def test_second_test_shelf_has_no_cancellation_at_a_small_bias(test, bias):
     assert shelf > 0
     assert shelf == pytest.approx(_decimal_shelf(test, **given), rel=1e-11)
 
+
+@pytest.mark.parametrize("edit, message", [
+    # the string "false" approved channel 16 at 24.7 years through bool()
+    (lambda g: _c(16)(g).update(within_budget="false"), "within_budget must be true or false"),
+    (lambda g: _c(14)(g).update(cost_years=float("nan")), "must be finite and positive"),
+    (lambda g: _c(14)(g).update(cost_years=-1.0), "must be finite and positive"),
+    (lambda g: _c(16)(g).update(within_budget=True), "does not follow"),
+    (lambda g: _c(14)(g).update(cost_years=None), "no cost_years at kappa"),
+    (lambda g: _c(15)(g).update(cost_years=3.0), "at a kappa above 0"),
+    (lambda g: _c(14)(g).update(kappa=1.5), "kept fraction"),
+])
+def test_fixed_words_refuses_an_archive_result_that_is_not_strict(tmp_path, edit, message):
+    with pytest.raises(ValueError, match=message):
+        words_from_inputs(_inputs(tmp_path, _json_edit(edit), "budget.json"), inputs=INPUTS)
+
+
+def test_archive_cost_is_dropped_when_the_growth_it_was_computed_at_changed(tmp_path):
+    record = json.loads((PROJECT_INPUTS / "words.json").read_text())["channels"]["21"]
+    # the stored cost is (1 + g)^2 / kappa at the stored inputs, to the last bit
+    assert record["within_budget"] is True and record["cost_years"] is not None
+    doubled = _inputs(tmp_path, _json_edit(lambda g: _c(21)(g).update(
+        growth_per_power=2 * _c(21)(g)["growth_per_power"])), "second_test.json")
+    row = words_from_inputs(doubled, inputs=INPUTS)["channels"][21]
+    assert row["word_q16"] == record["word_q16"]  # the same word: integer equality alone would keep the old cost
+    assert row["within_budget"] is None and row["cost_years"] is None

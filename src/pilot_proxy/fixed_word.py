@@ -513,6 +513,39 @@ def check_coupling_rule(coupling: Mapping[int, Mapping[str, Any]], second: Mappi
                                  f"gives {rule[field]!r}")
 
 
+def check_archive_result(channel: int, result: Mapping[str, Any]) -> None:
+    """Refuse an archive result (budget.json) that is not a strict, self-consistent record.
+
+    within_budget is a JSON boolean, kappa a kept fraction in [0, 1], and cost_years null exactly when kappa is
+    0, otherwise finite and positive; within_budget holds exactly when the cost is at most BUDGET_YEARS.
+    """
+    where = f"budget.json channel {channel}"
+    flag, cost, kappa = result.get("within_budget"), result.get("cost_years"), result.get("kappa")
+    if type(flag) is not bool:
+        raise ValueError(f"{where}: within_budget must be true or false, not {flag!r}")
+    if type(kappa) not in (int, float) or not 0 <= kappa <= 1:
+        raise ValueError(f"{where}: kappa must be a kept fraction in [0, 1], not {kappa!r}")
+    if cost is None:
+        if kappa != 0:
+            raise ValueError(f"{where}: no cost_years at kappa {kappa}")
+    elif type(cost) not in (int, float) or not math.isfinite(cost) or cost <= 0 or kappa == 0:
+        raise ValueError(f"{where}: cost_years must be finite and positive at a kappa above 0, not {cost!r}")
+    if flag != (cost is not None and cost <= BUDGET_YEARS):
+        raise ValueError(f"{where}: within_budget {flag} does not follow from cost_years {cost} and the budget "
+                         f"of {BUDGET_YEARS} years")
+
+
+def archive_cost(kappa: float, row: Mapping[str, Any], second: Mapping[str, Any], power_scale: float) -> float:
+    """Return the observing cost (1 + g)^2 / kappa in years of a word row, with g = G f_n P_s max(x_tol^2, M_2) the
+    error growth of its second test at the tolerated shelf, or at the mean-square bound where that is larger (the
+    dissertation's scripts/analytic_archive.py and analytic_words.py growth_power)."""
+    square = row["tolerated_shelf"] ** 2
+    if row.get("kept_mean_square_bound") is not None:
+        square = max(square, row["kept_mean_square_bound"])
+    growth = second["growth_per_power"] * second["noise_fraction"] * power_scale * square
+    return (1 + growth) ** 2 / kappa
+
+
 def words_from_inputs(directory: str | Path, *, inputs: int, worst_case: bool = False,
                       table: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Return the fixed words of the channels of an inputs directory, with the SHA-256 of every input.
@@ -572,12 +605,18 @@ def words_from_inputs(directory: str | Path, *, inputs: int, worst_case: bool = 
     words = fixed_words(limits=limits, power_scales=scales, coupling=coupling,
                         pilot_passband=rows["pilot_passband.json"], null_level=rows["null_level.json"],
                         noise_gain_ratio=gains, shelf_scale=SHELF, inputs=inputs, second_test=second_tests)
+    for channel, result in archive.items():
+        check_archive_result(channel, result)
     for channel, row in words["channels"].items():
         row["mu_0"] = float(mu0[channel]["null_power_ratio"])
         result = archive.get(channel)
-        # the archive result applies only to the word it was read at
+        # the archive result applies only to the word it was read at, and its cost only to the growth it was
+        # computed at: a cost that the inputs no longer give is stale
         applies = not worst_case and result is not None and result["word_q16"] == row["word_q16"]
-        row["within_budget"] = bool(result["within_budget"]) if applies else None
+        if applies and result["cost_years"] is not None:
+            again = archive_cost(result["kappa"], row, second[channel], scales[channel])
+            applies = math.isclose(again, result["cost_years"], rel_tol=1e-12)
+        row["within_budget"] = result["within_budget"] if applies else None
         row["cost_years"] = result["cost_years"] if applies else None
     words["worst_case"] = bool(worst_case)
     words["receiver"] = {k: receiver[k] for k in ("receiver_profile_id", "receiver_profile_sha256", "num_input_streams")}

@@ -172,18 +172,26 @@ PF_BUNDLE = syn.bundle({18: 2531, 29: 2869}, control=3115)
 
 
 def p1b_run(tmp_path, bins=8, frames_per_bin=10, corrupt=None, other_dtv=False, stall=0, dead=None, pl=0,
-            keep_share=0.8, others=(2532, 3115), schedule=None, excision=None, rfi=0, all_on=False, drop=None):
+            keep_share=0.8, others=(2532, 3115), schedule=None, excision=None, rfi=0, all_on=False, drop=None,
+            lead=0, blank=None):
     """Pilots 2531 and 2869 on one pipeline with 2532; N2 bins alternate mask off and on. dead: the gate of 2869
     skips nothing in these bins; pl and rfi: the lost and rfi_only ticks of 2869 in each of them. keep_share 1: the
     pilots flag no frame. others: the bins in the N2 file beside the pilots'. schedule: a function of the bin starts
     giving the rows of a --schedule file, checked in place of the metrics. excision: rfi_frame_excision_enabled,
-    written [F, T] as hdf5N2Write writes it. all_on: the mask on in every bin. drop: frames left out of the pairs."""
+    written [F, T] as hdf5N2Write writes it. all_on: the mask on in every bin. drop: frames left out of the pairs.
+    lead: all-ones rows of 2531 and 2869 written before the first bin. blank: frames whose 2869 row is written all
+    ones (the gate decided them on the rows the file would have held)."""
     tmp_path.mkdir(parents=True, exist_ok=True)
     n = bins * frames_per_bin
     seq = SEQ0 + N_PF * np.arange(n)
     stat = np.stack([syn.pairs(n, 1, keep_share), syn.pairs(n, 2, keep_share), syn.pairs(n, 3, keep_share)], axis=1)
     keep = np.ones(n, bool) if drop is None else ~np.isin(np.arange(n), drop)
-    syn.write_pairs(tmp_path / "stat.npz", seq[keep], [2531, 2869, 3115], stat[keep])
+    written = stat.copy()
+    if blank is not None:
+        written[blank, 1] = 2**64 - 1
+    before = np.stack([np.full((lead, 2), 2**64 - 1, np.uint64)] * 2 + [syn.pairs(lead, 4)], axis=1)
+    syn.write_pairs(tmp_path / "stat.npz", np.r_[SEQ0 - N_PF * np.arange(lead, 0, -1), seq[keep]],
+                    [2531, 2869, 3115], np.concatenate([before, written[keep]]))
     freqs = sorted({2531, 2869, *others})
     start = SEQ0 + N_PF * frames_per_bin * np.arange(bins)
     on = np.ones(bins, int) if all_on else np.arange(bins) % 2
@@ -294,6 +302,38 @@ def test_gate_check_checks_a_mask_off_bin_the_pairs_do_not_cover(tmp_path):
     r = p1b_report(tmp_path / "a")["pilots"]["2869"]
     assert r["off"]["failed"] == 1 and r["failures"][0]["state"] == "off"
     assert p1b_run(tmp_path / "b", drop=range(20, 30)) == 0  # without the skip the same files pass
+
+
+def test_gate_check_counts_rows_without_a_statistic_apart(tmp_path):
+    """All-ones rows before the first bin are missing frames: frames and flagged_frames count the rows with a
+    statistic, and every other field is that of the same run without them."""
+    assert p1b_run(tmp_path / "none") == 0
+    assert p1b_run(tmp_path / "lead", lead=7) == 0
+    none, lead = p1b_report(tmp_path / "none"), p1b_report(tmp_path / "lead")
+    for k in ("2531", "2869"):
+        assert none["pilots"][k]["missing_frames"] == 0 and none["pilots"][k]["frames"] == 80
+        assert lead["pilots"][k]["missing_frames"] == 7 and lead["pilots"][k]["frames"] == 80
+        assert 0 < lead["pilots"][k]["flagged_frames"] == none["pilots"][k]["flagged_frames"] < 80
+    assert lead["pilots"]["2531"]["flagged_seq"] == none["pilots"]["2531"]["flagged_seq"]
+    assert all(int(s) >= SEQ0 for s in lead["pilots"]["2869"]["flagged_seq"])
+    assert none == lead | dict(pilots=none["pilots"]) and lead["pair_origin"] == SEQ0
+    for k in ("2531", "2869"):
+        assert {a: b for a, b in lead["pilots"][k].items() if a != "missing_frames"} == \
+            {a: b for a, b in none["pilots"][k].items() if a != "missing_frames"}
+
+
+def test_gate_check_takes_a_row_without_a_statistic_as_unknown(tmp_path):
+    """The gate skipped a flagged frame of mask-on bin 1 whose row the file holds as all ones. That row is no
+    decision: the bin is uncovered (left out and counted), not failed as a kept frame that was skipped. A mask-off
+    bin with such a row is still checked."""
+    flagged = rec.flags(syn.pairs(80, 2), syn.WORD)
+    i = int(np.flatnonzero(flagged[10:20])[0]) + 10
+    assert p1b_run(tmp_path / "on", blank=[i]) == 0
+    r = p1b_report(tmp_path / "on")["pilots"]["2869"]
+    assert r["missing_frames"] == 1 and r["frames"] == 79 and r["uncovered"] == 1 and r["on"]["bins"] == 3
+    assert r["flagged_frames"] == int(flagged.sum()) - 1
+    assert p1b_run(tmp_path / "off", blank=[20, 21, 22], corrupt=2) == 1  # a skip in mask-off bin 2 still fails
+    assert p1b_report(tmp_path / "off")["pilots"]["2869"]["off"]["failed"] == 1
 
 
 def test_gate_check_needs_a_mask_off_bin(tmp_path):
@@ -730,6 +770,33 @@ def test_shadow_leaves_out_the_frames_after_the_pilots_last_row(tmp_path):
     r = go(stat_tail_frames=k)
     x = r["channels"]["29"]
     assert x["no_pilot_row"] == 1 and x["after_last_pilot_row"] == k and not r["checks"][check]
+
+
+def test_shadow_takes_an_all_ones_pilot_row_as_no_row(tmp_path):
+    """A pilot row of all ones holds no statistic. A decided frame with such a row is not compared (flags() would
+    read it as a keep at every word above 2^16): inside the run it fails as a frame without a pilot row, and at the
+    end it is left out with the tail."""
+    n, k = 1200, 40
+    sister_run(tmp_path, n, lambda i: True)
+    seq, stat = SEQ0 + N_PF * np.arange(n), syn.pairs(n, 5)
+    assert shadow.truth_lookup({2869: (seq[:2], np.array([[2**64 - 1] * 2, stat[1]], np.uint64))}, 2869,
+                               syn.WORD)(seq[:3]).tolist() == [-1, 1 - int(rec.flags(stat[1], syn.WORD)), -1]
+    go = lambda **kw: shadow.run(PF, B29, [str(tmp_path / "stat.npz")], [str(tmp_path / "rx_*.npz")], **kw)
+    check = "every decided frame has a pilot row"
+    clean = go()["channels"]["29"]
+    blank = stat.copy()
+    blank[500] = 2**64 - 1
+    blank[n - k:] = 2**64 - 1
+    syn.write_pairs(tmp_path / "stat.npz", seq, [2869], blank[:, None])
+    r = go(stat_tail_frames=k)
+    x = r["channels"]["29"]
+    assert x["no_pilot_row"] == 1 and x["after_last_pilot_row"] == k and not r["checks"][check]
+    assert x["compared"] == clean["compared"] - k - 1 and x["wrong_bit"] == 0
+    blank[500] = stat[500]
+    syn.write_pairs(tmp_path / "stat.npz", seq, [2869], blank[:, None])
+    r = go(stat_tail_frames=k)
+    assert all(r["checks"].values()), r["checks"]
+    assert r["channels"]["29"]["no_pilot_row"] == 0 and r["channels"]["29"]["after_last_pilot_row"] == k
 
 
 def test_shadow_leaves_out_whole_record_files_before_the_first_arrival(tmp_path):

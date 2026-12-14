@@ -137,6 +137,13 @@ def flags(stat: np.ndarray, word: int) -> np.ndarray:
     return out | (d == 0) | ((n == 0) & (d == UNTESTED_D))
 
 
+def missing(stat: np.ndarray) -> np.ndarray:
+    """True where a row is all ones, [2^64 - 1, 2^64 - 1]: the record holds no statistic for the frame
+    (fine_decision.MISSING_ROW). flags() does not flag such a row; the tools count it as a frame without a row."""
+    stat = _stat_rows(stat)
+    return (stat[..., 0] == UNTESTED_D) & (stat[..., 1] == UNTESTED_D)
+
+
 def ratio(stat: np.ndarray) -> np.ndarray:
     """n_peak / d_rho, NaN for an untested row or d_rho = 0."""
     stat = _stat_rows(stat)

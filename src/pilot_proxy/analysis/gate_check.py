@@ -6,7 +6,9 @@
 
 For each pilot the gate decides, the frames it flags are those whose dtv_stat row at the word is untested, has
 d_rho = 0, or fails n_peak 2^16 <= u d_rho. N2Accumulate pairs even and odd frames and skips a pair when either
-frame is flagged. Per N2 bin, labelled by frac_dtv_mask_enabled or, where the files lack it, by --schedule (the
+frame is flagged. A row of all ones holds no statistic (records.missing): the frame is taken as one without a row,
+so a mask-on bin whose pairs need it is uncovered. Per pilot, frames counts the rows with a statistic, and
+flagged_frames those it flags; missing_frames counts the rows without one. Per N2 bin, labelled by frac_dtv_mask_enabled or, where the files lack it, by --schedule (the
 posted mask switches; see mask_onoff and records.py), with E = 2 N_f times the bin's flagged pairs, D its DTV-skipped
 ticks (frame_length - valid - pl - rfi_only), L its lost ticks and R its rfi_only ticks (records.sample_verdict
 gives N2Accumulate's veto order):
@@ -126,9 +128,12 @@ def run(instrument: int, bundle: dict, stat_paths, n2_paths, metrics_path=None, 
             report["pilots"][str(k)] = dict(channel=c, error="no dtv_stat rows" if k not in pairs else "no N2 bins")
             continue
         seq, stat = pairs[k]
+        gone = rec.missing(stat)  # no statistic: a frame without a row, unknown to the comparison (Frames)
+        seq, stat = seq[~gone], stat[~gone]
         flag = rec.flags(stat, word)
         r = check_pilot(n2[k], rec.Frames(seq, flag, origin, n_f), n_f)
-        r.update(channel=c, word=word, frames=int(seq.size), flagged_frames=int(flag.sum()),
+        r.update(channel=c, word=word, frames=int(seq.size), missing_frames=int(gone.sum()),
+                 flagged_frames=int(flag.sum()),
                  excision_samples=int(n2[k]["excision"].sum()),
                  flagged_seq=seq[flag].tolist())
         report["pilots"][str(k)] = r
@@ -202,7 +207,8 @@ def main(argv=None) -> int:
         if "error" in x:
             print(f"{k} ch{x['channel']}: {x['error']}")
             continue
-        print(f"{k} ch{x['channel']}: {x['flagged_frames']} of {x['frames']} frames flagged; mask on "
+        print(f"{k} ch{x['channel']}: {x['flagged_frames']} of {x['frames']} frames flagged "
+              f"({x['missing_frames']} rows without a statistic not counted); mask on "
               f"{x['on']['bins']} bins, {x['on']['skipped_pairs']} pairs expected, {x['on']['failed']} failed; "
               f"mask off {x['off']['bins']} bins, {x['off']['failed']} failed; {x['switched']} switched, "
               f"{x['unresolved']} unresolved, {x['unscheduled']} unscheduled, "

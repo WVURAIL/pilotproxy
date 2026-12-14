@@ -8,147 +8,148 @@
    "coupling/phase_call.json": "8400fcaafee421b30311882bf56f15dd34942ba25b7188482c024e776b832672",
    "pilot_passband.json": "a9b19247f0d37ffec4f521bf70dd4f8353b740bd5e74c889a0283ea4ed9b72aa",
    "model_thresholds.json": "46bd9b9d0d4e887ad8d16d5ae3bf9c6bb22269300492551ba47e211f379f1cca",
-   "analytic/inputs/second_test_direct.json": "40b62d53501f353a638141a959a6c7126f02c48e2b57dbf262b4d59fc605e581",
-   "analytic/inputs/second_test.json": "6af08f5e836e9f23b9c642a3eb90ce32cc7b269117b0c3d554a99d97ce7757c2",
-   "analytic/archive.json": "14aa38736a3fe7d9e8888b70ab1469bff878de7f5f65732661d3605ea00c1c0a",
-   "analytic/inputs/power_limits.json": "7b53309cd58448bb70d46aba438c08c5ac8715e5473856cf1c82339665dba328"
+   "analytic/inputs/second_test_direct.json": "9a51e69717714dbeb6df7971b8b1eab8671df856f1b69071be02a38a845fc989",
+   "analytic/inputs/second_test.json": "11c3b4e74cb030a04a3a507a3cd5d93a6e5b3250993025df802f445a772199ed",
+   "analytic/archive.json": "e46b60502f393da8489d519695ebd2d29dc378ae2a8fdc7d1d353c9b35bb2ca1",
+   "analytic/inputs/power_limits.json": "7b53309cd58448bb70d46aba438c08c5ac8715e5473856cf1c82339665dba328",
+   "analytic/inputs/bin_null_model.json": "a56e26b4d25e7eeb5c7e1de727cbb5d13e2349dc608dd51730c09d799101503c"
   }
  },
  "channels": {
   "14": {
-   "word_q16": 82760,
+   "word_q16": 82685,
    "within_budget": true,
-   "cost_years": 3.4831445429941117,
-   "kappa": 0.29055396927389254
+   "cost_years": 3.488423006553677,
+   "kappa": 0.29011623769819406
   },
   "15": {
-   "word_q16": 66025,
+   "word_q16": 65787,
    "within_budget": false,
    "cost_years": null,
    "kappa": 0.0
   },
   "16": {
-   "word_q16": 70595,
+   "word_q16": 69898,
    "within_budget": false,
-   "cost_years": 8.494155197607867,
-   "kappa": 0.11790800600575632
+   "cost_years": 24.680691933487843,
+   "kappa": 0.04056995158078071
   },
   "17": {
-   "word_q16": 67099,
+   "word_q16": 67014,
    "within_budget": false,
    "cost_years": null,
    "kappa": 0.0
   },
   "18": {
-   "word_q16": 77905,
+   "word_q16": 77581,
    "within_budget": false,
-   "cost_years": 12.330334174692178,
-   "kappa": 0.08198770934690047
+   "cost_years": 12.81360079441094,
+   "kappa": 0.07889569175128411
   },
   "19": {
-   "word_q16": 66934,
+   "word_q16": 66797,
    "within_budget": false,
    "cost_years": null,
    "kappa": 0.0
   },
   "20": {
-   "word_q16": 66267,
+   "word_q16": 66166,
    "within_budget": false,
    "cost_years": null,
    "kappa": 0.0
   },
   "21": {
-   "word_q16": 77641,
+   "word_q16": 77272,
    "within_budget": true,
-   "cost_years": 2.241239017510125,
-   "kappa": 0.4570162630649246
+   "cost_years": 2.274071363313062,
+   "kappa": 0.45041742041231614
   },
   "22": {
-   "word_q16": 67137,
+   "word_q16": 67040,
    "within_budget": false,
    "cost_years": null,
    "kappa": 0.0
   },
   "23": {
-   "word_q16": 76206,
+   "word_q16": 76063,
    "within_budget": true,
-   "cost_years": 2.37293921251974,
-   "kappa": 0.42531000118911744
+   "cost_years": 2.3827177107022917,
+   "kappa": 0.42356456023529887
   },
   "24": {
-   "word_q16": 65323,
+   "word_q16": 65017,
    "within_budget": false,
    "cost_years": null,
    "kappa": 0.0
   },
   "25": {
-   "word_q16": 75530,
+   "word_q16": 75457,
    "within_budget": true,
-   "cost_years": 2.7533333502182837,
-   "kappa": 0.365656303413651
+   "cost_years": 2.7614316953784117,
+   "kappa": 0.36458395715211717
   },
   "26": {
-   "word_q16": 66395,
+   "word_q16": 66187,
    "within_budget": false,
    "cost_years": null,
    "kappa": 0.0
   },
   "27": {
-   "word_q16": 65334,
+   "word_q16": 65120,
    "within_budget": false,
    "cost_years": null,
    "kappa": 0.0
   },
   "28": {
-   "word_q16": 66115,
+   "word_q16": 66037,
    "within_budget": false,
    "cost_years": null,
    "kappa": 0.0
   },
   "29": {
-   "word_q16": 72766,
+   "word_q16": 72479,
    "within_budget": true,
-   "cost_years": 1.9798419289480482,
-   "kappa": 0.5084268174220115
+   "cost_years": 2.0419228454847387,
+   "kappa": 0.4929690331638124
   },
   "30": {
-   "word_q16": 65863,
+   "word_q16": 65709,
    "within_budget": false,
    "cost_years": null,
    "kappa": 0.0
   },
   "31": {
-   "word_q16": 65740,
+   "word_q16": 65646,
    "within_budget": false,
    "cost_years": null,
    "kappa": 0.0
   },
   "32": {
-   "word_q16": 64521,
+   "word_q16": 64165,
    "within_budget": false,
    "cost_years": null,
    "kappa": 0.0
   },
   "33": {
-   "word_q16": 65953,
+   "word_q16": 65846,
    "within_budget": false,
    "cost_years": null,
    "kappa": 0.0
   },
   "34": {
-   "word_q16": 77767,
+   "word_q16": 77636,
    "within_budget": false,
-   "cost_years": 200.9837058582102,
-   "kappa": 0.005055175934652843
+   "cost_years": 205.04550663338938,
+   "kappa": 0.0049550345585925235
   },
   "35": {
-   "word_q16": 64346,
+   "word_q16": 64014,
    "within_budget": false,
    "cost_years": null,
    "kappa": 0.0
   },
   "36": {
-   "word_q16": 74347,
+   "word_q16": 74259,
    "within_budget": false,
    "cost_years": 1456.9063137108576,
    "kappa": 0.0006955657682275492

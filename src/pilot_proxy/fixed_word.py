@@ -16,9 +16,12 @@ by
     delta = M * scallop * e,
 
 with `scallop` the worst response of a bin to a pilot between two bins, relative to the weight-norm ratio mu_0.
-r_c divides by the noise gain at the references, so the ratio has the mean mu_0 (h_c + delta), with h_c the
-noise gain at the target over that at the references, and relative to the null level mu_c = mu_0 h_c the pilot's
-excess is r = delta / h_c. For independent target and reference fluctuations the reference-median term scales
+The channelizer correlates adjacent windows, so the noise of fine bin b is the band mean times 1 + eps_b, with
+eps_b = 2 (127/128) Re[C_1 exp(2 pi i b/256)] / q of the channelizer model; the word takes the lowest bin of the
+band, eps_min, as it takes the worst scallop. r_c divides by the noise gain at the references, so the ratio has the
+mean mu_0 (h_c (1 + eps_min) + delta), with h_c the noise gain at the target over that at the references, and
+relative to the null level mu_c = mu_0 h_c (1 + eps_min) the pilot's excess is r = delta / (h_c (1 + eps_min))
+(`noise_gain_ratio` is h_c (1 + eps_min)). For independent target and reference fluctuations the reference-median term scales
 with the square of the mean. A frame is kept when n * 2^16 <= u * d, so with a word u a frame whose pilot is at
 the shelf s is kept with probability
 
@@ -58,7 +61,8 @@ on the measured width over the model, 1.145, rounded up (the proposal's noise_wi
 level COUPLING_LEVEL = Phi(3), one-sided 3 sigma.
 
 The steady tolerance above is the bias test alone. A second test bounds the part of the kept power that
-wanders in phase and so enters as noise. With b the bias at the limit in statistical errors (at full precision),
+wanders in phase and so enters as noise. With b the bias at the limit in statistical errors (the smallest magnitude over the quadrature orders of the
+finite fit, at full precision),
 the error may grow by A = sqrt(1 + b^2) - 1. The growth g of the error with the wandering power f_n p added to
 the thermal noise, p = power_scale x^2, is solved on the direct forecast by bisection (the dissertation's
 scripts/second_test_direct.py), and G is the growth per unit power at which the closed forms
@@ -358,8 +362,8 @@ def fixed_word(*, power_limit: float, power_scale: float, coupling: float, pilot
     `second_test` holds the inputs of the noise or remainder test (see the module docstring). The word is the
     loosest one whose mean bound stays within the steady shelf x_s and whose mean-square bound stays within
     x_2^2, x_2 the second-test shelf. With `second_test=None` the steady test alone sets the word.
-    `noise_gain_ratio` is h_c, the noise gain at the target over that at the references, of which `null_level`
-    mu_c = mu_0 h_c is a part.
+    `noise_gain_ratio` is h_c (1 + eps_min), the noise gain at the target over that at the references times the
+    lowest bin null of the band, of which `null_level` mu_c = mu_0 h_c (1 + eps_min) is a part.
     """
     _positive(null_level=null_level, budget_years=budget_years, pilot_passband=pilot_passband, shelf_scale=shelf_scale,
               windows=windows, scallop=scallop, noise_gain_ratio=noise_gain_ratio)
@@ -554,7 +558,7 @@ def words_from_inputs(directory: str | Path, *, inputs: int, worst_case: bool = 
             raise ValueError(f"channel {channel} has no mu_0 in receiver.json")
         if channel not in gains or channel not in rows["null_level.json"]:
             raise ValueError(f"channel {channel} has no noise_gain_ratio or null_level entry")
-        # the null level is mu_0 h_c
+        # the null level is mu_0 h_c (1 + eps_min)
         if not math.isclose(rows["null_level.json"][channel], mu0[channel]["null_power_ratio"] * gains[channel],
                             rel_tol=1e-12):
             raise ValueError(f"channel {channel}: null_level is not mu_0 times noise_gain_ratio")

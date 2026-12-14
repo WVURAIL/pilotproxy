@@ -1,23 +1,24 @@
 {
  "schema": "pilotproxy-second-test-v4",
- "note": "Second test per channel (dissertation proposal). test and bias_at_limit b come from the proposal's analytic/inputs/second_test.json. A channel that passes the phase call takes the noise test, and one that fails it the remainder test. b is at full precision. G is the growth per power at which the closed form of the test returns the second shelf solved on the direct forecast (the proposal's analytic/inputs/second_test_direct.json), and the fractions from the coupling rule, noise_fraction = 1/N_s and the remainder steady_fraction = 1 - 1/N_s. Fractions are of the coupled power.",
+ "note": "Second test per channel (dissertation proposal). test and bias_at_limit b come from the proposal's analytic/inputs/second_test.json. A channel that passes the phase call takes the noise test, and one that fails it the remainder test. b is the smallest magnitude of the finite bias at the limit over the quadrature orders (4, 8), (8, 16) and (16, 32), at full precision. G is the growth per power at which the closed form of the test returns the second shelf solved on the direct forecast (the proposal's analytic/inputs/second_test_direct.json), and the fractions from the coupling rule, noise_fraction = 1/N_s and the remainder steady_fraction = 1 - 1/N_s. Fractions are of the coupled power.",
  "provenance": {
   "records": "dissertation-proposal/data/assembly",
   "sha256": {
    "coupling/phase_call.json": "8400fcaafee421b30311882bf56f15dd34942ba25b7188482c024e776b832672",
    "pilot_passband.json": "a9b19247f0d37ffec4f521bf70dd4f8353b740bd5e74c889a0283ea4ed9b72aa",
    "model_thresholds.json": "46bd9b9d0d4e887ad8d16d5ae3bf9c6bb22269300492551ba47e211f379f1cca",
-   "analytic/inputs/second_test_direct.json": "40b62d53501f353a638141a959a6c7126f02c48e2b57dbf262b4d59fc605e581",
-   "analytic/inputs/second_test.json": "6af08f5e836e9f23b9c642a3eb90ce32cc7b269117b0c3d554a99d97ce7757c2",
-   "analytic/archive.json": "14aa38736a3fe7d9e8888b70ab1469bff878de7f5f65732661d3605ea00c1c0a",
-   "analytic/inputs/power_limits.json": "7b53309cd58448bb70d46aba438c08c5ac8715e5473856cf1c82339665dba328"
+   "analytic/inputs/second_test_direct.json": "9a51e69717714dbeb6df7971b8b1eab8671df856f1b69071be02a38a845fc989",
+   "analytic/inputs/second_test.json": "11c3b4e74cb030a04a3a507a3cd5d93a6e5b3250993025df802f445a772199ed",
+   "analytic/archive.json": "e46b60502f393da8489d519695ebd2d29dc378ae2a8fdc7d1d353c9b35bb2ca1",
+   "analytic/inputs/power_limits.json": "7b53309cd58448bb70d46aba438c08c5ac8715e5473856cf1c82339665dba328",
+   "analytic/inputs/bin_null_model.json": "a56e26b4d25e7eeb5c7e1de727cbb5d13e2349dc608dd51730c09d799101503c"
   }
  },
  "channels": {
   "14": {
    "test": "noise",
-   "bias_at_limit": 0.5857257022336715,
-   "growth_per_power": 169713837.6774812,
+   "bias_at_limit": 0.5807306667233199,
+   "growth_per_power": 169807784.53601006,
    "noise_fraction": 0.0027397260273972603
   },
   "15": {
@@ -29,8 +30,8 @@
   },
   "16": {
    "test": "noise",
-   "bias_at_limit": 0.03910117713540975,
-   "growth_per_power": 172156468.9806217,
+   "bias_at_limit": 0.03597883713750229,
+   "growth_per_power": 172162794.18786842,
    "noise_fraction": 0.0027397260273972603
   },
   "17": {
@@ -42,21 +43,21 @@
   },
   "18": {
    "test": "noise",
-   "bias_at_limit": 0.3924064662277349,
-   "growth_per_power": 172789051.60751322,
+   "bias_at_limit": 0.39023139564879494,
+   "growth_per_power": 172821260.24261212,
    "noise_fraction": 0.0027397260273972603
   },
   "19": {
    "test": "remainder",
-   "bias_at_limit": 0.5113656859425818,
-   "growth_per_power": 184455009.23420042,
+   "bias_at_limit": 0.5111567374940614,
+   "growth_per_power": 184455009.2313927,
    "noise_fraction": 0.0027397260273972603,
    "steady_fraction": 0.9972602739726028
   },
   "20": {
    "test": "remainder",
-   "bias_at_limit": 0.9948656708047877,
-   "growth_per_power": 194354748.7396757,
+   "bias_at_limit": 0.9945951150923784,
+   "growth_per_power": 194354748.73498207,
    "noise_fraction": 0.0027397260273972603,
    "steady_fraction": 0.9972602739726028
   },
@@ -68,8 +69,8 @@
   },
   "22": {
    "test": "remainder",
-   "bias_at_limit": 0.9922521807387537,
-   "growth_per_power": 212028989.0255876,
+   "bias_at_limit": 0.9903684700819904,
+   "growth_per_power": 212028988.98823228,
    "noise_fraction": 0.0027397260273972603,
    "steady_fraction": 0.9972602739726028
   },
@@ -94,8 +95,8 @@
   },
   "26": {
    "test": "remainder",
-   "bias_at_limit": 0.5056002669372136,
-   "growth_per_power": 230556078.77417037,
+   "bias_at_limit": 0.5046216620173628,
+   "growth_per_power": 230556078.75310764,
    "noise_fraction": 0.0027397260273972603,
    "steady_fraction": 0.9972602739726028
   },
@@ -155,8 +156,8 @@
   },
   "35": {
    "test": "remainder",
-   "bias_at_limit": 0.6293649252982656,
-   "growth_per_power": 283310820.1228504,
+   "bias_at_limit": 0.6292421049708882,
+   "growth_per_power": 283310820.11970633,
    "noise_fraction": 0.0027397260273972603,
    "steady_fraction": 0.9972602739726028
   },

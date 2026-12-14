@@ -11,7 +11,8 @@ profile and weights. All by channel:
                       rule of pilot_proxy.fixed_word: a channel that passes has f_c = ln(1/(1 - Phi(3)))/N_s and
                       f_n = 1/N_s, N_s = 365 daily phases of the survey; any other f_c = 1, f_n = 1/N_s and a
                       remainder f_s = 1 - 1/N_s.
-  second_test.json    test and bias_at_limit b (full precision) from analytic/inputs/second_test.json;
+  second_test.json    test and bias_at_limit b from analytic/inputs/second_test.json: the smallest magnitude of
+                      the finite bias at the limit over the quadrature orders (4, 8), (8, 16) and (16, 32), at full precision;
                       growth_per_power G from analytic/inputs/second_test_direct.json, the growth per power at
                       which the closed form of the test returns the second shelf solved on the direct forecast;
                       f_n and f_s of the rule, which must be those of the direct solve.
@@ -19,10 +20,12 @@ profile and weights. All by channel:
                       tolerance of the channel's bins (shared_tolerance.json); checked against
                       analytic/inputs/power_limits.json
   pilot_passband.json r_c of the channelizer model (pilot_passband.json "model")
-  null_level.json     mu_0 = 2 |w_t|^2 / (|w_lo|^2 + |w_up|^2) of the deployed weights, times the model ratio of
-                      the target to the reference noise gain (pilot_passband.json "model")
-  noise_gain_ratio.json  that model ratio h_c of the target to the reference noise gain: the pilot's excess over
-                      the null is delta / h_c
+  null_level.json     mu_0 = 2 |w_t|^2 / (|w_lo|^2 + |w_up|^2) of the deployed weights, times the gain ratio of
+                      noise_gain_ratio.json
+  noise_gain_ratio.json  h_c (1 + eps_min): the model ratio h_c of the target to the reference noise gain
+                      (pilot_passband.json "model") times the lowest bin null of the target band over its mean,
+                      1 + eps_min, eps_b = 2 (127/128) Re[C_1 exp(2 pi i b/256)]/q of the channelizer model
+                      (analytic/inputs/bin_null_model.json); the pilot's excess over the null is delta / (h_c (1 + eps_min))
   receiver.json       the receiver profile id, its SHA-256 and input count, and each channel's mu_0, which
                       bind-fixed-words compares with the bundle
   budget.json         the archive result of each word (analytic/archive.json): within budget, cost, kappa
@@ -49,7 +52,7 @@ CORE = CONFIGS_DIR / "detector_core" / "pilotproxy_cuda_local_reference_power_ra
 TEMPLATE = Path(__file__).resolve().parents[1] / "projects" / "chime_atsc" / "second_test.template.json"
 SOURCES = ("coupling/phase_call.json", "pilot_passband.json", "model_thresholds.json",
            "analytic/inputs/second_test_direct.json", "analytic/inputs/second_test.json", "analytic/archive.json",
-           "analytic/inputs/power_limits.json")
+           "analytic/inputs/power_limits.json", "analytic/inputs/bin_null_model.json")
 
 
 def _rows(path: Path) -> dict[int, dict]:
@@ -84,7 +87,7 @@ def weight_nulls(channels: list[int]) -> tuple[dict[int, float], dict[str, str]]
 
 def build(records: Path, template: dict, channels: tuple[int, ...] = DTV_CHANNELS) -> dict[str, dict]:
     """Return the input files, refusing any channel of `channels` that cannot be filled."""
-    phase, passband, thresholds, direct, record_second, _, analytic_limits = (
+    phase, passband, thresholds, direct, record_second, _, analytic_limits, bin_null = (
         _rows(records / name) for name in SOURCES)
     archive = json.loads((records / "analytic/archive.json").read_text())
     second, coupling, dropped = {}, {}, {}
@@ -132,7 +135,8 @@ def build(records: Path, template: dict, channels: tuple[int, ...] = DTV_CHANNEL
     for c in built:
         model = passband[c]["model"]
         rc[str(c)] = model["r_c"]
-        gains[str(c)] = model["noise_gain_target"] / model["noise_gain_reference"]
+        # the lowest bin null of the band: h_c (1 + eps_min)
+        gains[str(c)] = model["noise_gain_target"] / model["noise_gain_reference"] * (1 + bin_null[c]["delta_min"])
         null[str(c)] = mu0[c] * gains[str(c)]
         limits[str(c)] = thresholds[c]["power_limit"]
     results = {int(r["channel"]): r for r in archive["channels"]}
@@ -157,12 +161,15 @@ def build(records: Path, template: dict, channels: tuple[int, ...] = DTV_CHANNEL
                                     note="r_c of the channelizer model (pilot_passband.json model.r_c)",
                                     provenance=provenance, channels=rc),
         "null_level.json": dict(schema=schemas["null_level.json"],
-                                note="mu_0 of the deployed weights times the model noise-gain ratio of the target "
-                                     "to the references (pilot_passband.json model)", provenance=provenance,
+                                note="mu_0 of the deployed weights times the gain ratio of noise_gain_ratio.json, "
+                                     "h_c (1 + eps_min): the null of the lowest-null fine bin of the band",
+                                provenance=provenance,
                                 channels=null),
         "noise_gain_ratio.json": dict(schema=schemas["noise_gain_ratio.json"],
-                                      note="h_c, the model noise gain at the target over that at the references "
-                                           "(pilot_passband.json model): the pilot's excess over the null is delta/h_c",
+                                      note="h_c (1 + eps_min): the model noise gain at the target over that at the "
+                                           "references (pilot_passband.json model) times the lowest bin null of the "
+                                           "target band over its mean (analytic/inputs/bin_null_model.json); the "
+                                           "pilot's excess over the null is delta/(h_c (1 + eps_min))",
                                       provenance=provenance, channels=gains),
         "receiver.json": dict(schema=schemas["receiver.json"], **receiver,
                               num_input_streams=int(profile["input_streams"]["num_input_streams"]),

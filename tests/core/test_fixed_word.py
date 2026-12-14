@@ -243,8 +243,8 @@ def test_noise_widening_lowers_the_word():
     assert word["word_q16"] < _word(width_factor=1.0)["word_q16"]
 
 
-@pytest.mark.parametrize("worst_case, words", [(False, {14: 82760, 16: 70595, 21: 77641, 23: 76206, 25: 75530, 29: 72766, 32: 64521}),
-                                               (True, {14: 66759, 16: 66632, 32: 64521})])
+@pytest.mark.parametrize("worst_case, words", [(False, {14: 82685, 16: 69898, 21: 77272, 23: 76063, 25: 75457, 29: 72479, 32: 64165}),
+                                               (True, {14: 66684, 16: 66446, 32: 64165})])
 def test_regression_pins_of_the_project_words(worst_case, words):
     # a regression pin, not an independent check: the proposal's scripts/analytic_words.py copies this code.
     # Its data/assembly/analytic/words.json ("measured", "worst_case") holds the same words.
@@ -414,7 +414,7 @@ def test_mean_square_sets_the_failing_remainder_channels():
     # dissertation proposal: on 24, 30 and 35 the mean-square bound of the remainder test stops the next word
     table = words_from_inputs(PROJECT_INPUTS, inputs=INPUTS)["channels"]
     assert {c: (table[c]["word_q16"], table[c]["set_by"]) for c in (24, 30, 35)} == {
-        24: (65323, "mean square"), 30: (65863, "mean square"), 35: (64346, "mean square")}
+        24: (65017, "mean square"), 30: (65709, "mean square"), 35: (64014, "mean square")}
 
 
 def test_phase_call_threshold():
@@ -447,6 +447,7 @@ def _records(tmp_path, **edits):
         "analytic/inputs/second_test.json": dict(channels={"32": dict(test="noise", bias_at_limit=0.797)}),
         "analytic/archive.json": dict(budget_years=5.0, channels=[]),
         "analytic/inputs/power_limits.json": {"32": 4.1e-10},
+        "analytic/inputs/bin_null_model.json": dict(channels={"32": dict(delta_min=-0.004)}),
     }
     for name, value in files.items():
         if name in edits:

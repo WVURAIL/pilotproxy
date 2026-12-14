@@ -103,11 +103,11 @@ def _row(c):
     (lambda t: t.update(schema="pilotproxy-fixed-word-v6"), True, "is not a pilotproxy-fixed-word-v9 table"),
     (lambda t: t.pop("receiver"), True, "table fields must be"),
     (lambda t: _row(29)(t).update(word_q16=99999), False, "table_sha256 does not match"),
-    (lambda t: _row(29)(t).update(word_q16=99999), True, "set word 72766, not 99999"),
-    (lambda t: _row(29)(t).update(word_q16=72766.0), True, "must be an integer"),
-    (lambda t: _row(29)(t).update(word_q16="72766"), True, "must be an integer"),
+    (lambda t: _row(29)(t).update(word_q16=99999), True, "set word 72479, not 99999"),
+    (lambda t: _row(29)(t).update(word_q16=72479.0), True, "must be an integer"),
+    (lambda t: _row(29)(t).update(word_q16="72479"), True, "must be an integer"),
     (lambda t: _row(29)(t).update(word_q16=True), True, "must be an integer"),
-    (lambda t: t["channels"].update({"29": {"word_q16": 72766}}), True, "full record"),
+    (lambda t: t["channels"].update({"29": {"word_q16": 72479}}), True, "full record"),
     (lambda t: _row(29)(t).update(width_factor=1.0), True, "not the policy values"),
     (lambda t: _row(29)(t).update(kept_shelf_bound=1.0), True, "exceed their shelves"),
     (lambda t: t.update(inputs=4096), True, "4096 summed inputs"),
@@ -227,14 +227,14 @@ def test_cli_fixed_words_writes_the_committed_tables(tmp_path, capsys):
     _cli("fixed-words", "--inputs-dir", TABLE.parent, "--summed-inputs", 2048, "--output", words)
     assert json.loads(words.read_text()) == json.loads(TABLE.read_text())
     out = capsys.readouterr().out
-    assert "channel 29: word 72766 " in out and "channel 15: " in out and "over budget" in out
+    assert "channel 29: word 72479 " in out and "channel 15: " in out and "over budget" in out
     _cli("fixed-words", "--inputs-dir", TABLE.parent, "--summed-inputs", 2048, "--worst-case", "--output", worst)
     assert json.loads(worst.read_text()) == json.loads(WORST.read_text())
     # another input count gives other words; an existing table is never written over
     other = tmp_path / "other.json"
     _cli("fixed-words", "--inputs-dir", TABLE.parent, "--summed-inputs", 1024, "--output", other)
     assert json.loads(other.read_text())["inputs"] == 1024
-    assert json.loads(other.read_text())["channels"]["29"]["word_q16"] != 72766
+    assert json.loads(other.read_text())["channels"]["29"]["word_q16"] != 72479
     before = words.read_bytes()
     with pytest.raises(SystemExit, match="^FAIL: .*never overwritten"):
         _cli("fixed-words", "--inputs-dir", TABLE.parent, "--summed-inputs", 1024, "--output", words)

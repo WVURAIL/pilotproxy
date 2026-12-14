@@ -5,6 +5,12 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- New acceptance test `tests/core/test_tone_through_public_adapter.py`: for each telescope receiver profile
+  (CHIME, CHORD, CHORD Pathfinder), both weight banks and five channels, a tone at the pilot frequency passes
+  through the exported bundle's adapter step (the time reversal it states) and the kernel. The target power must
+  dominate, the detector must flag the frame at the word of the decision boundary, and the mirrored tone must not
+  reach the target. Inverting the bundle's reversal flag fails all 30 cases.
+
 - `PilotProxy_Create` and `PilotProxy_Create_Batch` refuse a frame of more than `INT_MAX` samples
   (`detector_rows_per_block` x window samples), and the CPU reference `pilotproxy_ref_row_sums_i32` leaves its
   output untouched for one. The kernels index a frame's samples with `int`, which went negative at 2 GiB. The

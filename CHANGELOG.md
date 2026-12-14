@@ -5,6 +5,9 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- `data/provenance/combine_subset_20260714/README.md` states the search domain: 1548 events is the best 16-channel
+  set among those the observed signatures seed; over all 16-channel sets it is 1829. The record is unchanged.
+
 - Documentation: `cuda/pilotproxy_detector.h` allows a split at a ring-buffer wrap only for the row sums and the
   fine powers (split between streams), and says to stage the frame for `PilotProxy_Compute_FineStatV3_U64` and the
   fused entries; `PilotProxy_SetStream` is to be called before the first compute call. No code changes.

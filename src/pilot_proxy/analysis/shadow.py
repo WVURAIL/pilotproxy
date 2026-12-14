@@ -17,7 +17,8 @@ channel's word. Per channel, over every sister pipeline:
     no-decision its reject, no-decision exactly where the pilot made none (an untested row or d_rho = 0). A channel with no frame compared fails. A bin on a channel edge must be kept exactly
     when every relayed channel it lies in keeps, a channel whose pilot the pipeline holds included, and its keep
     must carry an arrival of every one of those channels' bits;
-  - every decided frame has a pilot row: a decision whose frame the --stat files lack cannot be compared. The
+  - every decided frame has a pilot row: a decision whose frame the --stat files lack, or whose row is all ones
+    (no statistic, records.missing), cannot be compared. The
     detector sends its rows in frames of many blocks (dtv_blocks_per_frame), and the last, partial one is not
     sent when a pipeline stops. With --stat-tail-frames N, up to N decided frames of a pipeline after the pilot's
     last row are left out and reported; more than N fail as before (default 0: none are left out);
@@ -68,11 +69,12 @@ LEGAL = {msg.NOT_RELAYED, msg.KEPT, msg.OFF} | {c | msg.REJECT_BIT for c in (
 
 def truth_lookup(pairs, pilot: int, word: int):
     """at(seq) -> 1 where the pilot keeps the frame, 0 where it flags it, 2 where it makes no decision (an
-    untested row or d_rho = 0), -1 where it has no row."""
+    untested row or d_rho = 0), -1 where it has no row or a row without a statistic (records.missing)."""
     seq, stat = pairs.get(pilot, (np.zeros(0, np.int64), np.zeros((0, 2), np.uint64)))
     stat = np.asarray(stat, np.uint64).reshape(-1, 2)
     keep = (~rec.flags(stat, word)).astype(np.int8)
     keep[(stat[:, 1] == 0) | ((stat[:, 0] == 0) & (stat[:, 1] == np.uint64(2**64 - 1)))] = 2
+    keep[rec.missing(stat)] = -1
 
     def at(query):
         query = np.asarray(query)
@@ -167,8 +169,9 @@ def run(instrument: int, bundle: dict, stat_paths, record_paths, max_rule=1e-5, 
     roles = msg.bundle_roles(bundle, mask_control=mask_control)
     pairs = rec.load_pairs(stat_paths, n_f)
     truth = {c: truth_lookup(pairs, roles.pilots[c], w) for c, w in roles.words.items()}
-    last_row = {c: int(pairs[roles.pilots[c]][0].max()) for c in roles.words
-                if roles.pilots[c] in pairs and len(pairs[roles.pilots[c]][0])}
+    have = {k: seq[~rec.missing(stat)] for k, (seq, stat) in pairs.items()}  # the rows with a statistic
+    last_row = {c: int(have[roles.pilots[c]].max()) for c in roles.words
+                if roles.pilots[c] in have and len(have[roles.pilots[c]])}
 
     def without_row(missing, seq, chans_of_bin):
         """(frames that fail for want of a pilot row, frames left out after the pilot's last row). The frames

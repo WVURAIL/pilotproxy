@@ -5,6 +5,13 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- `analysis.gate_check` counts a dtv_stat row of all ones (no statistic) as a missing frame: per pilot, `frames`
+  and `flagged_frames` count the rows with a statistic and the new `missing_frames` the rows without one, and a
+  mask-on bin whose pairs need such a row is uncovered. It counted them as kept frames, so `1 - flagged_frames /
+  frames` read 1.67% for channel 18 and 50.71% for channel 29 in Run 3 (14 Dec 2026) where 0.00% and 49.86% hold.
+  `analysis.shadow` takes such a pilot row as no row. Rerun on Run 3, the gate report differs only in those fields
+  and the two shadow reports are unchanged.
+
 - The DTV mask relay (WVURAIL/dtv-relay at cd39fce, with its history) is part of the package: the relay reference is
   `pilot_proxy.relay` (`messages`, `receiver`, `node`, `preflight`, `rehearsal`) and the run analysis is
   `pilot_proxy.analysis` (`records`, `gate_check`, `shadow`, `replay_reference`, `mask_onoff`, `synthetic`). Their

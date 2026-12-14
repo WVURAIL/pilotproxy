@@ -26,7 +26,7 @@ and for the pilot frequencies, the two states are compared on:
 The control of --bundle-dir, when the run did not set dtv_mask_control (no --mask-control), is decided from
 its dtv_stat rows at its word like a pilot, and checked for the absence of masking: excised ignores the
 detector in both states. Bins whose blocks cover more than the bin (two acquisitions read together) or whose
-frac_rfi or frac_dtv_mask_enabled is not a finite fraction in [0, 1] make the frequency fail.
+excised fraction or frac_dtv_mask_enabled is not a finite fraction in [0, 1] make the frequency fail.
 
 Writes compare.json and, with matplotlib, one figure per frequency: the power and the fractions
 against time, and the power against the masked share in each state. A check with no bins to test
@@ -232,7 +232,7 @@ def invalid_bins(bins, coverage):
     if over:
         problems.append(f"{over} bins hold more blocks than they span (overlapping acquisitions?)")
     covered = coverage > 0
-    for name in ("frac_rfi", "frac_dtv_mask_enabled"):
+    for name in ("excised", "frac_dtv_mask_enabled"):
         x = bins[name][covered]
         bad = int(np.count_nonzero(~(np.isfinite(x) & (x >= 0.0) & (x <= 1.0))))
         if bad:

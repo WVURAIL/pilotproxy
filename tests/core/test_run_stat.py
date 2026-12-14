@@ -420,7 +420,7 @@ def test_compare_tool_fails_bins_with_overlapping_blocks_or_fractions_out_of_ran
     frac_rfi = switched["frac_rfi"].copy()
     frac_rfi[2] = np.nan
     done, report = _compare(switched, switched["enabled"], frac_rfi)
-    assert done.returncode == 1 and "1 covered bins with frac_rfi not a finite fraction" in done.stderr
+    assert done.returncode == 1 and "1 covered bins with excised not a finite fraction" in done.stderr
     assert report["frequencies"][str(V1)]["result"] == "FAIL"
     # a second acquisition half a block later: every bin holds twice the blocks it spans (coverage 200%)
     mask = np.zeros((BIN_BLOCKS * 12, 1), np.int8)

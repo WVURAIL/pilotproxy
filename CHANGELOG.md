@@ -5,6 +5,18 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- `bind-pathfinder-words`:
+  - refuses a rehearsal with a reviewer: a rehearsal was qualified for masking although its README forbids use;
+  - refuses a word that is not the rule's word from the record's control quantile and mu0 (a doubled word,
+    checked again at the doubled words, was bound);
+  - needs the report to be a check of the record's own dtv_stat files (`tools/check_pathfinder_dtv_run.py --words`
+    now writes their SHA-256 in `dtv_stat_sha256`) with a decided block (`valid_test_percent` above 0) for every
+    pilot. The check of an unrelated record with one untested row per channel qualified three pilots;
+  - cites in each channel's provenance its own good-input count files. Every channel cited the control's.
+  `pathfinder-words` refuses a frame time in two runs or acquisitions (one acquisition under two labels counted
+  every frame twice). `input_counts.read_good_inputs` refuses two counts at one time (the first file read won) and
+  a frequency in two streams.
+
 - `tools/pathfinder_mask_schedule.sh` switches nothing when its `SCHEDULE` cannot be written (exit 2). It printed
   the errors, switched the mask on and exited 0. A row that cannot be appended during the run stops the blocks,
   switches the mask and recording off and exits 1.

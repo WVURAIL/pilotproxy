@@ -93,7 +93,7 @@ def pathfinder_words(*, runs: Sequence[tuple[str, Path]], exported: Path, output
     """Write the words of a detect-only record to `output` (JSON) and return the record.
 
     `runs` is [(label, directory)]: a directory is one acquisition or a folder of acquisitions (acq_*), each read on
-    its own (fpga_seq_num restarts with each). `exported` is the pending bundle the words are bound into; its
+    its own (fpga_seq_num restarts with each). A frame time in two runs or acquisitions is refused. `exported` is the pending bundle the words are bound into; its
     null_power_ratio is mu0.
     """
     from pilot_proxy.run_files import pathfinder_pairs
@@ -141,6 +141,14 @@ def pathfinder_words(*, runs: Sequence[tuple[str, Path]], exported: Path, output
                 problems.append(f"run {label}: freq_id {channel} (ATSC {PILOTS[channel]}) has no tested frame")
     if problems:
         raise ValueError("; ".join(problems))
+    # a frame read twice (one acquisition under two labels, or a copy of its files) would count twice
+    for channel in PILOTS:
+        times = np.concatenate([frames[label, channel]["times"][(frames[label, channel]["words"] != MISSING)
+                                                                & (frames[label, channel]["times"] >= 0)]
+                                for label, _ in runs])
+        if np.unique(times).size != times.size:
+            raise ValueError(f"freq_id {channel}: frames at one time in two runs or acquisitions; name each "
+                             "acquisition once")
 
     def pooled(channel, key):
         return np.concatenate([frames[label, channel][key] for label, _ in runs])
@@ -217,12 +225,14 @@ def summed_inputs_from_counts(paths: Iterable[Path], channels: Iterable[int]) ->
     return out
 
 
-def _check_report(report_path: Path, words_digest: str) -> dict[str, Any]:
-    """Refuse a report that is not a check of the record at these words, with blocks for every pilot.
+def _check_report(report_path: Path, words_digest: str, record_files: Iterable[str]) -> dict[str, Any]:
+    """Refuse a report that is not a check of the record at these words, with decided blocks for every pilot.
 
     The report is the check.json of tools/check_pathfinder_dtv_run.py --words, a list of per-channel rows that each
-    carry words_sha256. It may also be an object with words_sha256 and one such check per acquisition, under
-    runs.<label>.acquisitions.<acquisition>.check.
+    carry words_sha256 and the SHA-256 of the dtv_stat files read (dtv_stat_sha256). It may also be an object with
+    words_sha256 and one such check per acquisition, under runs.<label>.acquisitions.<acquisition>.check. The files
+    checked must be the record's (record_files, its dtv_stat_sha256), and each pilot must have a block with a
+    decision (valid_test_percent above 0) in each check.
     """
     report = json.loads(Path(report_path).read_text())
     if isinstance(report, list) and all(isinstance(row, dict) for row in report):
@@ -241,10 +251,20 @@ def _check_report(report_path: Path, words_digest: str) -> dict[str, Any]:
                          "tools/check_pathfinder_dtv_run.py --words")
     if not checks:
         raise ValueError(f"{report_path} holds no check of the record")
+    files: set[str] = set()
     for label, rows in checks.items():
         checked = {int(r["channel"]) for r in rows if r.get("blocks") and "error" not in r}
         if set(PILOTS) - checked:
             raise ValueError(f"{report_path}: {label} has no blocks for freq_ids {sorted(set(PILOTS) - checked)}")
+        decided = {int(r["channel"]) for r in rows if (r.get("valid_test_percent") or 0) > 0}
+        if set(PILOTS) - decided:
+            raise ValueError(f"{report_path}: {label} has no block with a decision for freq_ids "
+                             f"{sorted(set(PILOTS) - decided)}")
+        files.update(d for r in rows if r.get("channel") in PILOTS for d in r.get("dtv_stat_sha256") or [])
+    if files != set(record_files):
+        raise ValueError(f"{report_path} is a check of {len(files)} dtv_stat files, the record holds "
+                         f"{len(set(record_files))} others or more; check the record's own files with "
+                         "tools/check_pathfinder_dtv_run.py --words")
     return report if isinstance(report, dict) else {}
 
 
@@ -257,7 +277,9 @@ def bind_pathfinder_words(*, exported: Path, words: Path, report: Path, epoch: s
     the control. `report` is the report of the record's check at these words (the check.json of
     tools/check_pathfinder_dtv_run.py --words): its SHA-256 is recorded on every channel and, with
     a `reviewer`, in the pilots' mask_qualification, so Kotekan's DtvRfiMask can mask them. Without a reviewer the
-    bundle is detect-only. summed_inputs is `summed_inputs`, or the median good-input count of `input_counts`.
+    bundle is detect-only. A rehearsal is never qualified, so it refuses a reviewer. Each word must be the rule's
+    word from the record's control quantile and mu0. summed_inputs is `summed_inputs`, or the median good-input count
+    of `input_counts`.
     """
     exported, words, report, out_parent = Path(exported), Path(words), Path(report), Path(out_parent)
     if not epoch.strip():
@@ -266,6 +288,8 @@ def bind_pathfinder_words(*, exported: Path, words: Path, report: Path, epoch: s
         raise ValueError("purpose must be a plain name, e.g. pathfinder-p1-sweep")
     if (summed_inputs is None) == (not input_counts):
         raise ValueError("give either summed_inputs or input_counts")
+    if rehearsal and reviewer.strip():
+        raise ValueError("a rehearsal is not for use and cannot be qualified for masking; leave out the reviewer")
     validation = validate_runtime_weight_bundle(bundle_dir=exported)
     if validation.get("errors"):
         raise ValueError(f"{exported} failed validation: {validation['errors']}")
@@ -274,16 +298,14 @@ def bind_pathfinder_words(*, exported: Path, words: Path, report: Path, epoch: s
         raise ValueError(f"{words} is not a {WORDS_SCHEMA} record; write one with pilot-proxy pathfinder-words")
     rows = {int(c): r for c, r in record["channels"].items()}
     digests = dict(words=file_sha256(words), report=file_sha256(report))
-    report_data = _check_report(report, digests["words"])
+    report_data = _check_report(report, digests["words"], (record.get("dtv_stat_sha256") or {}).values())
 
     if summed_inputs is not None:
         if type(summed_inputs) is not int or summed_inputs <= 0:
             raise ValueError("summed_inputs must be a positive integer")
         counts = {c: dict(summed_inputs=summed_inputs, source="given") for c in PILOTS}
-        count_files: dict[str, str] = {}
     else:
         counts = summed_inputs_from_counts(input_counts, list(PILOTS))
-        count_files = counts[CONTROL]["files"]
 
     bundle = json.loads((exported / DEFAULT_PILOT_PROFILES_FILENAME).read_text())
     in_bundle = {int(p["receiver_channel_id"]) for p in bundle["profiles"]}
@@ -307,17 +329,22 @@ def bind_pathfinder_words(*, exported: Path, words: Path, report: Path, epoch: s
         word = row["word_q16"]
         if type(word) is not int or not 0 < word < (1 << 64):
             raise ValueError(f"freq_id {channel}: word {word!r} is not an integer in [1, 2**64 - 1]")
+        derived = scaled_word(float(record["control_quantile_q16"]), row["mu0"], rows[CONTROL]["mu0"])
+        if word != derived:
+            raise ValueError(f"freq_id {channel}: word {word} is not the rule's word {derived} from the record's "
+                             "control quantile and mu0")
+        channel_files = counts[channel].get("files", {})
         provenance = dict(
             epochs=[epoch.strip()],
-            source_product_sha256=[digests["words"], digests["report"], *count_files.values()],
+            source_product_sha256=[digests["words"], digests["report"], *channel_files.values()],
             null_quantile=record["null_quantile"],
             summed_inputs=counts[channel]["summed_inputs"],
             note=(f"{prefix}P1 sweep word: 0.99 quantile of the channel-37 control's keep words on the night "
                   "frames of the record, times mu0 of the channel over mu0 of the control, rounded up"
                   + ("." if status == "calibrated" else "; the control word itself.")
                   + (f" summed_inputs: the median good-input count per frame in "
-                     f"{', '.join(Path(f).name for f in count_files)} (tools/pathfinder_input_counts.py)."
-                     if count_files else " summed_inputs: a given value.")))
+                     f"{', '.join(Path(f).name for f in channel_files)} (tools/pathfinder_input_counts.py)."
+                     if channel_files else " summed_inputs: a given value.")))
         if status == "calibrated" and reviewer.strip():
             provenance["mask_qualification"] = dict(test_report_sha256=digests["report"], reviewer=reviewer.strip())
         profile["fine_calibration"] = dict(status=status, decision_version=FINE_DECISION_VERSION,

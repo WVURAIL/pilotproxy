@@ -71,3 +71,16 @@ def test_bad_feed_mask_of_each_block(tmp_path):
     write_vis(tmp_path / "vis_3.h5", 12, changed, streams)
     with pytest.raises(ValueError, match="differs"):
         read_bad_feed_masks([str(tmp_path / "vis_*.h5")], [2531])
+
+
+def test_good_inputs_refuse_two_counts_at_one_time_and_a_frequency_in_two_streams(tmp_path):
+    mask = np.ones((2, 1, 2, 4), np.int8)
+    write_vis(tmp_path / "vis_1.h5", 0, mask, [[2531]])
+    mask[:, 0, 0, 0] = 0                                     # another count at the same frames
+    write_vis(tmp_path / "vis_2.h5", 0, mask, [[2531]])
+    for order in ([tmp_path / "vis_1.h5", tmp_path / "vis_2.h5"], [tmp_path / "vis_2.h5", tmp_path / "vis_1.h5"]):
+        with pytest.raises(ValueError, match="two files give 7 and 8 good inputs"):
+            read_good_inputs([str(p) for p in order], [2531])
+    write_vis(tmp_path / "vis_3.h5", 0, np.ones((2, 2, 2, 4), np.int8), [[2531], [2531]])
+    with pytest.raises(ValueError, match="freq_id 2531 is in streams \\[0, 1\\]"):
+        read_good_inputs([str(tmp_path / "vis_3.h5")], [2531])

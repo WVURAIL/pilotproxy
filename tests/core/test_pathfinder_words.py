@@ -93,7 +93,7 @@ def _window(path, seq, time_ns, rows):
         data.attrs.update(fpga_seq_num=seq, fpga_seq_time_nsec=time_ns, coarse_freq=np.array(list(PILOTS)))
 
 
-def _record(tmp_path):
+def _record(tmp_path, shift_s=0):
     """One acquisition: a night window and a day window of 300 frames for the four channels."""
     acq = tmp_path / "run" / "acq_1"
     acq.mkdir(parents=True)
@@ -105,8 +105,8 @@ def _record(tmp_path):
     night[1, 3] = [7, 0]                                            # and once without a decision
     day = np.full_like(night, 1000)
     day[:, :, 0] = 5000                                             # the Sun: far above every night word
-    _window(acq / "dtv_stat.00000000.h5", 1000, NIGHT_S * 10**9, night)
-    _window(acq / "dtv_stat.00000001.h5", 2000, DAY_S * 10**9, day)
+    _window(acq / "dtv_stat.00000000.h5", 1000, (NIGHT_S + shift_s) * 10**9, night)
+    _window(acq / "dtv_stat.00000001.h5", 2000, (DAY_S + shift_s) * 10**9, day)
     return acq.parent, keep_words(night[2:, 3])
 
 
@@ -264,10 +264,64 @@ def test_bind_refuses_words_from_another_export(tmp_path, exported):
     record["channels"]["2531"]["mu0"] *= 1.001
     words.write_text(json.dumps(record))
     report = tmp_path / "report.json"
-    report.write_text(json.dumps([dict(channel=c, blocks=1, words_sha256=_sha(words)) for c in PILOTS]))
+    files = sorted(record["dtv_stat_sha256"].values())
+    report.write_text(json.dumps([dict(channel=c, blocks=1, valid_test_percent=100.0, words_sha256=_sha(words),
+                                       dtv_stat_sha256=files) for c in PILOTS]))
     with pytest.raises(ValueError, match="make the words from this export"):
         bind_pathfinder_words(exported=exported, words=words, report=report, epoch="e", purpose="p",
                               out_parent=tmp_path / "b", summed_inputs=100)
+
+
+def test_bind_refuses_an_unrelated_or_undecided_check_a_changed_word_and_a_qualified_rehearsal(tmp_path, exported):
+    pytest.importorskip("h5py")
+    run, _ = _record(tmp_path)
+    words = tmp_path / "words.json"
+    record = pathfinder_words(runs=[("r1", run)], exported=exported, output=words)
+    given = dict(exported=exported, words=words, epoch="test record", purpose="pathfinder-test",
+                 out_parent=tmp_path / "bundles", summed_inputs=109)
+    report = _check(tmp_path / "check", run, words)
+    # a rehearsal is never qualified, whatever the record
+    with pytest.raises(ValueError, match="rehearsal .* cannot be qualified"):
+        bind_pathfinder_words(**given, report=report, reviewer="A. Reviewer", rehearsal=True)
+    # the check of another record at these words: one untested row per channel, no decision
+    other = tmp_path / "other" / "acq_1"
+    other.mkdir(parents=True)
+    rows = np.zeros((1, len(PILOTS), 2), np.uint64)
+    rows[:] = [0, MISSING_ROW]
+    _window(other / "dtv_stat.00000000.h5", 0, NIGHT_S * 10**9, rows)
+    with pytest.raises(ValueError, match="no block with a decision"):
+        bind_pathfinder_words(**given, report=_check(tmp_path / "check-other", other.parent, words))
+    # decided blocks, but not the record's files
+    rows[:] = [1000, 1000]
+    _window(other / "dtv_stat.00000000.h5", 0, NIGHT_S * 10**9, rows)
+    with pytest.raises(ValueError, match="check of 1 dtv_stat files, the record holds 2"):
+        bind_pathfinder_words(**given, report=_check(tmp_path / "check-other2", other.parent, words))
+    # 2531's word doubled in the words file and the record checked again at it
+    record["channels"]["2531"]["word_q16"] *= 2
+    doubled = tmp_path / "doubled.json"
+    doubled.write_text(json.dumps(record))
+    with pytest.raises(ValueError, match="freq_id 2531: word .* is not the rule's word"):
+        bind_pathfinder_words(**{**given, "words": doubled}, report=_check(tmp_path / "check-doubled", run, doubled))
+    assert not (tmp_path / "bundles").exists() or not any((tmp_path / "bundles").iterdir())
+
+
+def test_bind_cites_each_channels_own_count_files(tmp_path, exported):
+    pytest.importorskip("h5py")
+    from pilot_proxy.input_counts import save_good_inputs
+
+    run, _ = _record(tmp_path)
+    words = tmp_path / "words.json"
+    pathfinder_words(runs=[("r1", run)], exported=exported, output=words)
+    every, extra = tmp_path / "every.npz", tmp_path / "extra.npz"
+    save_good_inputs({c: (np.arange(3, dtype=np.int64), np.full(3, 100)) for c in PILOTS}, every)
+    save_good_inputs({2531: (np.arange(3, 6, dtype=np.int64), np.full(3, 100))}, extra)
+    bundle = Path(bind_pathfinder_words(exported=exported, words=words, report=_check(tmp_path / "check", run, words),
+                                        epoch="e", purpose="p", out_parent=tmp_path / "b",
+                                        input_counts=[every, extra])["bundle_dir"])
+    cited = {int(p["receiver_channel_id"]): p["fine_calibration"]["provenance"]["source_product_sha256"][2:]
+             for p in json.loads((bundle / "pilot_profiles.json").read_text())["profiles"]}
+    assert cited[2531] == [_sha(every), _sha(extra)]
+    assert all(cited[c] == [_sha(every)] for c in PILOTS if c != 2531)
 
 
 # ---- the two commands through cli.main, as an operator runs them
@@ -294,11 +348,15 @@ def test_cli_pathfinder_words_writes_the_words_of_the_record(tmp_path, exported,
     assert out[0] == f"control quantile q = {q:.3f} over 298 night control frames"
     assert {int(c): w for c, w in json.loads(out[-1]).items()} == expected
 
-    # two runs are pooled under their labels
-    _cli("pathfinder-words", "--run", f"r1={run}", "--run", f"r2={run}", "--exported", exported,
+    # two runs are pooled under their labels; one run under two labels would count each frame twice
+    second, _ = _record(tmp_path / "second", shift_s=86400)
+    _cli("pathfinder-words", "--run", f"r1={run}", "--run", f"r2={second}", "--exported", exported,
          "--output", tmp_path / "pooled.json")
     pooled = json.loads((tmp_path / "pooled.json").read_text())
     assert list(pooled["per_run_rule"]) == ["r1", "r2"] and pooled["control_night_frames"] == 2 * 298
+    with pytest.raises(SystemExit, match="frames at one time in two runs"):
+        _cli("pathfinder-words", "--run", f"r1={run}", "--run", f"r2={run}", "--exported", exported,
+             "--output", tmp_path / "twice.json")
 
     with pytest.raises(SystemExit, match="must be LABEL=DIR"):
         _cli("pathfinder-words", "--run", run, "--exported", exported, "--output", tmp_path / "w.json")

@@ -14,7 +14,8 @@ channel with no dtv_stat rows is reported with an error, as is any channel with 
 and the exit status is then 1 with a FAIL: line. When no channel has a window, nothing was compared: FAIL: and
 exit status 2. A --vis-dir without vis_*.h5 files is refused (exit status 1).
 With --words, the channels of a pathfinder-words record are decided at its words instead, and their rows of
-check.json name the record (words_sha256). That check.json is the --report of pilot-proxy bind-pathfinder-words.
+check.json name the record (words_sha256) and the SHA-256 of every dtv_stat file read (dtv_stat_sha256). That
+check.json is the --report of pilot-proxy bind-pathfinder-words, which needs those to be the record's files.
 Reads per-window or combined files (combine_pathfinder_dtv_run.py). Needs numpy, h5py, hdf5plugin and pilot-proxy.
 """
 import argparse
@@ -197,11 +198,14 @@ def main():
     if args.output_dir:
         os.makedirs(args.output_dir, exist_ok=True)
 
+    stat_digests = sorted(hashlib.sha256(open(path, "rb").read()).hexdigest()
+                          for path in product_files(args.dtv_dir, "stat")) if record_words else []
     reports = []
     for channel in args.channels:
         report = check_channel(channel, masks.get(channel, {}), supports.get(channel, {}))
         if channel in record_words:
             report["words_sha256"] = digest
+            report["dtv_stat_sha256"] = stat_digests
         if channel in words:
             report["windows_without_dtv_stat"] = without_stat[channel]
             if not stats.get(channel):

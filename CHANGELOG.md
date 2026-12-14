@@ -5,6 +5,11 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- `analysis.replay_reference` reports `rows_without_statistic`, the count of all-ones pilot rows, in
+  `reference.json` and its output. It keeps deciding such a row as any other: the file-fed replay's
+  `DtvRelaySender` reads the same row and decides it so (kept at a word above 2^16), and the reference must match
+  the replay. Its gate bytes are unchanged.
+
 - `analysis.mask_onoff` takes a pilot row of all ones (no statistic, `records.missing`) as a frame without a row, as
   `analysis.gate_check` does: a mask-on bin whose pairs need it is uncovered, and each channel reports
   `missing_frames`. It decided such a row at the word (kept above 65536), so a skipped pair it held failed Row 4.

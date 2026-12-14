@@ -13,7 +13,10 @@ runs pilot_proxy.relay.receiver on a simulated clock: frame i is written at i T_
 unless the case drops or delays them. The receiver's queue has the depth C of the replay's correlation buffer
 (--depth; default 4 on CHIME and 24 on the Pathfinder), which decides the frames a lost or late packet costs.
 The gate byte of a bin is the local byte, cleared when the receiver rejects the bin (DtvRelayReceiver::emit). A
-frame with no recorded pair for a pilot gets no packet, and its own receiver masks it (gap). With
+frame with no recorded pair for a pilot gets no packet, and its own receiver masks it (gap). A recorded row of all
+ones (no statistic, records.missing) is decided as any other row, as DtvRelaySender decides the row the replay
+reads from the same file (kept at a word above 2^16, flagged below); reference.json counts such rows per pilot
+(rows_without_statistic). With
 --sister-freq-ids (relay_sister_freq_ids), only those bins wait for the relay, and every other bin keeps its
 local byte.
 
@@ -184,6 +187,7 @@ def run(instrument: int, bundle: dict, stat_paths, layout: dict[str, list[int]],
                    layout=layout, frames=int(seqs.size), first_seq=first, bin_frames=bin_frames,
                    bins=int(seqs.size // bin_frames), state="on", mask_control=mask_control, depth=depth,
                    sister_freq_ids=sister_freq_ids,
+                   rows_without_statistic={str(k): int(rec.missing(pairs[k][1]).sum()) for k in pilots if k in pairs},
                    dropped_packet_seqs=[int(seqs[i]) for i in sorted(dropped)],
                    delayed_packet_seqs=[int(seqs[i]) for i in sorted(delayed)], pipelines={})
     for name, freqs in layout.items():
@@ -309,6 +313,7 @@ def main(argv=None) -> int:
                 a.frames, a.sister_freq_ids, a.depth)
         for name, x in s["pipelines"].items():
             print(f"{s['case']} {name}: codes {x['codes']}; DTV-skipped pairs {x['dtv_pairs']}")
+        print(f"pilot rows without a statistic (decided as Kotekan decides them): {s['rows_without_statistic']}")
     if a.n2:
         c = check_n2(inst, a.out, a.n2)
         print(f"N2 check: {c['compared']} of {c['reference_bins']} reference bins compared, {len(c['failed'])} "

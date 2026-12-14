@@ -597,6 +597,25 @@ def test_replay_pilot_node_takes_its_own_decision_not_the_gate_byte(tmp_path):
     assert set(s["pipelines"]["pilots"]["codes"]) == {"kept", "dtv", "no-decision"}
 
 
+@pytest.mark.parametrize("word, decision", [(syn.WORD, msg.KEEP), (64000, msg.FLAG)])
+def test_replay_decides_a_row_without_a_statistic_as_kotekan_s_sender_does(tmp_path, word, decision):
+    """A row of all ones is read by the replay's DtvRelaySender from the same file and decided like any row
+    (DtvRelayMessages decide): kept at a word above 2^16, flagged below. The reference does the same, and counts
+    such rows per pilot."""
+    assert msg.decide((2**64 - 1, 2**64 - 1), word) == decision
+    n = 200
+    seq = SEQ0 + N_PF * np.arange(n)
+    stat = np.stack([syn.pairs(n, 4), syn.pairs(n, 5), syn.pairs(n, 6)], axis=1)
+    stat[:7, 0] = stat[50, 1] = np.uint64(2**64 - 1)
+    syn.write_pairs(tmp_path / "stat.npz", seq, [2531, 2869, 3115], stat)
+    bundle = syn.bundle({18: 2531, 29: 2869, 36: 3115}, word=word)
+    s = replay_reference.run(PF, bundle, [str(tmp_path / "stat.npz")], {"pilots": [2531, 2869, 3115]}, "clean", 20,
+                             tmp_path / "ref")
+    assert s["rows_without_statistic"] == {"2531": 7, "2869": 1, "3115": 0}
+    gate = np.load(tmp_path / "ref" / "pilots.npz")["gate"]
+    assert gate[:7, 0].tolist() == [decision == msg.KEEP] * 7 and gate[50, 1] == (decision == msg.KEEP)
+
+
 def test_replay_net_outage_masks_the_sisters_and_not_the_pilot_node(tmp_path):
     """No packet of frames 20 s to 22 s reaches a receiver: the sisters mask them, but for the last one, which the
     next packet repeats; the pilot node's own bins keep their local decision through its local feed."""

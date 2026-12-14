@@ -5,6 +5,10 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- Documentation: `cuda/pilotproxy_detector.h` allows a split at a ring-buffer wrap only for the row sums and the
+  fine powers (split between streams), and says to stage the frame for `PilotProxy_Compute_FineStatV3_U64` and the
+  fused entries; `PilotProxy_SetStream` is to be called before the first compute call. No code changes.
+
 - `tools/build_fixed_word_inputs.py` refuses a record with a channel twice, a channel id that is not a plain integer
   or a duplicate JSON key (each collapsed to one row), inputs joined by channel that hold different DTV channels,
   and a record that cites another input (`sources`, `input_sha256`, `provenance.sha256`) at a SHA-256 other than

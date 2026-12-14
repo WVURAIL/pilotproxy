@@ -3,6 +3,7 @@
 #include "pilotproxy_decision.h"
 
 #include <cassert>
+#include <climits>
 #include <cmath>
 #include <cstddef>
 #include <vector>
@@ -109,6 +110,17 @@ void assert_null_arguments_are_harmless()
         }
     }
     pilotproxy_ref_fine_powers_u64(nullptr, SINGLE_STREAM, nullptr);
+}
+
+// A frame of more than INT_MAX samples would overflow the int sample index:
+// nothing is read or written.
+void assert_oversized_frame_is_refused()
+{
+    InputType x[PILOTPROXY_DETECTOR_WINDOW_SAMPLES] = {};
+    InputType w[PILOTPROXY_NUM_WEIGHT_TERMS * PILOTPROXY_DETECTOR_WINDOW_SAMPLES] = {};
+    int out[2] = {7, 7};
+    pilotproxy_ref_row_sums_i32(x, w, INT_MAX / PILOTPROXY_DETECTOR_WINDOW_SAMPLES + 1, out);
+    assert(out[0] == 7 && out[1] == 7);
 }
 
 }  // namespace
@@ -318,6 +330,7 @@ int main()
     assert_impulse_fine_powers(0);  // real unit impulse
     assert_impulse_fine_powers(1);  // imaginary unit impulse
     assert_null_arguments_are_harmless();
+    assert_oversized_frame_is_refused();
 
     return 0;
 }

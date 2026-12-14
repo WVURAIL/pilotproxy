@@ -5,6 +5,11 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- `PilotProxy_Create` and `PilotProxy_Create_Batch` refuse a frame of more than `INT_MAX` samples
+  (`detector_rows_per_block` x window samples), and the CPU reference `pilotproxy_ref_row_sums_i32` leaves its
+  output untouched for one. The kernels index a frame's samples with `int`, which went negative at 2 GiB. The
+  current frame is 32 MiB; no valid output changes.
+
 - `PilotProxyKernel.create_handle` and `create_batch_handle` return a handle that keeps its device input buffer
   until it is closed (a temporary array lost its last reference before the context was entered), is entered once,
   and is destroyed exactly once: `close()` is idempotent and a closed handle refuses to be entered.

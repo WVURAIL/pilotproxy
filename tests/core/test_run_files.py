@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import h5py
 import numpy as np
 import pytest
@@ -72,7 +74,7 @@ def test_combine_refuses_a_window_of_another_shape(tmp_path):
     with h5py.File(acq / "dtv_fine_powers.00000001.h5", "w") as handle:
         handle["dtv_fine_powers"] = np.zeros((2, 2, 3, 256), np.uint64)
         handle["dtv_fine_powers"].attrs.update(coarse_freq=np.array([2715, 3115], np.int32), fpga_seq_num=1,
-                                               fpga_seq_time_nsec=20)
+                                               fpga_seq_time_nsec=20, seq_length_nsec=5120)
     with pytest.raises(ValueError, match="shape"):
         combine(acq, tmp_path / "out", "fine_powers")
 
@@ -231,3 +233,63 @@ def test_untimed_windows_after_a_restart_keep_recording_order(tmp_path):
     files = ordered_run_files([path])
     assert [p for _, _, p in files] == [f"{path}#{i}" for i in range(4)]
     assert [t is None for t, _, _ in files] == [False, False, True, True]
+
+
+def test_combine_keeps_two_layouts_of_one_channel_apart(tmp_path):
+    # [2531, -1] and [-1, 2531] both name the half 2531; one file replaced the other and verification passed
+    acq = tmp_path / "acq_1"
+    acq.mkdir()
+    for index, coarse in enumerate([[2531, -1], [-1, 2531], [2531, -1]]):
+        write_window(acq / f"dtv_fine_powers.{index:08d}.h5", coarse, 100 * (index + 1), index * 10**9, index + 1)
+    files = [r for r in combine(acq, tmp_path / "out", "fine_powers") if "file" in r]
+    assert sorted(Path(r["file"]).name for r in files) == ["dtv_fine_powers.2531.part0.combined.h5",
+                                                           "dtv_fine_powers.2531.part1.combined.h5"]
+    seqs = sorted(int(a["fpga_seq_num"]) for r in files for a, _ in iter_windows(r["file"]))
+    assert seqs == [100, 200, 300]
+
+
+def test_combine_keeps_two_cadences_apart(tmp_path):
+    # a combined file holds one time_downsampling_fpga: windows of another cadence were read at the first one's
+    acq = tmp_path / "acq_1"
+    acq.mkdir()
+    for index, cadence in enumerate([8192, 8192, 4096]):
+        path = write_window(acq / f"dtv_fine_powers.{index:08d}.h5", [2531, -1], 32768 * index, index * 10**9, 1)
+        with h5py.File(acq / f"dtv_fine_powers.{index:08d}.h5", "a") as handle:
+            handle["dtv_fine_powers"].attrs["time_downsampling_fpga"] = cadence
+    files = [r for r in combine(acq, tmp_path / "out", "fine_powers") if "file" in r]
+    assert sorted(r["windows"] for r in files) == [1, 2]
+    for r in files:
+        for spec in windows(r["file"]):
+            source = acq / f"dtv_fine_powers.{read_attrs(spec)['fpga_seq_num'] // 32768:08d}.h5"
+            assert read_attrs(spec)["time_downsampling_fpga"] == read_attrs(source)["time_downsampling_fpga"]
+
+
+def test_combine_reopens_every_file_after_the_last_write(tmp_path, monkeypatch):
+    acq = tmp_path / "acq_1"
+    acq.mkdir()
+    write_window(acq / "dtv_fine_powers.00000000.h5", [2715, 3115], 0, 10, 1)
+    write_window(acq / "dtv_fine_powers.00000001.h5", [2869, -1], 0, 10, 2)
+    rename, targets = Path.rename, []
+
+    def overwrite(self, target):   # the second file lands on the first one's name, as two layouts did
+        targets.append(target)
+        return rename(self, targets[0])
+
+    monkeypatch.setattr(Path, "rename", overwrite)
+    with pytest.raises(ValueError, match="read back"):
+        combine(acq, tmp_path / "out", "fine_powers")
+
+
+def test_combine_tool_refuses_two_acquisitions_of_one_name(tmp_path):
+    import subprocess
+    import sys
+
+    tool = Path(__file__).resolve().parents[2] / "tools" / "combine_pathfinder_dtv_run.py"
+    for parent in ("a", "b"):
+        (tmp_path / parent / "acq_1").mkdir(parents=True)
+        write_window(tmp_path / parent / "acq_1" / "dtv_fine_powers.00000000.h5", [2715, 3115], 0, 10**9, 1)
+    done = subprocess.run([sys.executable, str(tool), "--acq", str(tmp_path / "*" / "acq_1"), "--out",
+                           str(tmp_path / "out"), "--products", "fine_powers", "--settle-minutes", "0"],
+                          capture_output=True, text=True)
+    assert done.returncode == 1 and "Nothing was combined" in done.stderr
+    assert not (tmp_path / "out").exists()

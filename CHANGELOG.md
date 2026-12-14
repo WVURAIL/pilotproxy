@@ -21,6 +21,13 @@ All notable changes to PilotProxy are recorded here. The project follows
   decided from its `dtv_stat` rows and checked for the absence of masking (excised ignores the detector in both
   states); with it, as a pilot. `compare.json` records each frequency's `masking_expected`.
 
+- `run_files.combine` groups windows by their attributes as well as their bound channels, and writes groups that
+  would share a name (`[2531, -1]` and `[-1, 2531]`, or one layout at two cadences) to `<half>.part<n>`. One file
+  replaced the other, and a combined file held the first window's `time_downsampling_fpga` for all. With verify,
+  every file is reopened after the last write and each window's counter, time, source, attributes and rows are
+  compared with its source, every source in exactly one file. `tools/combine_pathfinder_dtv_run.py` refuses two
+  acquisitions of one name, which shared their `--out` directory.
+
 - `tools/pathfinder_preflight.py` prints the relay receivers' timing options (`spare_frames`, `timeout_frames`,
   `link_down_frames`, `ahead_frames`, `alarm_s`, set by the Kotekan template variable `dtv_relay_timing`), or
   `timing default`.

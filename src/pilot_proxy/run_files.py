@@ -299,10 +299,13 @@ def combine(acq_dir: str | Path, out_dir: str | Path, product: str, verify: bool
 
     Windows are ordered by fpga_seq_time_nsec, or fpga_seq_num where no time is recorded, and keep their
     attributes as datasets. Halves are grouped by their bound channels, since kotekan#1930 labels an unused row -2
-    where earlier builds wrote -1. A half with no bound channel (no coarse_freq, or only negative labels) is left
+    where earlier builds wrote -1, and by their other attributes (cadence, scalings), which a combined file holds
+    once. Groups that would share a file name (two layouts of one channel, or one layout at two cadences) are
+    written to <half>.part<n>. A half with no bound channel (no coarse_freq, or only negative labels) is left
     out, as it holds no rows. A several-frame file (kotekan#1925) needs no combining and is left out. With verify,
-    every window is read back and compared with its source. Returns one summary per file written, and a count of
-    each kind left out.
+    every file is reopened after the last one is written, and its windows (counter, time, source, attributes and
+    rows) must be those of its sources, each source in exactly one file. Returns one summary per file written, and
+    a count of each kind left out.
     """
     h5py = _h5py()
     acq_dir, out_dir = Path(acq_dir), Path(out_dir)
@@ -320,15 +323,22 @@ def combine(acq_dir: str | Path, out_dir: str | Path, product: str, verify: bool
             continue
         seq = int(attrs.get("fpga_seq_num", -1))
         time_ns = int(attrs.get("fpga_seq_time_nsec", -1))
-        groups[coarse].append((time_ns, seq, path))
+        groups[coarse, _static_key(attrs)].append((time_ns, seq, path))
     out_dir.mkdir(parents=True, exist_ok=True)
-    written = []
-    for coarse, members in sorted(groups.items()):
+    names = [_half(list(coarse)) for coarse, _ in sorted(groups)]
+    shared = {name for name in names if names.count(name) > 1}
+    part: dict[str, int] = defaultdict(int)
+    written, expected = [], {}
+    for (coarse, _), members in sorted(groups.items()):
         timed = all(t >= 0 for t, _, _ in members)
         members.sort(key=lambda m: (m[0], m[2].name) if timed else (m[1], m[2].name))
-        target = out_dir / f"dtv_{product}.{_half(list(coarse))}{COMBINED}"
+        name = _half(list(coarse))
+        if name in shared:
+            part[name] += 1
+            name = f"{name}.part{part[name] - 1}"
+        target = out_dir / f"dtv_{product}.{name}{COMBINED}"
         tmp = target.with_suffix(".tmp")
-        digest = hashlib.sha256()
+        digest, window_digests = hashlib.sha256(), []
         with _open(members[0][2]) as first:
             data0 = first[_product(first)]
             shape, dtype, static = data0.shape, data0.dtype, {k: v for k, v in data0.attrs.items() if k not in WINDOW_ATTRS}
@@ -349,21 +359,44 @@ def combine(acq_dir: str | Path, out_dir: str | Path, product: str, verify: bool
                     raise ValueError(f"{path}: shape {block.shape} {block.dtype}, expected {shape} {dtype}")
                 data[i] = block
                 digest.update(np.ascontiguousarray(block).tobytes())
-        if verify:
-            check = hashlib.sha256()
-            with h5py.File(tmp, "r") as out:
-                for i in range(len(members)):
-                    check.update(np.ascontiguousarray(out[f"dtv_{product}"][i]).tobytes())
-            if check.hexdigest() != digest.hexdigest():
-                raise ValueError(f"{tmp}: windows read back differ from their sources")
+                window_digests.append(hashlib.sha256(np.ascontiguousarray(block).tobytes()).hexdigest())
         tmp.rename(target)
+        expected[target] = ([(t, s, p.name, d) for (t, s, p), d in zip(members, window_digests)], static)
         written.append(dict(file=str(target), product=product, coarse_freq=list(coarse)[:8], windows=len(members),
                             data_sha256=digest.hexdigest(), verified=verify))
+    if verify:
+        _verify_combined(product, expected, [m[2].name for group in groups.values() for m in group])
     if skipped:
         written.append(dict(product=product, skipped_without_coarse_freq=skipped))
     if several:
         written.append(dict(product=product, skipped_several_frame_files=several))
     return written
+
+
+def _static_key(attrs: dict[str, Any]) -> tuple[tuple[str, str], ...]:
+    """The attributes a combined file holds once: all but the per-window counter, time and channel labels."""
+    return tuple(sorted((k, repr(np.asarray(v).tolist())) for k, v in attrs.items()
+                        if k not in WINDOW_ATTRS and k != "coarse_freq"))
+
+
+def _verify_combined(product: str, expected: dict[Path, tuple[list, dict]], sources: list[str]) -> None:
+    """Reopen every combined file after the last write and compare each window with its source."""
+    seen = []
+    for target, (members, static) in expected.items():
+        with _h5py().File(target, "r") as out:
+            data = out[f"dtv_{product}"]
+            got = list(zip(out["fpga_seq_time_nsec"][()].tolist(), out["fpga_seq_num"][()].tolist(),
+                           [n.decode() if isinstance(n, bytes) else str(n) for n in out["source"][()]]))
+            if got != [(t, s, n) for t, s, n, _ in members] or data.shape[0] != len(members):
+                raise ValueError(f"{target}: windows read back are not those of its sources")
+            if _static_key(dict(data.attrs)) != _static_key(static):
+                raise ValueError(f"{target}: attributes read back differ from its sources'")
+            for i, (_, _, name, want) in enumerate(members):
+                if hashlib.sha256(np.ascontiguousarray(data[i]).tobytes()).hexdigest() != want:
+                    raise ValueError(f"{target}: window {i} ({name}) read back differs from its source")
+            seen += [n for _, _, n in got]
+    if sorted(seen) != sorted(sources):
+        raise ValueError(f"the combined {product} files hold {len(seen)} windows of {len(sources)} sources")
 
 
 def expand_paths(paths: Sequence[str]) -> list[str]:

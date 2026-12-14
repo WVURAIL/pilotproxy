@@ -5,6 +5,11 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- `fixed_word.second_test_shelf` takes the rationalised roots, `b^2 / (sqrt(1 + b^2) + 1)` and
+  `b^2 / (g + sqrt(g^2 + k b^2))`, at a bias at the limit under 0.01: at `b = 1e-8` the direct forms cancelled to a
+  shelf of zero. Every stored bias is above 0.01 (the smallest is 0.036), so the stored words and tables are
+  unchanged.
+
 - `analysis.gate_check` counts a dtv_stat row of all ones (no statistic) as a missing frame: per pilot, `frames`
   and `flagged_frames` count the rows with a statistic and the new `missing_frames` the rows without one, and a
   mask-on bin whose pairs need such a row is uncovered. It counted them as kept frames, so `1 - flagged_frames /

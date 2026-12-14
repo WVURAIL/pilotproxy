@@ -109,6 +109,9 @@ WORST_SCALLOP = (math.sin(math.pi / 4) / (math.pi / 4)) ** 2
 # policy values, see the module docstring
 BUDGET_YEARS = 5.0
 WIDTH_FACTOR = 1.15
+# below this bias at the limit the second-test shelf takes the rationalised roots, which do not cancel; above it the
+# direct forms, whose rounding error is then under 1e-11 relative and which set the stored words
+SMALL_BIAS = 0.01
 # shelf grid of the bound, in widened sigmas of the ratio at x_tol: step, reach above and below x_tol, and the
 # stride of the candidate reference shelves
 GRID_SIGMA = 0.01
@@ -192,7 +195,10 @@ def second_test_shelf(*, test: str, power_scale: float, power_limit: float, bias
               growth_per_power=growth_per_power, noise_fraction=noise_fraction)
     if noise_fraction > 1:
         raise ValueError("the noise fraction is at most 1")
-    allowance = math.sqrt(1.0 + bias_at_limit**2) - 1.0
+    small = bias_at_limit < SMALL_BIAS
+    b2 = bias_at_limit**2
+    # sqrt(1 + b^2) - 1; at a small b the direct form cancels to zero
+    allowance = b2 / (math.sqrt(1.0 + b2) + 1.0) if small else math.sqrt(1.0 + b2) - 1.0
     growth = growth_per_power * noise_fraction
     if test == "noise":
         return math.sqrt(allowance / (growth * power_scale))
@@ -202,7 +208,8 @@ def second_test_shelf(*, test: str, power_scale: float, power_limit: float, bias
         raise ValueError("the remainder test needs a steady fraction in [0, 1]")
     # (1 + growth p)^2 + (b steady p / limit)^2 = 1 + b^2 in the power p = power_scale x^2
     k = growth**2 + (bias_at_limit * steady_fraction / power_limit) ** 2
-    power = (-growth + math.sqrt(growth**2 + k * bias_at_limit**2)) / k
+    root = math.sqrt(growth**2 + k * b2)
+    power = b2 / (growth + root) if small else (-growth + root) / k
     return math.sqrt(power / power_scale)
 
 

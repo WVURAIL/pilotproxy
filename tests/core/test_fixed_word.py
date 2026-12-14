@@ -546,3 +546,28 @@ def test_simulated_frames_at_the_tolerated_shelf_are_kept_less_than_the_bound_al
     # the bound allows 1/B = 0.1 at the tolerated shelf; noise-only frames are mostly kept
     assert kept["shelf"] / frames <= 1 / BUDGET_YEARS
     assert kept["noise"] / frames > 0.5
+
+
+def _decimal_shelf(test, *, power_scale, power_limit, bias_at_limit, growth_per_power, noise_fraction,
+                   steady_fraction=None):
+    """second_test_shelf at 60 digits, in the direct forms."""
+    from decimal import Decimal, localcontext
+    with localcontext() as ctx:
+        ctx.prec = 60
+        b, g = Decimal(bias_at_limit), Decimal(growth_per_power) * Decimal(noise_fraction)
+        if test == "noise":
+            return float(((((1 + b * b).sqrt() - 1) / (g * Decimal(power_scale)))).sqrt())
+        k = g * g + (b * Decimal(steady_fraction) / Decimal(power_limit)) ** 2
+        return float((((-g + (g * g + k * b * b).sqrt()) / k) / Decimal(power_scale)).sqrt())
+
+
+@pytest.mark.parametrize("bias", [1e-8, 1e-5, 0.009, 0.011, 0.036, 0.797])
+@pytest.mark.parametrize("test", ["noise", "remainder"])
+def test_second_test_shelf_has_no_cancellation_at_a_small_bias(test, bias):
+    # PP-46: at b = 1e-8 the direct form sqrt(1 + b^2) - 1 rounded to zero, and so did the shelf
+    given = dict(power_scale=SCALE_32, power_limit=LIMIT_32, bias_at_limit=bias, growth_per_power=1.0e8,
+                 noise_fraction=1 / 365, **({"steady_fraction": 1 - 1 / 365} if test == "remainder" else {}))
+    shelf = second_test_shelf(test=test, **given)
+    assert shelf > 0
+    assert shelf == pytest.approx(_decimal_shelf(test, **given), rel=1e-11)
+

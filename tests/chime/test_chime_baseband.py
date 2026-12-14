@@ -87,3 +87,11 @@ def test_archive_of_another_input_count_is_refused(tmp_path):
         handle.attrs.update(event_id=7, freq_id=614, time0_fpga_count=np.uint64(5000))
     with pytest.raises(ValueError, match=r"\(32, 256\), not uint8 \[time, 2048 inputs\]"):
         baseband.read_archive(path)
+
+
+def test_raw_file_with_slots_outside_its_declared_window_is_refused(tmp_path):
+    # the slots span 4 samples, within the 40 of the window, but at 200 where the window is 100 to 140
+    path = tmp_path / "baseband_7_614.data"
+    path.write_bytes(_slot(7, 614, 200, 4, np.zeros((4, E), np.uint8), 4))
+    with pytest.raises(ValueError, match="outside the event window 100 to 140"):
+        baseband.read_raw(path, num_elements=E, slot_samples=4)

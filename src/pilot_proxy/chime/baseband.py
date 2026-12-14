@@ -100,6 +100,10 @@ def read_raw(path: str | Path, num_elements: int = NUM_ELEMENTS, slot_samples: i
     if stop - start > window:
         raise ValueError(f"{path}: the slots span {stop - start} samples, more than the event window of {window}; "
                          f"{hint}")
+    # basebandReadout writes only samples inside [event_start_seq, event_end_seq)
+    if start < int(meta["event_start_seq"][0]) or stop > int(meta["event_end_seq"][0]):
+        raise ValueError(f"{path}: the slots hold samples {start} to {stop}, outside the event window "
+                         f"{int(meta['event_start_seq'][0])} to {int(meta['event_end_seq'][0])}")
     samples = np.zeros((stop - start, num_elements), np.uint8)
     present = np.zeros(stop - start, bool)
     for slot, seq, count in zip(slots["data"], meta["frame_fpga_seq"], valid):
@@ -171,7 +175,9 @@ def capture_files(paths: Iterable[str | Path], freq_ids: Iterable[int] | None = 
 def prefer_raw(paths: Iterable[str | Path]) -> tuple[list[Path], dict[Path, list[Path]]]:
     """Return paths without the archives of a capture that is also there as a raw file, and {raw file: archives}.
 
-    A raw file holds every sample its archive holds, so the capture is read once, from the raw file.
+    A raw file holds every sample its archive holds, so the capture is read once, from the raw file. A raw file
+    still being written, or cut short, can hold fewer: chime_baseband_detect.py then reads the archives too and
+    keeps the copy with more samples present.
     """
     paths = [Path(p) for p in paths]
     raw = {}

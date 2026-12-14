@@ -5,6 +5,11 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- `chime.baseband.read_raw` refuses a raw file whose slots hold samples outside its declared event window
+  (basebandReadout writes only inside it); a window and slots that did not overlap passed. When a raw file is read
+  with problems (cut short or still being written), `tools/chime_baseband_detect.py` also reads its archives and
+  keeps the copy with more samples present, and says so; a short raw file hid a complete archive.
+
 - `chime.raw_files.read_channel` refuses a frame that holds the requested freq_id in more than one column (it took
   the first), and the HDF5 reader reads a frame once the data row and every metadata field it uses hold it; a field
   extended before another gave arrays of unequal length.

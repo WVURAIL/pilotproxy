@@ -374,3 +374,18 @@ def test_the_capture_report_reads_the_tool_output(tmp_path, tool_run):
     assert channels[29]["run"]["paired"] == dict(pairs=0, kept_pairs=0, kappa_pair=None, pair_cost_years=None,
                                                  within_budget=None, unpaired_frames=2)
     assert channels[14]["run"]["frames"] == 0
+
+
+def test_a_raw_file_cut_short_gives_way_to_its_archive(tmp_path, voltages):
+    samples = captured(voltages, 614)[:2 * BLOCK]
+    raw = write_raw(tmp_path / "c", 41, 614, START, samples)
+    archive = write_archive(tmp_path / "c", 41, 614, START, samples)
+    slot = METADATA.itemsize + 512 * E
+    raw.write_bytes(raw.read_bytes()[:20 * slot + 100])      # 20 of 64 slots and part of the next
+    code, report, output = run_tool(tmp_path, "--captures", str(tmp_path / "c"), "--freq-ids", "614")
+    assert code == 0, output
+    assert report["summary"]["blocks_evaluated"] == 1
+    [capture] = report["captures"]
+    assert capture["file"] == str(archive)
+    assert capture["problems"][-1] == (f"{raw} holds {20 * 512} samples, fewer than its archive {archive} "
+                                       f"({2 * BLOCK}): the archive was read")

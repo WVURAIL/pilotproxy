@@ -41,6 +41,7 @@ test = [
   "hdf5plugin",
   "matplotlib",
   "pyyaml",
+  "msgpack",
   "pytest>=8",
   "ruff>=0.9",
 ]
@@ -59,6 +60,14 @@ chime = [
 n2 = [
   "h5py",
   "hdf5plugin",
+]
+# pilot_proxy.analysis: N2 and dtv_stat files, CHIME's raw vis files (msgpack) and figures.
+# pilot_proxy.relay needs only the standard library.
+analysis = [
+  "h5py",
+  "hdf5plugin",
+  "msgpack",
+  "matplotlib",
 ]
 
 [project.scripts]

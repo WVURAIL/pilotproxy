@@ -33,6 +33,9 @@ Run each command with --help. Store new outputs separately from existing data.
   report_fine_null_validation.py (independent H0 outcomes), report_fine_sensitivity.py (frozen H1 cohorts),
   audit_fine_native_coordinates.py (inverted native coordinates against a frozen plan),
   framing_audit.py (baseband framing of the weight ROM).
+- DTV mask relay: relay_latency/ (one-way latency of the relay packet on one host, in C and in Python;
+  `python tools/relay_latency/latency.py OUT_DIR`). The relay and the run analysis are `pilot_proxy.relay` and
+  `pilot_proxy.analysis` (README.md).
 - Fixed-point FFT: emit_fxfft_tables.py (twiddles as C literals), generate_fxfft_goldens.py (golden vectors),
   fxfft_report.py (quantization error against float64).
 - Repository and examples: generate_doc_specs.py (TeX macros for the formal documents), make_code_only_cut.py (the

@@ -8,8 +8,8 @@
 # off, ...), and after the last block the mask and recording go off. Each mask switch carries
 # valid_at_time_ns LEAD seconds ahead, so every X-engine switches at the same frame. The Pathfinder
 # visibilities record frac_dtv_mask_enabled; CHIME's archived N2 does not, so each accepted switch is
-# also appended to SCHEDULE, a CSV of valid_at_time_ns,enabled,posted_time_ns that dtv-relay's
-# analysis tools (--schedule) read to label each N2 sample. A SCHEDULE that cannot be written stops
+# also appended to SCHEDULE, a CSV of valid_at_time_ns,enabled,posted_time_ns that the
+# pilot_proxy.analysis tools (--schedule) read to label each N2 sample. A SCHEDULE that cannot be written stops
 # the script before any switch (exit 2); one that fails later stops the blocks, switches the mask and
 # recording off and exits 1. Piped through tee, the script's status is ${PIPESTATUS[0]}, not $?.
 #

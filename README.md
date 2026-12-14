@@ -22,6 +22,8 @@ the rank-based detection score, and the conditional forecast quantities.
 | Install, build CUDA, or run a synthetic bench | [Installation and usage](docs/USAGE.md) |
 | Set the words and run the detector on a telescope | [Fixed words](docs/FIXED_WORD.md), [running the detector](docs/RUNNING_THE_DETECTOR.md), [user guide](docs/pdf/PilotProxy_UG001_User_Guide.pdf) |
 | Commission the kotekan integration | [Operator handoff](docs/OPERATOR_HANDOFF.md) |
+| Relay a pilot's decision to its sister bins | [DTV mask relay](#dtv-mask-relay), [relay design](docs/RELAY_DESIGN.md), [integration guide](docs/RELAY_INTEGRATION_GUIDE.md) |
+| Check a relay or mask run | [Run analysis](#run-analysis) |
 | Read the detector's design and its decisions | [Design document](docs/pdf/PilotProxy_DD001_Design_Document.pdf), [design decisions](docs/DESIGN_DECISIONS.md) |
 | Find an analysis or development utility | [Tools catalog](tools/README.md) |
 
@@ -71,6 +73,7 @@ of earlier cores are mapped in
 |---|---|
 | `cuda/` | Fixed-point detector, C ABI, CPU reference, native tests |
 | `src/pilot_proxy/` | Supported package, CLI, run-file readers and fixed words |
+| `src/pilot_proxy/relay/`, `src/pilot_proxy/analysis/` | Reference of the DTV mask relay, and the analysis of relay and mask runs |
 | `configs/`, `weights/` | Receiver profiles, layouts and shipped packed weights |
 | `projects/chime_atsc/` | Frequency plan and dated era definitions |
 | `tests/` | Numerical contracts, product integrity, and runtime interface tests |
@@ -83,6 +86,51 @@ The detector package imports no development tool, and the frozen records are
 kept apart from the guides. Generated data, figures and shared libraries are
 written to output and build directories. `make docs` builds the user guide and
 design document into `docs/out`; the committed copies are in `docs/pdf`.
+
+## DTV mask relay
+
+`pilot_proxy.relay` is the reference of the relay that carries one keep bit per
+frame from the pipeline holding a DTV pilot to every pipeline holding bins of
+the same channel, by UDP multicast or a unicast fan-out list. Kotekan's
+`DtvRelaySender` and `DtvRelayReceiver` stages implement it. `messages` holds
+the 32-byte packet, the pilot's decision and the channel roles from the bundle,
+`receiver` the queue and its release rules, and `node` a simulated pipeline. It
+needs only the standard library.
+
+```sh
+python -m pilot_proxy.relay.preflight pilot_profiles.json frequency_lists.json   # before a run
+python -m pilot_proxy.relay.rehearsal --list                                      # multi-process rehearsal
+python tools/relay_latency/latency.py OUT_DIR                                     # one-way packet latency
+```
+
+`preflight` exits 1 when a check fails and 2 when the inputs cannot be read.
+`rehearsal` exits 1 when a run is incomplete, and then writes
+`summary.incomplete.json` in place of `summary.json`. The multicast tests skip
+without loopback multicast. No packet is authenticated: the relay assumes a
+closed X-engine network. The [design](docs/RELAY_DESIGN.md) gives the build plan
+and parameters, and the [integration guide](docs/RELAY_INTEGRATION_GUIDE.md) the
+contract.
+
+## Run analysis
+
+`pilot_proxy.analysis` checks a relay or mask run from its records: `gate_check`
+(the N2 tick counts against the gate), `shadow` (the receivers' records against
+the pilots' decisions), `replay_reference` (the run replayed through the
+reference receiver) and `mask_onoff` (mask on against mask off). `records`
+documents and reads the inputs: dtv_stat files (through `pilot_proxy.run_files`)
+or `.npz`, N2 files (hdf5N2Write, and CHIME's archive and raw vis files), the
+receiver records of `DtvRelayReceiver`, the mask schedule and metrics. The
+tools need the `analysis` extra.
+
+```sh
+python -m pilot_proxy.analysis.gate_check --help
+```
+
+A tool exits 0 only when every check was made and passed, 1 when a check fails,
+and 2 when a check had nothing to compare (`NOT RUN`); `shadow` and
+`replay_reference --n2` also report an incomplete comparison as `NOT RUN`. A
+check the file format cannot give (CHIME's files keep no DTV counts) is
+reported `SKIP` and does not change the status.
 
 ## Scientific and compatibility boundaries
 

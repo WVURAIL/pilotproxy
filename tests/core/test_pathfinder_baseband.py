@@ -180,6 +180,9 @@ def test_blocks_outside_the_record_are_not_compared(tmp_path, voltages, clean_pa
     status = {(b["event_id"], b["fpga_seq_num"]): b["status"] for b in report["blocks"]}
     assert status == {(8, block_seq(6)): "matched", (8, block_seq(7)): "not_evaluated_live",
                       (9, block_seq(-1)): "no_live_row", (9, block_seq(0)): "missing_live_block"}
+    # one block agreed, but three whole blocks were not compared: the agreement is not coverage
+    summary = report["summary"]
+    assert (summary["blocks_mismatched"], summary["whole_blocks"], summary["complete"]) == (0, 4, False)
 
 
 def test_a_block_of_another_input_count_is_refused(tmp_path, voltages, clean_pairs):

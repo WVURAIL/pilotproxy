@@ -5,6 +5,17 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- `PilotProxyKernel.create_handle` and `create_batch_handle` return a handle that keeps its device input buffer
+  until it is closed (a temporary array lost its last reference before the context was entered), is entered once,
+  and is destroyed exactly once: `close()` is idempotent and a closed handle refuses to be entered.
+
+- `pathfinder_baseband.replay` states in its summary the whole blocks (`whole_blocks`) and whether every one was
+  compared (`complete`); `tools/pathfinder_baseband_replay.py` prints "compared N of M whole blocks" and
+  `INCOMPLETE` when some were not. Its exit status still says only whether the compared blocks agreed.
+
+- `tools/sweep_dtv_words.py` writes the words it added to the stepped grid (`grid_extra_words`) and the method of
+  its keep-word quantiles (`keep_word_quantile_method`, numpy "higher"; the Pathfinder word rule uses "linear").
+
 - `bind-pathfinder-words`:
   - refuses a rehearsal with a reviewer: a rehearsal was qualified for masking although its README forbids use;
   - refuses a word that is not the rule's word from the record's control quantile and mu0 (a doubled word,

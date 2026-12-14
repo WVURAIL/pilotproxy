@@ -11,8 +11,9 @@ missing block is not counted. The flagged fraction is one minus the kept fractio
 
 Reads the dtv_stat files of a Pathfinder run (recv files or combine_pathfinder_dtv_run.py files, --dtv-dir) or
 the HDF5 or raw files of the CHIME upgrade (--chime-dir). Writes sweep.csv (every channel, hour and word; hour
-"all" for the whole run), sweep.json (counts, the kept fraction at the bundle's words and at --words, and keep-word
-quantiles) and sweep.png. Hours are UTC hours of day, from the window times recv writes (Pathfinder) or each
+"all" for the whole run), sweep.json (counts, the kept fraction at the bundle's words and at --words, the words added to
+the stepped grid, and keep-word quantiles by numpy's "higher" method, not the linear quantile of the Pathfinder word
+rule) and sweep.png. Hours are UTC hours of day, from the window times recv writes (Pathfinder) or each
 frame's first_packet_recv_time (CHIME). A channel with no frame (a pilot missing from the run) is reported, and
 the exit status is then 1. Needs numpy, h5py, hdf5plugin (except for CHIME raw files) and pilot-proxy.
 """
@@ -134,8 +135,10 @@ def main():
             reports.append(report)
             print(json.dumps(report))
     with open(os.path.join(args.output_dir, "sweep.json"), "w") as out:
+        # the words added to the stepped grid, and the quantile method, which is not the word rule's linear one
         json.dump(dict(source=args.dtv_dir or args.chime_dir, grid=[int(grid[0]), int(grid[-1]), args.word_step],
-                       channels=reports), out, indent=1)
+                       grid_extra_words=sorted({int(w) for w in [*marks.values(), *args.words]}),
+                       keep_word_quantile_method="numpy higher", channels=reports), out, indent=1)
     curves = {c: v for c, v in curves.items() if v}
     if curves:
         try:

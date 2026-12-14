@@ -695,7 +695,12 @@ class PilotProxyKernel:
 
 
 class _KernelHandle:
-    """Context manager for kernel handles."""
+    """Context manager for kernel handles.
+
+    The handle keeps the device input buffer it reads until it is closed, so a temporary array passed to
+    create_handle lives as long as the handle. It is entered once, and closing it is idempotent: the native handle
+    is destroyed exactly once, and a closed handle cannot be entered again.
+    """
 
     def __init__(
         self,
@@ -707,6 +712,9 @@ class _KernelHandle:
     ):
         """Create a kernel handle for the provided device input buffer."""
         self._lib = lib
+        self._input = d_in            # the native handle holds only its pointer
+        self._entered = False
+        self._handle = None
         if batch < 1:
             raise ValueError("batch must be >= 1.")
         if batch > 1:
@@ -724,9 +732,25 @@ class _KernelHandle:
 
     def __enter__(self):
         """Return the underlying handle for use in a context manager."""
+        if self._handle is None:
+            raise RuntimeError("the kernel handle is closed; create another")
+        if self._entered:
+            raise RuntimeError("the kernel handle is already entered")
+        self._entered = True
         return self._handle
 
     def __exit__(self, *args):
         """Destroy the underlying handle when exiting the context."""
-        self._lib.PilotProxy_Destroy(self._handle)
-        _raise_library_error(self._lib, "PilotProxy_Destroy")
+        self.close()
+
+    def close(self) -> None:
+        """Destroy the native handle once and release the input buffer; later calls do nothing."""
+        handle, self._handle = self._handle, None
+        self._entered = False
+        if handle is None:
+            return
+        try:
+            self._lib.PilotProxy_Destroy(handle)
+            _raise_library_error(self._lib, "PilotProxy_Destroy")
+        finally:
+            self._input = None

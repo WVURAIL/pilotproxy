@@ -95,7 +95,9 @@ def test_sweep_tool_on_a_pathfinder_run(tmp_path):
     subprocess.run([sys.executable, str(ROOT / "tools" / "sweep_dtv_words.py"), "--dtv-dir", str(dtv),
                     "--channels", "2531", "3115", "--words", "78644", "--word-min", "65536", "--word-max", "131072",
                     "--word-step", "65536", "--output-dir", str(out)], check=True, capture_output=True)
-    report = {r["channel"]: r for r in json.loads((out / "sweep.json").read_text())["channels"]}
+    sweep = json.loads((out / "sweep.json").read_text())
+    assert sweep["grid_extra_words"] == [78644] and sweep["keep_word_quantile_method"] == "numpy higher"
+    report = {r["channel"]: r for r in sweep["channels"]}
     # 78644 = ceil(1.2 * 2^16): the first three frames of 2531
     assert report[2531]["frames"] == blocks and report[2531]["kept_fraction"] == {"78644": 3 / 8}
     assert report[3115]["frames"] == blocks - 1 and report[3115]["missing_blocks"] == 1

@@ -399,7 +399,11 @@ def replay(dumps: list[Dump], channels: dict[int, Channel], live: dict[int, dict
     for entry in blocks:
         counts[entry["status"]] = counts.get(entry["status"], 0) + 1
     compared = counts.get("matched", 0) + counts.get("mismatched", 0)
-    summary = dict(dumps=len(dumps), blocks_compared=compared, blocks_matched=counts.get("matched", 0),
+    whole = sum(v for k, v in counts.items() if k != "partial")
+    # agreement of the compared blocks and coverage of the whole ones are separate: a whole block without a live
+    # row or mask is not compared, and the summary says so (complete False)
+    summary = dict(dumps=len(dumps), whole_blocks=whole, complete=compared == whole,
+                   blocks_compared=compared, blocks_matched=counts.get("matched", 0),
                    blocks_mismatched=counts.get("mismatched", 0), partial_blocks_dropped=counts.get("partial", 0),
                    blocks_not_compared={k: v for k, v in counts.items() if k not in ("matched", "mismatched",
                                                                                      "partial")})

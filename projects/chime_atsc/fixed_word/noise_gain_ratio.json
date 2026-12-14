@@ -1,0 +1,42 @@
+{
+ "schema": "pilotproxy-noise-gain-ratio-v1",
+ "note": "h_c (1 + eps_min): the model noise gain at the target over that at the references (pilot_passband.json model) times the lowest bin null of the target band over its mean (analytic/inputs/bin_null_model.json); the pilot's excess over the null is delta/(h_c (1 + eps_min))",
+ "provenance": {
+  "records": "dissertation-proposal/data/assembly",
+  "sha256": {
+   "coupling/phase_call.json": "8400fcaafee421b30311882bf56f15dd34942ba25b7188482c024e776b832672",
+   "pilot_passband.json": "a9b19247f0d37ffec4f521bf70dd4f8353b740bd5e74c889a0283ea4ed9b72aa",
+   "model_thresholds.json": "46bd9b9d0d4e887ad8d16d5ae3bf9c6bb22269300492551ba47e211f379f1cca",
+   "analytic/inputs/second_test_direct.json": "9a51e69717714dbeb6df7971b8b1eab8671df856f1b69071be02a38a845fc989",
+   "analytic/inputs/second_test.json": "11c3b4e74cb030a04a3a507a3cd5d93a6e5b3250993025df802f445a772199ed",
+   "analytic/archive.json": "e46b60502f393da8489d519695ebd2d29dc378ae2a8fdc7d1d353c9b35bb2ca1",
+   "analytic/inputs/power_limits.json": "7b53309cd58448bb70d46aba438c08c5ac8715e5473856cf1c82339665dba328",
+   "analytic/inputs/bin_null_model.json": "a56e26b4d25e7eeb5c7e1de727cbb5d13e2349dc608dd51730c09d799101503c"
+  }
+ },
+ "channels": {
+  "14": 0.9990864543001347,
+  "15": 0.9956388934474518,
+  "16": 0.9983821035243023,
+  "17": 0.9993115012958083,
+  "18": 0.9918417346619792,
+  "19": 0.998754175131182,
+  "20": 0.9995422972666292,
+  "21": 0.9906701306197387,
+  "22": 0.9993888826050341,
+  "23": 0.9988409986044091,
+  "24": 0.9927109507971625,
+  "25": 0.9996262247050317,
+  "26": 0.9970320528272971,
+  "27": 0.99714926466403,
+  "28": 0.9990335700282323,
+  "29": 0.9940476734126024,
+  "30": 0.9988543900263401,
+  "31": 0.9991157833237747,
+  "32": 0.9900420895839234,
+  "33": 0.9991456246509708,
+  "34": 0.9989795896866112,
+  "35": 0.9912556003416069,
+  "36": 0.9989794709679318
+ }
+}

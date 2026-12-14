@@ -15,11 +15,18 @@ by
 
     delta = M * scallop * e,
 
-with `scallop` the worst response of a bin to a pilot between two bins. A frame is kept when
-n * 2^16 <= u * d, so with a word u a frame whose pilot is at the shelf s is kept with probability
+with `scallop` the worst response of a bin to a pilot between two bins, relative to the weight-norm ratio mu_0.
+The channelizer correlates adjacent windows, so the noise of fine bin b is the band mean times 1 + eps_b, with
+eps_b = 2 (127/128) Re[C_1 exp(2 pi i b/256)] / q of the channelizer model; the word takes the lowest bin of the
+band, eps_min, as it takes the worst scallop. r_c divides by the noise gain at the references, so the ratio has the
+mean mu_0 (h_c (1 + eps_min) + delta), with h_c the noise gain at the target over that at the references, and
+relative to the null level mu_c = mu_0 h_c (1 + eps_min) the pilot's excess is r = delta / (h_c (1 + eps_min))
+(`noise_gain_ratio` is h_c (1 + eps_min)). For independent target and reference fluctuations the reference-median term scales
+with the square of the mean. A frame is kept when n * 2^16 <= u * d, so with a word u a frame whose pilot is at
+the shelf s is kept with probability
 
-    P_keep(s; u) = Phi((u / (null 2^16) - 1 - delta(s)) / (w * sigma(delta(s)))),
-    sigma^2 = (1 + 2 delta) / N_in + pi / (4 R N_in),
+    P_keep(s; u) = Phi((u / (mu_c 2^16) - 1 - r(s)) / (w * sigma(r(s)))),
+    sigma^2(r) = [1 + 2 r + pi (1 + r)^2 / (4 R)] / N_in,
 
 at most, for shelves at or above the threshold shelf (argument of Phi <= 0), where widening sigma can only
 raise it. Below the threshold shelf the widened P_keep can understate the keep rate; the bound does not
@@ -54,14 +61,16 @@ on the measured width over the model, 1.145, rounded up (the proposal's noise_wi
 level COUPLING_LEVEL = Phi(3), one-sided 3 sigma.
 
 The steady tolerance above is the bias test alone. A second test bounds the part of the kept power that
-wanders in phase and so enters as noise. With b the bias at the limit in statistical errors, the error may
-grow by A = sqrt(1 + b^2) - 1, and the growth is linear in the added power, g = G * f_n * power_scale * x^2,
-with G the growth per unit power of the channel's reference forecast and f_n the noise fraction:
+wanders in phase and so enters as noise. With b the bias at the limit in statistical errors (the smallest magnitude over the quadrature orders of the
+finite fit, at full precision),
+the error may grow by A = sqrt(1 + b^2) - 1. The growth g of the error with the wandering power f_n p added to
+the thermal noise, p = power_scale x^2, is solved on the direct forecast by bisection (the dissertation's
+scripts/second_test_direct.py), and G is the growth per unit power at which the closed forms
 
     noise test (passes the phase call):   x_n = sqrt(A / (G f_n power_scale))
-    remainder (fails the phase call):     (1 + g)^2 + (b f_s power_scale x^2 / limit)^2 <= 1 + b^2,
+    remainder (fails the phase call):     (1 + G f_n p)^2 + (b f_s p / limit)^2 = 1 + b^2,
 
-the second solved in closed form for x. The steady shelf x_s bounds the mean, and the second-test shelf x_2
+return that direct solution, so the second shelf here is the direct one. The steady shelf x_s bounds the mean, and the second-test shelf x_2
 the mean square, of the kept shelf; `binding_test` names the smaller shelf and `set_by` the bound that
 stops the next word. These inputs come from the forecast and the coupling rule, never from the outcome.
 
@@ -117,11 +126,11 @@ COUPLING_LEVEL = NormalDist().cdf(3.0)
 # plausible ranges of the instrument inputs; a value outside is a units or file slip
 PASSBAND_MAX = 1.05
 NULL_RANGE = (0.9, 1.1)
-SCHEMA = "pilotproxy-fixed-word-v8"
-INPUT_SCHEMAS = {"coupling.json": "pilotproxy-coupling-v3", "second_test.json": "pilotproxy-second-test-v3",
+SCHEMA = "pilotproxy-fixed-word-v9"
+INPUT_SCHEMAS = {"coupling.json": "pilotproxy-coupling-v3", "second_test.json": "pilotproxy-second-test-v4",
                  "power_limits.json": "pilotproxy-power-limits-v1", "pilot_passband.json": "pilotproxy-pilot-passband-v1",
-                 "null_level.json": "pilotproxy-null-level-v1", "receiver.json": "pilotproxy-receiver-v1",
-                 "budget.json": "pilotproxy-budget-v1"}
+                 "null_level.json": "pilotproxy-null-level-v1", "noise_gain_ratio.json": "pilotproxy-noise-gain-ratio-v1",
+                 "receiver.json": "pilotproxy-receiver-v1", "budget.json": "pilotproxy-budget-v1"}
 INPUT_FILES = tuple(INPUT_SCHEMAS)
 
 
@@ -206,10 +215,11 @@ def bin_excess(shelf: float, *, pilot_passband: float, shelf_scale: float, windo
     return windows * scallop * pilot_passband * shelf / shelf_scale
 
 
-def ratio_sigma(delta: float, *, inputs: int, reference_bins: int = REFERENCE_BINS) -> float:
-    """Return the standard deviation of the fine ratio of a bin whose excess is delta, under the noise model."""
+def ratio_sigma(excess: float, *, inputs: int, reference_bins: int = REFERENCE_BINS) -> float:
+    """Return the standard deviation, relative to the null level, of the fine ratio of a bin whose excess over the
+    null is r, under the noise model: sigma^2 = [1 + 2 r + pi (1 + r)^2 / (4 R)] / N_in."""
     _positive(inputs=inputs, reference_bins=reference_bins)
-    return math.sqrt((1.0 + 2.0 * delta) / inputs + math.pi / (4.0 * reference_bins * inputs))
+    return math.sqrt((1.0 + 2.0 * excess + math.pi * (1.0 + excess) ** 2 / (4.0 * reference_bins)) / inputs)
 
 
 def noise_flag_rate(eta_over_null: float, *, inputs: int, bins: int = REFERENCE_BINS,
@@ -223,30 +233,34 @@ def noise_flag_rate(eta_over_null: float, *, inputs: int, bins: int = REFERENCE_
     return 1.0 - NormalDist().cdf(z) ** bins
 
 
-def _shelf_sigma(shelves: Any, *, pilot_passband: float, shelf_scale: float, inputs: int, windows: int,
-                 scallop: float, width_factor: float) -> tuple[np.ndarray, np.ndarray]:
-    """Return delta(s) at the worst scallop and the widened standard deviation w sigma(delta(s))."""
-    delta = windows * scallop * pilot_passband * np.asarray(shelves, dtype=float) / shelf_scale
-    sigma = width_factor * np.sqrt((1 + 2 * np.asarray(delta)) / inputs + math.pi / (4 * REFERENCE_BINS * inputs))
-    return delta, sigma
+def _shelf_sigma(shelves: Any, *, pilot_passband: float, noise_gain_ratio: float, shelf_scale: float, inputs: int,
+                 windows: int, scallop: float, width_factor: float) -> tuple[np.ndarray, np.ndarray]:
+    """Return the excess r(s) = delta(s) / h_c over the null at the worst scallop and the widened standard
+    deviation w sigma(r(s)), relative to the null."""
+    excess = windows * scallop * pilot_passband * np.asarray(shelves, dtype=float) / shelf_scale / noise_gain_ratio
+    sigma = width_factor * np.sqrt((1 + 2 * excess + math.pi * (1 + excess) ** 2 / (4 * REFERENCE_BINS)) / inputs)
+    return excess, sigma
 
 
-def keep_probability(shelves: Any, *, eta_over_null: float, pilot_passband: float, shelf_scale: float, inputs: int,
-                     windows: int = WINDOWS, scallop: float = WORST_SCALLOP,
+def keep_probability(shelves: Any, *, eta_over_null: float, pilot_passband: float, noise_gain_ratio: float,
+                     shelf_scale: float, inputs: int, windows: int = WINDOWS, scallop: float = WORST_SCALLOP,
                      width_factor: float = WIDTH_FACTOR) -> np.ndarray:
     """Return the bound on the probability that a frame whose pilot is at each shelf is kept."""
     try:
         from scipy.special import ndtr
     except ImportError as error:  # scipy is in the testbench and test extras
         raise ImportError("fixed words need scipy: pip install 'pilot-proxy[testbench]'") from error
-    delta, sigma = _shelf_sigma(shelves, pilot_passband=pilot_passband, shelf_scale=shelf_scale, inputs=inputs,
-                                windows=windows, scallop=scallop, width_factor=width_factor)
-    return ndtr((eta_over_null - 1 - delta) / sigma)
+    _positive(noise_gain_ratio=noise_gain_ratio)
+    excess, sigma = _shelf_sigma(shelves, pilot_passband=pilot_passband, noise_gain_ratio=noise_gain_ratio,
+                                 shelf_scale=shelf_scale, inputs=inputs, windows=windows, scallop=scallop,
+                                 width_factor=width_factor)
+    return ndtr((eta_over_null - 1 - excess) / sigma)
 
 
 def kept_shelf_bound(word: int, tolerated: float, *, null_level: float, budget_years: float = BUDGET_YEARS,
-                     power: int = 1, pilot_passband: float, shelf_scale: float, inputs: int, windows: int = WINDOWS,
-                     scallop: float = WORST_SCALLOP, width_factor: float = WIDTH_FACTOR) -> dict[str, float]:
+                     power: int = 1, pilot_passband: float, noise_gain_ratio: float, shelf_scale: float, inputs: int,
+                     windows: int = WINDOWS, scallop: float = WORST_SCALLOP,
+                     width_factor: float = WIDTH_FACTOR) -> dict[str, float]:
     """Return min over x_ref in (0, x_tol] of x_ref^n + B L_n(x_ref; u) on the shelf grid, with its x_ref and peak.
 
     L_n(x_ref; u) = max over s >= x_ref of (s^n - x_ref^n) P_keep(s; u), with n = `power`. n = 1 bounds the mean
@@ -258,11 +272,12 @@ def kept_shelf_bound(word: int, tolerated: float, *, null_level: float, budget_y
     _positive(tolerated=tolerated, null_level=null_level, budget_years=budget_years)
     if power not in (1, 2):
         raise ValueError("power must be 1 (mean) or 2 (mean square)")
-    geometry = dict(pilot_passband=pilot_passband, shelf_scale=shelf_scale, inputs=inputs, windows=windows,
-                    scallop=scallop, width_factor=width_factor)
+    geometry = dict(pilot_passband=pilot_passband, noise_gain_ratio=noise_gain_ratio, shelf_scale=shelf_scale,
+                    inputs=inputs, windows=windows, scallop=scallop, width_factor=width_factor)
     eta_over_null = word / (null_level * Q16)
     _, sigma_tol = _shelf_sigma(tolerated, **geometry)
-    one = float(sigma_tol) * shelf_scale / (windows * scallop * pilot_passband)  # one widened sigma, in shelf
+    # one widened sigma, in shelf
+    one = float(sigma_tol) * shelf_scale * noise_gain_ratio / (windows * scallop * pilot_passband)
     step = GRID_SIGMA * one
     lo = max(step, tolerated - BELOW_SIGMA * one)
     shelves = np.arange(lo, tolerated + REACH_SIGMA * one, step)
@@ -286,16 +301,17 @@ def kept_shelf_bound(word: int, tolerated: float, *, null_level: float, budget_y
 
 
 def loosest_word(steady: float, *, second: float | None = None, null_level: float,
-                 budget_years: float = BUDGET_YEARS, pilot_passband: float, shelf_scale: float, inputs: int,
-                 windows: int = WINDOWS, scallop: float = WORST_SCALLOP, width_factor: float = WIDTH_FACTOR) -> int:
+                 budget_years: float = BUDGET_YEARS, pilot_passband: float, noise_gain_ratio: float,
+                 shelf_scale: float, inputs: int, windows: int = WINDOWS, scallop: float = WORST_SCALLOP,
+                 width_factor: float = WIDTH_FACTOR) -> int:
     """Return the largest integer word u whose bounds hold, by bisection.
 
     The mean bound must be within the steady shelf and, when a second-test shelf is given, the mean-square
     bound within its square. The search runs from 20 widened sigmas below the mean of a pilot at
     x_tol = min(steady, second) to 5 above it.
     """
-    geometry = dict(pilot_passband=pilot_passband, shelf_scale=shelf_scale, inputs=inputs, windows=windows,
-                    scallop=scallop, width_factor=width_factor)
+    geometry = dict(pilot_passband=pilot_passband, noise_gain_ratio=noise_gain_ratio, shelf_scale=shelf_scale,
+                    inputs=inputs, windows=windows, scallop=scallop, width_factor=width_factor)
     tolerated = steady if second is None else min(steady, second)
 
     def safe(word: int) -> bool:
@@ -305,9 +321,9 @@ def loosest_word(steady: float, *, second: float | None = None, null_level: floa
                                                           budget_years=budget_years, power=2,
                                                           **geometry)["bound"] <= second**2)
 
-    delta, sigma = (float(v) for v in _shelf_sigma(tolerated, **geometry))
-    lo = max(1, math.floor(null_level * Q16 * (1 + delta - 20 * sigma)))
-    hi = math.ceil(null_level * Q16 * (1 + delta + 5 * sigma))
+    excess, sigma = (float(v) for v in _shelf_sigma(tolerated, **geometry))
+    lo = max(1, math.floor(null_level * Q16 * (1 + excess - 20 * sigma)))
+    hi = math.ceil(null_level * Q16 * (1 + excess + 5 * sigma))
     if not safe(lo):
         raise ValueError("the lowest word of the search does not meet the bound")
     if safe(hi):
@@ -337,7 +353,8 @@ def _second_test(given: Mapping[str, Any] | None, channel: int) -> dict[str, Any
 
 
 def fixed_word(*, power_limit: float, power_scale: float, coupling: float, pilot_passband: float, null_level: float,
-               shelf_scale: float, inputs: int, second_test: Mapping[str, Any] | None, windows: int = WINDOWS,
+               noise_gain_ratio: float, shelf_scale: float, inputs: int, second_test: Mapping[str, Any] | None,
+               windows: int = WINDOWS,
                scallop: float = WORST_SCALLOP, budget_years: float = BUDGET_YEARS,
                width_factor: float = WIDTH_FACTOR) -> dict[str, Any]:
     """Return the fixed word of one channel with every quantity that set it.
@@ -345,9 +362,13 @@ def fixed_word(*, power_limit: float, power_scale: float, coupling: float, pilot
     `second_test` holds the inputs of the noise or remainder test (see the module docstring). The word is the
     loosest one whose mean bound stays within the steady shelf x_s and whose mean-square bound stays within
     x_2^2, x_2 the second-test shelf. With `second_test=None` the steady test alone sets the word.
+    `noise_gain_ratio` is h_c (1 + eps_min), the noise gain at the target over that at the references times the
+    lowest bin null of the band, of which `null_level` mu_c = mu_0 h_c (1 + eps_min) is a part.
     """
     _positive(null_level=null_level, budget_years=budget_years, pilot_passband=pilot_passband, shelf_scale=shelf_scale,
-              windows=windows, scallop=scallop)
+              windows=windows, scallop=scallop, noise_gain_ratio=noise_gain_ratio)
+    if not NULL_RANGE[0] <= noise_gain_ratio <= NULL_RANGE[1]:
+        raise ValueError(f"noise_gain_ratio {noise_gain_ratio} is outside {NULL_RANGE}")
     if type(inputs) is not int or inputs < 1:
         raise ValueError("inputs must be a positive integer")
     if pilot_passband > PASSBAND_MAX:
@@ -364,8 +385,8 @@ def fixed_word(*, power_limit: float, power_scale: float, coupling: float, pilot
     second = math.inf if test is None else second_test_shelf(power_scale=power_scale, power_limit=power_limit, **test)
     shelf = min(steady, second)
     binding = "steady" if steady <= second else test["test"]
-    geometry = dict(pilot_passband=pilot_passband, shelf_scale=shelf_scale, inputs=inputs, windows=windows,
-                    scallop=scallop, width_factor=width_factor)
+    geometry = dict(pilot_passband=pilot_passband, noise_gain_ratio=noise_gain_ratio, shelf_scale=shelf_scale,
+                    inputs=inputs, windows=windows, scallop=scallop, width_factor=width_factor)
     second_shelf = None if test is None else second
     word = loosest_word(steady, second=second_shelf, null_level=null_level, budget_years=budget_years, **geometry)
     bound = kept_shelf_bound(word, steady, null_level=null_level, budget_years=budget_years, **geometry)
@@ -394,30 +415,33 @@ def fixed_word(*, power_limit: float, power_scale: float, coupling: float, pilot
                 kept_shelf_bound=bound["bound"], **mean_square, bin_excess_at_tolerated=delta,
                 detection_probability_at_tolerated=1.0 - keep, coupling=float(coupling),
                 pilot_passband=float(pilot_passband), null_level=float(null_level),
-                noise_flag_rate=noise_flag_rate(eta_over_null, inputs=inputs, width_factor=width_factor),
+                noise_gain_ratio=float(noise_gain_ratio), noise_flag_rate=noise_flag_rate(eta_over_null, inputs=inputs, width_factor=width_factor),
                 budget_years=float(budget_years), width_factor=float(width_factor))
 
 
 def fixed_words(*, limits: Mapping[int, float], power_scales: Mapping[int, float], coupling: Mapping[int, float],
-                pilot_passband: Mapping[int, float], null_level: Mapping[int, float], shelf_scale: float, inputs: int,
+                pilot_passband: Mapping[int, float], null_level: Mapping[int, float],
+                noise_gain_ratio: Mapping[int, float], shelf_scale: float, inputs: int,
                 second_test: Mapping[int, Mapping[str, Any]] | None, **policy: Any) -> dict[str, Any]:
     """Return the fixed word of every channel that has a checked limit.
 
-    Every channel needs its own coupling, passband factor, null level and second test. None is defaulted:
+    Every channel needs its own coupling, passband factor, null level, noise-gain ratio and second test. None is defaulted:
     a missing coupling would otherwise fall to a value that nobody measured. `second_test=None` sets every
     word by the steady test alone.
     """
     channels: dict[int, dict[str, Any]] = {}
     for channel in sorted(limits):
         for name, given in (("power_scales", power_scales), ("coupling", coupling),
-                            ("pilot_passband", pilot_passband), ("null_level", null_level)):
+                            ("pilot_passband", pilot_passband), ("null_level", null_level),
+                            ("noise_gain_ratio", noise_gain_ratio)):
             if channel not in given or given[channel] is None:
                 raise ValueError(f"channel {channel} has no {name} entry")
         test = None if second_test is None else _second_test(second_test.get(channel), channel)
         try:
             channels[channel] = fixed_word(
                 power_limit=limits[channel], power_scale=power_scales[channel], coupling=coupling[channel],
-                pilot_passband=pilot_passband[channel], null_level=null_level[channel], shelf_scale=shelf_scale,
+                pilot_passband=pilot_passband[channel], null_level=null_level[channel],
+                noise_gain_ratio=noise_gain_ratio[channel], shelf_scale=shelf_scale,
                 inputs=inputs, second_test=test, **policy)
         except ValueError as error:
             raise ValueError(f"channel {channel}: {error}") from error
@@ -527,13 +551,21 @@ def words_from_inputs(directory: str | Path, *, inputs: int, worst_case: bool = 
         scales = {c: power_scale(source, c) for c in limits}
     except ValueError as error:
         raise ValueError(f"power scale: {error}") from error
-    words = fixed_words(limits=limits, power_scales=scales, coupling=coupling,
-                        pilot_passband=rows["pilot_passband.json"], null_level=rows["null_level.json"],
-                        shelf_scale=SHELF, inputs=inputs, second_test=second_tests)
     mu0, archive = rows["receiver.json"], rows["budget.json"]
-    for channel, row in words["channels"].items():
+    gains = rows["noise_gain_ratio.json"]
+    for channel in limits:
         if channel not in mu0:
             raise ValueError(f"channel {channel} has no mu_0 in receiver.json")
+        if channel not in gains or channel not in rows["null_level.json"]:
+            raise ValueError(f"channel {channel} has no noise_gain_ratio or null_level entry")
+        # the null level is mu_0 h_c (1 + eps_min)
+        if not math.isclose(rows["null_level.json"][channel], mu0[channel]["null_power_ratio"] * gains[channel],
+                            rel_tol=1e-12):
+            raise ValueError(f"channel {channel}: null_level is not mu_0 times noise_gain_ratio")
+    words = fixed_words(limits=limits, power_scales=scales, coupling=coupling,
+                        pilot_passband=rows["pilot_passband.json"], null_level=rows["null_level.json"],
+                        noise_gain_ratio=gains, shelf_scale=SHELF, inputs=inputs, second_test=second_tests)
+    for channel, row in words["channels"].items():
         row["mu_0"] = float(mu0[channel]["null_power_ratio"])
         result = archive.get(channel)
         # the archive result applies only to the word it was read at
@@ -554,7 +586,8 @@ ROW_FIELDS = frozenset({
     "steady_tolerated_shelf", "second_tolerated_shelf", "second_test", "binding_test", "reference_shelf",
     "reference_over_steady", "leakage", "leakage_peak_shelf", "kept_shelf_bound", "kept_mean_square_bound",
     "rms_bound_over_second", "mean_square_reference_shelf", "set_by", "bin_excess_at_tolerated",
-    "detection_probability_at_tolerated", "coupling", "pilot_passband", "null_level", "noise_flag_rate",
+    "detection_probability_at_tolerated", "coupling", "pilot_passband", "null_level", "noise_gain_ratio",
+    "noise_flag_rate",
     "budget_years", "width_factor", "mu_0", "within_budget", "cost_years"})
 TABLE_FIELDS = frozenset({"schema", "inputs", "shelf_scale", "channels", "worst_case", "receiver", "input_sha256",
                           "table_sha256"})

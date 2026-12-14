@@ -72,6 +72,9 @@ ZERO_SAMPLE = 0x88
 # freq_id: ATSC channel of the Pathfinder pilots (channel 37 is the control)
 PILOTS = {2531: 18, 2715: 24, 2869: 29, 3115: 37}
 FILE_NAME = re.compile(r"^baseband_(?P<event>\d+)_(?P<freq>\d+)\.data$")
+# receiver_channel_id = coarse_channel_index + offset, and the coarse channel width, of each namespace (the
+# receiver profiles' metadata.channel_id_map: CHIME freq_id f is centred at 800 MHz - f * 390625 Hz)
+NAMESPACES = {"chord_freq_id": (0, 195312.5), "chime_freq_id": (1, 390625.0)}
 # a dtv_stat row the detector did not evaluate, and one NDArrayTimeConcat filled for a missing block
 NOT_EVALUATED = (0, MISSING_ROW)
 MISSING_BLOCK = (MISSING_ROW, MISSING_ROW)
@@ -182,8 +185,13 @@ def load_bundle(bundle_dir: str | Path, namespace: str = "chord_freq_id",
 
     The bundle must be fine_decision_v3 in the given receiver_channel_id_namespace with windows of window_samples
     (chord_freq_id and 64 for the Pathfinder, chime_freq_id and 128 for CHIME), and weights.bin must have the
-    digest pilot_profiles.json states, as the stage checks at load.
+    digest pilot_profiles.json states, as the stage checks at load. Each row must bind one physical channel, one
+    receiver_channel_id (coarse_channel_index + 1 on CHIME, + 0 on CHORD), a coarse channel that holds the channel's
+    pilot, and its own bank row (weight_bank_offset_bytes = weight_bank_index x weight_bank_nbytes): a repeated
+    receiver_channel_id gave one channel's weights and word to another.
     """
+    from pilot_proxy.atsc_channels import physical_channel_to_pilot_hz
+
     bundle_dir = Path(bundle_dir)
     profiles = json.loads((bundle_dir / "pilot_profiles.json").read_text())
     weights = (bundle_dir / "weights.bin").read_bytes()
@@ -194,6 +202,28 @@ def load_bundle(bundle_dir: str | Path, namespace: str = "chord_freq_id",
     reverse = profiles["input_preprocessing"]["time_reverse_detector_windows_before_kernel"]
     if not isinstance(reverse, bool):
         raise ValueError(f"{bundle_dir}: time_reverse_detector_windows_before_kernel is not a boolean")
+    if namespace not in NAMESPACES:
+        raise ValueError(f"no receiver_channel_id map for the namespace {namespace}")
+    offset_id, width_hz = NAMESPACES[namespace]
+    seen: dict[str, set] = {"receiver_channel_id": set(), "physical_channel": set(), "weight_bank_index": set()}
+    for row in profiles["profiles"]:
+        for key, held in seen.items():
+            value = row.get(key)
+            if value is not None and value in held:
+                raise ValueError(f"{bundle_dir}: {key} {value} is in two profile rows")
+            held.add(value)
+        if row.get("receiver_channel_id") is None:
+            continue
+        channel, receiver = row["physical_channel"], row["receiver_channel_id"]
+        if receiver != row.get("coarse_channel_index", -1 - offset_id) + offset_id:
+            raise ValueError(f"{bundle_dir}: channel {channel} has receiver_channel_id {receiver} and "
+                             f"coarse_channel_index {row.get('coarse_channel_index')}; {namespace} needs index + "
+                             f"{offset_id}")
+        if not abs(physical_channel_to_pilot_hz(channel) - float(row["coarse_channel_center_hz"])) <= width_hz / 2:
+            raise ValueError(f"{bundle_dir}: the coarse channel of receiver_channel_id {receiver} does not hold the "
+                             f"pilot of channel {channel}")
+        if row["weight_bank_offset_bytes"] != row["weight_bank_index"] * row["weight_bank_nbytes"]:
+            raise ValueError(f"{bundle_dir}: channel {channel} does not read its own bank row")
     channels = {}
     for row in profiles["profiles"]:
         calibration = row["fine_calibration"]

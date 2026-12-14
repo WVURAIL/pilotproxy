@@ -28,6 +28,27 @@ All notable changes to PilotProxy are recorded here. The project follows
   compared with its source, every source in exactly one file. `tools/combine_pathfinder_dtv_run.py` refuses two
   acquisitions of one name, which shared their `--out` directory.
 
+- `pathfinder_baseband.load_bundle` (the offline detector of `tools/chime_baseband_detect.py` and
+  `tools/pathfinder_baseband_replay.py`) needs one physical channel, one `receiver_channel_id`
+  (`coarse_channel_index` + 1 on CHIME, + 0 on CHORD), a coarse channel that holds the channel's pilot and its own
+  bank row (`weight_bank_offset_bytes` = `weight_bank_index` x `weight_bank_nbytes`) in each row. A repeated
+  `receiver_channel_id` gave channel 14's weights and word to freq_id 614, and the report labelled the result
+  channel 29.
+
+- `tools/report_chime_fixed_words.py --baseband-report`:
+  - each channel's run has `capture_weighted`, the kept fraction of the dissertation's Eq. 5.1 (the mean over
+    captures of each capture's kept share, a frame without a decision counting as lost) with its cost and a ledger
+    of captures and frames counted, lost and left out. The pooled `kappa` stays as the diagnostic;
+  - pairs are formed within one capture (`event_id`). Two captures a day apart paired across a counter reset;
+  - a block reported by two captures or at two times is refused (input order chose which night kept it), and so
+    is a block whose `channel` is not the one whose pilot its freq_id holds;
+  - an archive with two records of one channel is refused (the last one was used).
+  `chime.raw_files.read_channel` refuses one fpga_seq_num at two times, as well as with two values.
+
+- `tools/fxfft_report.py` also reports the statistic the detector decides on: twice the largest target power over
+  the reference at zero-based rank 63 of the 128 even bins, fixed point against binary64 on the same projections
+  (`v3_delta`). Its per-bin F2 ratio has another denominator.
+
 - `tools/pathfinder_preflight.py` prints the relay receivers' timing options (`spare_frames`, `timeout_frames`,
   `link_down_frames`, `ahead_frames`, `alarm_s`, set by the Kotekan template variable `dtv_relay_timing`), or
   `timing default`.

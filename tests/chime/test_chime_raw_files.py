@@ -116,3 +116,11 @@ def test_read_channel_over_kotekan_hdf5_and_raw_files(tmp_path):
     write_raw(tmp_path / "cn01_dtv_stat_n0_0000000.raw", "stat", [0, 16384], FREQS, _stat(2, 100))
     assert raw_files.read_channel(tmp_path, "stat", 844)[0].tolist() == [0, 16384, *HDF5_SEQS]
     assert acq.is_dir()
+
+
+def test_read_channel_refuses_one_frame_at_two_times(tmp_path):
+    # the same statistics at one fpga_seq_num a day apart: a counter reset, not a copy of a file
+    write_raw(tmp_path / "cn01_dtv_stat_n0_0000000.raw", "stat", [0], FREQS, _stat(1, 100), times=[(1_800_000_000, 0)])
+    write_raw(tmp_path / "cn02_dtv_stat_n0_0000000.raw", "stat", [0], FREQS, _stat(1, 100), times=[(1_800_086_400, 0)])
+    with pytest.raises(ValueError, match="two times"):
+        raw_files.read_channel(tmp_path, "stat", 844)

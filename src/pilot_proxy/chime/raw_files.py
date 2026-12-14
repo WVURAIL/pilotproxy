@@ -140,7 +140,7 @@ def read_channel(root: str | Path, product: str, freq_id: int, num_freq: int = N
     """Return (fpga_seq_num, time_ns, rows) of one coarse frequency over every file of a product under root.
 
     Frames are in fpga_seq_num order. A frame recorded twice (a copy of a file) is kept once; two different frames
-    with one fpga_seq_num, as two runs on either side of an F-engine resync give, are refused.
+    with one fpga_seq_num, or one at two times, as two runs on either side of an F-engine resync give, are refused.
     """
     seqs, times, rows = [], [], []
     for path in product_files(root, product):
@@ -161,9 +161,9 @@ def read_channel(root: str | Path, product: str, freq_id: int, num_freq: int = N
     seq, time_ns, data = seq[order], time_ns[order], data[order]
     repeat = np.flatnonzero(np.diff(seq) == 0)
     for i in repeat:
-        if not np.array_equal(data[i], data[i + 1]):
-            raise ValueError(f"dtv_{product} frames at fpga_seq_num {seq[i]} differ (an F-engine resync?); "
-                             "read each run on its own")
+        if not np.array_equal(data[i], data[i + 1]) or time_ns[i] != time_ns[i + 1]:
+            raise ValueError(f"dtv_{product} frames at fpga_seq_num {seq[i]} differ, or are at two times (an F-engine "
+                             "resync?); read each run on its own")
     keep = np.ones(seq.size, bool)
     keep[repeat + 1] = False
     return seq[keep], time_ns[keep], data[keep]

@@ -2,6 +2,9 @@
 
 One test per rule. Time is in frame periods: frame i is written at t = i T_f.
 """
+import warnings
+
+import numpy as np
 import pytest
 
 from relay import messages as msg
@@ -96,6 +99,23 @@ def test_keep_is_pilotproxy_v3_keep():
     assert msg.keep(5, 0, top) == -1
 
 
+def test_keep_is_exact_for_numpy_integers():
+    """A NumPy uint64 product wraps at 2^64: the channel-29 row (2^48 + 98, 98) at word 72743 flags, and must flag
+    from a NumPy row as from Python integers. Both operands near rollover, equality and both sentinels as well."""
+    u64, top = np.uint64, 2**64 - 1
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # no overflow warning either
+        assert msg.keep(u64(2**48 + 98), u64(98), 72743) == 0 == msg.keep(2**48 + 98, 98, 72743)
+        assert msg.decide(np.array([2**48 + 98, 98], np.uint64), np.uint64(72743)) == F
+        assert msg.keep(u64(top), u64(top), u64(top)) == 1 and msg.keep(u64(top), u64(top - 1), u64(1 << 16)) == 0
+        assert msg.keep(u64(6), u64(2), np.int64(3 << 16)) == 1 and msg.keep(u64(7), u64(2), 3 << 16) == 0
+        assert msg.keep(u64(2**47), u64(2**63), u64(1)) == 1 and msg.keep(u64(2**47 + 1), u64(2**63), 1) == 0
+        assert msg.decide((u64(0), u64(top)), 7) == D and msg.decide((u64(5), u64(0)), 7) == D
+    for bad in ((3.0, 1, 7), (3, 1, 7.0), (True, 1, 7), (-1, 1, 7), (2**64, 1, 7)):
+        with pytest.raises((TypeError, ValueError)):
+            msg.keep(*bad)
+
+
 def test_keep_bit_keeps_and_the_other_decisions_mask_at_once():
     rx = Rx()
     for i, d in enumerate((K, F, D)):
@@ -163,6 +183,93 @@ def test_per_frame_timeout_masks_an_undecided_frame():
     assert rx.out == []
     rx.poll(2.0 * T)
     assert rx.codes() == {0: msg.TIMEOUT | X}
+
+
+@pytest.mark.parametrize("t", [1.99, 2.0, 2.01, 10.0])
+@pytest.mark.parametrize("poll_first", [True, False], ids=["poll-first", "packet-first"])
+def test_time_is_taken_at_service(t, poll_first):
+    """Frame 0's own packet is lost; the next packet repeats its keep at t frame periods after frame 0's write. Each
+    call carries the time its thread read: the timeout expires frame 0 at or after 2 T when the timer is serviced
+    first, and a decision serviced while frame 0 is still held is used, whatever its time. Neither order releases a
+    frame before its decision or keeps a frame without its keep bit."""
+    rx = Rx(timeout=2, k=100)
+    rx.write(0)
+    rx.write(1)
+    if poll_first:
+        rx.poll(t * T)
+    rx.packet(1, K, K, t=t * T)
+    rx.poll(t * T)
+    expired = poll_first and t >= 2
+    assert rx.codes()[0] == (msg.TIMEOUT | X if expired else msg.KEPT)
+    assert rx.r.late == expired + (poll_first and t >= 3)  # decisions after the release are counted (frame 1 at 3 T)
+    assert rx.arrival[0] == ({} if expired else {29: t * T})
+
+
+def test_the_gap_rule_can_close_a_frame_before_a_timely_repeat():
+    """Packets reordered: the packet of frame 2, at 1.25 T, masks frame 0 (its own packet lost) by the gap rule
+    before the packet of frame 1, which repeats frame 0's keep, arrives at 1.5 T, inside frame 0's timeout."""
+    rx = Rx(timeout=2, k=100)
+    rx.write(0)
+    rx.write(1)
+    rx.packet(2, K, K, t=1.25 * T)
+    rx.packet(1, K, K, t=1.5 * T)
+    rx.write(2)
+    assert rx.codes() == {0: msg.GAP | X, 1: msg.KEPT, 2: msg.KEPT} and rx.r.late == 1
+
+
+def test_switch_and_epoch_keep_the_decisions_already_made():
+    """A frame of two channels, 29 decided (flag) and 18 waiting: switched off, 29 keeps its code and 18 passes OFF;
+    at an epoch change, 29 keeps its code and 18 is masked EPOCH. A packet accepted while off decides nothing, and
+    its arrival is not kept for the frame it names."""
+    for change, waiting in (("pass", msg.OFF), ("epoch", msg.EPOCH | X)):
+        rx = Rx(channels=(29, 18), timeout=0, k=100)
+        rx.write(0)
+        rx.packet(0, F, c=29)
+        rx.r.set_mode("pass", 0.5 * T) if change == "pass" else rx.r.set_epoch(EPOCH + 1, 0.5 * T)
+        assert rx.out[0][1] == {29: msg.DTV | X, 18: waiting}
+    rx = Rx(timeout=0, k=100)
+    rx.write(0)
+    rx.r.set_mode("pass", 0.2 * T)
+    rx.packet(1, K, N, t=0.5 * T)  # frame 1, not yet written, named while off
+    rx.r.set_mode("wait", 0.8 * T)
+    rx.write(1)
+    rx.packet(2, K, K, t=2.1 * T)  # the repeat decides frame 1
+    assert rx.codes()[1] == msg.KEPT and rx.arrival[1] == {29: 2.1 * T}
+
+
+def test_a_seq_off_the_frame_grid_is_not_a_frame():
+    """The local write and the local feed get the wire packet's frame check: 24577 is not frame 3."""
+    rx = Rx(timeout=0, k=100)
+    with pytest.raises(ValueError, match="multiple of N_f"):
+        rx.r.write(3 * N_F + 1, 0.0)
+    rx.write(3)
+    off_grid = msg.Packet(msg.PATHFINDER, 29, EPOCH, 3 * N_F + 1, HASH, K)
+    assert rx.r.local_feed(off_grid, 0.1 * T) is None and rx.r.refused["format"] == 1
+    assert rx.r.local_feed(off_grid._replace(s=3 * N_F), 0.1 * T) is not None and rx.codes() == {3: msg.KEPT}
+
+
+def test_a_frequency_list_with_a_freq_twice_is_refused():
+    """Python would bind the last copy of a pilot's freq and the C++ stage the first: neither is used."""
+    with pytest.raises(ValueError, match="more than once"):
+        msg.bound_pilots(ROLES, [2869, 2870, 2869])
+    with pytest.raises(ValueError, match="more than once"):
+        Receiver(msg.PATHFINDER, EPOCH, [2870, 2871, 2870], ROLES, HASH)
+    rx = Receiver(msg.PATHFINDER, EPOCH, iter([2870, 2871]), ROLES, HASH, detector_list=[])
+    assert rx.coarse_freq == (2870, 2871)  # an iterator is read once
+
+
+@pytest.mark.parametrize("field, value", [("physical_channel", 29.0), ("receiver_channel_id", 2869.5),
+                                          ("receiver_channel_id", "2869"), ("word", 72743.9), ("word", "72743"),
+                                          ("word", True)])
+def test_bundle_fields_must_be_integers(field, value):
+    row = profile(29, 2869, power_limit_multiplier_q16=72743)
+    if field == "word":
+        row["fine_calibration"]["power_limit_multiplier_q16"] = value
+    else:
+        row[field] = value
+    with pytest.raises(ValueError, match="must be an integer"):
+        msg.bundle_roles(dict(profiles=[row]))
+    assert msg.bundle_roles(dict(profiles=[profile(29, 2869, power_limit_multiplier_q16=72743)])).words == {29: 72743}
 
 
 def test_once_masked_a_frame_stays_masked():

@@ -46,11 +46,12 @@ class Receiver:
         leaves, with arrival the time of the first packet that carried a decision for it, per channel, when that
         packet was accepted before the release."""
         self.params = msg.check_params(params)
+        coarse_freq = msg.check_frequencies(coarse_freq)
         if detector_list is not None:
             msg.check_detector_permanent(permanent, coarse_freq, detector_list)
         self.instrument, self.epoch, self.bundle_hash = instrument, epoch, bundle_hash
         self.n_f, self.period = msg.FRAME_LENGTH[instrument], period
-        self.coarse_freq, self.roles, self.permanent = tuple(coarse_freq), roles, frozenset(permanent)
+        self.coarse_freq, self.roles, self.permanent = coarse_freq, roles, frozenset(permanent)
         self.bins = [msg.bin_channels(instrument, k) for k in self.coarse_freq]
         self.relayed = frozenset(self.coarse_freq if sister_freq_ids is None else sister_freq_ids)
         self.local = msg.local_channels(instrument, roles, [k for k in self.coarse_freq if k in self.relayed])
@@ -107,6 +108,8 @@ class Receiver:
     # frame clock
     def write(self, s: int, now: float):
         """The GPU writes frame s. It never waits: once the waiting frames fill their slots, the oldest leaves."""
+        if s % self.n_f:
+            raise ValueError(f"frame seq {s} is not a multiple of N_f = {self.n_f}")
         with self.lock:
             f = s // self.n_f
             if self.newest is not None and f <= self.newest:
@@ -186,7 +189,11 @@ class Receiver:
             return self._accept(p, now)
 
     def local_feed(self, p: msg.Packet, now: float) -> msg.Packet | None:
-        """The pilot node's own decisions, handed over without the network."""
+        """The pilot node's own decisions, handed over without the network, with the wire packet's frame check:
+        a seq off the frame grid is refused, not rounded to a frame."""
+        if p.s % self.n_f:
+            self.refused["format"] += 1
+            return None
         with self.lock:
             return self._accept(p, now)
 
@@ -204,17 +211,17 @@ class Receiver:
             self.refused[reason] += 1
             return None
         c, f = p.channel, p.s // self.n_f
-        oldest = self.queue[0].f if self.queue else self.newest + 1
-        for g, d in ((f, p.this), (f - 1, p.prev)):
-            if d != msg.NONE and g >= oldest:
-                self.arrival.setdefault((c, g), now)  # the first arrival for each frame not yet released
         self.heard.add(c)
         self.silent[c] = 0
         if self.down[c] is not None:
             self.down[c] = None  # any packet ends link-down
             self.alarmed.discard(c)
         if self.mode != "wait":
-            return p
+            return p  # decides nothing, so its arrival is not kept for a frame
+        oldest = self.queue[0].f if self.queue else self.newest + 1
+        for g, d in ((f, p.this), (f - 1, p.prev)):
+            if d != msg.NONE and g >= oldest:
+                self.arrival.setdefault((c, g), now)  # the first arrival for each frame not yet released
         self.latest[c] = f if self.latest[c] is None else max(self.latest[c], f)
         self._decide(c, f, p.this)
         self._decide(c, f - 1, p.prev)

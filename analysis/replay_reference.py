@@ -27,16 +27,20 @@ The replay applies the same case to its sender; the dropped and delayed packets 
 
 Writes OUT_DIR/<pipeline>.npz: seq [T], coarse_freq [F], gate [T, F] (1 keep), codes [T, F] (decision_frame
 rows), bin_start [B] and dtv_pairs [B, F], the pairs N2Accumulate skips per bin of --bin-frames frames from the
-first frame; and OUT_DIR/reference.json, the totals and a SHA-256 of each gate array. The replay's visibilities
-and counts must match a replay that writes these gate bytes; the codes name the reason, which may differ
-(gap or timeout) where timing decides it.
+first frame; and OUT_DIR/reference.json, the run's manifest (instrument, epoch, layout, stat files, first frame
+and frame count, bin length, bins per pipeline, mask state, depth, case, sister bins), the totals and a SHA-256
+of each gate array. The replay's visibilities and counts must match a replay that writes these gate bytes; the
+codes name the reason, which may differ (gap or timeout) where timing decides it.
 
-With --n2, the replay's N2 files are checked: the DTV-skipped ticks of every bin equal 2 N_f dtv_pairs (less
-the bin's lost samples; a bin with skipped pairs that lost one pair's ticks or more is left out and counted).
-A reference (freq, bin) with no N2 sample is counted and reported, per pipeline. The check is not run, and says
-so, when no bin is compared, when a pipeline of the reference has no bin compared (its N2 file is missing), or
-when none of the bins compared on a pipeline is one its receiver gates (a bin of a relayed channel).
-The exit status is 1 when the check fails or is not run.
+With --n2, the replay's N2 files are checked against the manifest's pipelines (an .npz left in OUT_DIR by an
+earlier run is not read): every N2 sample of a reference freq that starts inside the reference span must start
+on a reference bin, last its bin length and have the mask on all through it, and its DTV-skipped ticks must
+equal 2 N_f dtv_pairs (less the bin's lost samples; a bin with skipped pairs that lost one pair's ticks or more
+is left out and counted). Two different samples of one (freq, bin) are refused by records.load_n2. The check is
+not run, and says so, when a reference (freq, bin) has no N2 sample or is left out, when a pipeline of the
+reference has no bin compared (its N2 file is missing), or when none of the bins compared on a pipeline is one
+its receiver gates (a bin of a relayed channel). The exit status is 1 when the check fails, otherwise 2 when it
+is not run, otherwise 0.
 """
 from __future__ import annotations
 
@@ -161,8 +165,8 @@ def dtv_pairs(gate: np.ndarray, bin_frames: int) -> np.ndarray:
 
 def run(instrument: int, bundle: dict, stat_paths, layout: dict[str, list[int]], case: str, bin_frames: int,
         out_dir: Path, mask_control=False, frames=None, sister_freq_ids=None, depth=None) -> dict:
-    if bin_frames % 2:
-        raise ValueError("an N2 bin holds whole pairs: --bin-frames must be even")
+    if not isinstance(bin_frames, int) or bin_frames <= 0 or bin_frames % 2:
+        raise ValueError(f"--bin-frames {bin_frames}: an N2 bin holds whole pairs, so a positive even number")
     n_f = msg.FRAME_LENGTH[instrument]
     roles = msg.bundle_roles(bundle, mask_control=mask_control)
     pilots = rec.bundle_words(bundle, mask_control)
@@ -176,12 +180,14 @@ def run(instrument: int, bundle: dict, stat_paths, layout: dict[str, list[int]],
     dropped, delayed = faults(case, seqs.size)
     depth = depth or msg.QUEUE_DEPTH[instrument]
     out_dir.mkdir(parents=True, exist_ok=True)
-    summary = dict(case=case, about=CASES[case], instrument=instrument, frames=int(seqs.size), first_seq=first,
-                   bin_frames=bin_frames, depth=depth, sister_freq_ids=sister_freq_ids,
+    layout = {name: [int(k) for k in freqs] for name, freqs in layout.items()}
+    summary = dict(case=case, about=CASES[case], instrument=instrument, epoch=EPOCH, stat_files=rec.expand(stat_paths),
+                   layout=layout, frames=int(seqs.size), first_seq=first, bin_frames=bin_frames,
+                   bins=int(seqs.size // bin_frames), state="on", mask_control=mask_control, depth=depth,
+                   sister_freq_ids=sister_freq_ids,
                    dropped_packet_seqs=[int(seqs[i]) for i in sorted(dropped)],
                    delayed_packet_seqs=[int(seqs[i]) for i in sorted(delayed)], pipelines={})
     for name, freqs in layout.items():
-        freqs = [int(k) for k in freqs]
         gate, codes = simulate(instrument, freqs, roles, seqs, dec, pilots, dropped, delayed, sister_freq_ids,
                                depth)
         skips = dtv_pairs(gate, bin_frames)
@@ -203,41 +209,62 @@ def check_n2(instrument: int, ref_dir: Path, n2_paths) -> dict:
 
     Per pipeline of the reference: its (freq, bin) count, how many were compared, how many have no N2 sample,
     and both counts again for the bins its receiver gates (a code other than NOT_RELAYED). not_run lists why the
-    check does not stand: nothing compared, a pipeline with nothing compared, or one with no gated bin compared.
+    check does not stand: a reference bin not compared, a pipeline with nothing compared, or one with no gated bin
+    compared.
     """
     n_f = msg.FRAME_LENGTH[instrument]
+    manifest = json.loads((ref_dir / "reference.json").read_text())
+    if manifest["instrument"] != instrument:
+        raise ValueError(f"{ref_dir}/reference.json is a reference of instrument {manifest['instrument']}")
+    bin_ticks = manifest["bin_frames"] * n_f
+    span = (manifest["first_seq"], manifest["first_seq"] + manifest["bins"] * bin_ticks)
     expected, owner, gated, pipelines = {}, {}, set(), {}
-    for path in sorted(ref_dir.glob("*.npz")):
-        z = np.load(path)
+    for name in manifest["pipelines"]:
+        z = np.load(ref_dir / f"{name}.npz")
         acts = ((z["codes"] & 0x0F) > msg.NOT_RELAYED).any(axis=0)
-        pipelines[path.stem] = dict(bins=0, compared=0, missing=0, gated_bins=0, gated_compared=0)
+        pipelines[name] = dict(bins=0, compared=0, missing=0, gated_bins=0, gated_compared=0)
         for j, k in enumerate(z["coarse_freq"].tolist()):
             for b, s in enumerate(z["bin_start"].tolist()):
                 expected[(k, s)] = 2 * n_f * int(z["dtv_pairs"][b, j])
-                owner[(k, s)] = path.stem
-                pipelines[path.stem]["bins"] += 1
+                owner[(k, s)] = name
+                pipelines[name]["bins"] += 1
                 if acts[j]:
                     gated.add((k, s))
-                    pipelines[path.stem]["gated_bins"] += 1
+                    pipelines[name]["gated_bins"] += 1
     n2 = rec.load_n2(n2_paths, instrument, {k for k, _ in expected})
     failed, compared, seen, out = [], 0, set(), dict(unchecked=0, lossy=0)
     for k, a in n2.items():
         for t, s in enumerate(a["start"].tolist()):
             if (k, s) not in expected:
+                if span[0] <= s < span[1]:
+                    failed.append(dict(freq_id=k, start=s, why="starts on no reference bin"))
                 continue
             seen.add((k, s))
             if not np.isfinite(a["dtv"][t]):
                 raise ValueError("the replay's N2 files do not record the DTV-skipped ticks (CHIME archive or raw?)")
-            if rec.unchecked(a, t, "on", expected[(k, s)], out, 2 * n_f):
+            wrong = [why for bad, why in ((a["length"][t] != bin_ticks, f"lasts {int(a['length'][t])} ticks, not "
+                                           f"{bin_ticks}"), (not a["enabled"][t] == 1, f"mask on for "
+                                           f"{a['enabled'][t]} of it")) if bad]
+            if wrong:
+                compared += 1
+                pipelines[owner[(k, s)]]["compared"] += 1
+                failed.append(dict(freq_id=k, start=s, why="; ".join(wrong)))
+                continue
+            verdict = rec.sample_verdict(a, t, "on", expected[(k, s)], 2 * n_f)
+            if verdict == "ambiguous":
+                out["lossy"] += 1
                 continue
             compared += 1
             pipelines[owner[(k, s)]]["compared"] += 1
             pipelines[owner[(k, s)]]["gated_compared"] += (k, s) in gated
-            if not rec.tick_check("on", int(a["dtv"][t]), expected[(k, s)], int(a["pl"][t]), False):
+            if verdict == "fail":
                 failed.append(dict(freq_id=k, start=s, expected_ticks=expected[(k, s)], dtv_ticks=int(a["dtv"][t])))
     for key in set(expected) - seen:
         pipelines[owner[key]]["missing"] += 1
     not_run = [] if compared else ["no bin compared"]
+    if compared and compared < len(expected):
+        not_run.append(f"{len(expected) - compared} of {len(expected)} reference bins not compared "
+                       f"({len(expected) - len(seen)} with no N2 sample, {out['lossy']} lossy)")
     for name, x in pipelines.items():
         if not x["compared"]:
             not_run.append(f"pipeline {name}: none of its {x['bins']} reference bins compared")
@@ -267,6 +294,10 @@ def main(argv=None) -> int:
                    "24 on the Pathfinder)")
     p.add_argument("--n2", nargs="+", help="the replay's N2 files, checked against the reference")
     a = p.parse_args(argv)
+    if a.out and a.stat and not (a.bundle and a.layout and a.bin_frames):
+        p.error("--stat needs --bundle, --layout and --bin-frames")
+    if not a.out and (a.stat or a.n2):
+        p.error("OUT_DIR is required")
     if a.list or not a.out:
         for name, about in CASES.items():
             print(f"{name:12s} {about}")
@@ -290,7 +321,7 @@ def main(argv=None) -> int:
             print(f"NOT RUN  {why}")
         with open(a.out / "n2_check.json", "w") as f:
             json.dump(c, f, indent=1)
-        return 1 if c["failed"] or c["not_run"] else 0
+        return 1 if c["failed"] else 2 if c["not_run"] else 0
     return 0
 
 

@@ -51,6 +51,23 @@ def run(frames, multicast, events=None, port=35200, **kwargs):
     return pipes, released
 
 
+def test_a_failed_worker_fails_the_run():
+    """A release callback that raises on one pipeline: run stops every pipeline and raises it, rather than
+    returning with the frame still queued."""
+    pipes = nd.cluster(msg.PATHFINDER, EPOCH, LISTS, ROLES, HASH, stat_of, multicast=False, port=35400,
+                       period=0.01)
+
+    def fail(s, *_):
+        if s // N_F >= START + 5:
+            raise RuntimeError("callback failed")
+    pipes[1].receiver.on_release = fail
+    with pytest.raises(RuntimeError, match="callback failed"):
+        nd.run(pipes, 40, START)
+    assert all(p.stop.is_set() for p in pipes)
+    ok = nd.cluster(msg.PATHFINDER, EPOCH, LISTS, ROLES, HASH, stat_of, multicast=False, port=35450, period=0.01)
+    nd.run(ok, 10, START)
+
+
 transports = [pytest.param(True, marks=pytest.mark.skipif(not MULTICAST, reason="no loopback multicast")), False]
 
 
@@ -260,6 +277,26 @@ def test_preflight_checks_the_deployment(tmp_path, capsys):
     bundle.write_text(json.dumps(dict(profiles=BUNDLE["profiles"] + [channel_38])))
     assert check([pilots]) == 2
     assert "outside 14 to 37" in capsys.readouterr().err
+
+
+def test_preflight_refuses_a_key_or_a_freq_given_twice_and_names_a_moved_pilot(tmp_path, capsys):
+    bundle, lists = tmp_path / "pilot_profiles.json", tmp_path / "f.json"
+    bundle.write_text(json.dumps(BUNDLE))
+    lists.write_text(json.dumps([[2531, 2715, 2869], [2048]]))
+    assert preflight.main([str(bundle), str(lists), "--instrument", "pathfinder"]) == 0
+    lists.write_text('{"cx01/gpu0": [2531, 2715, 2869], "cx01/gpu0": [2048]}')
+    assert preflight.main([str(bundle), str(lists)]) == 2
+    assert "key ['cx01/gpu0'] given twice" in capsys.readouterr().err
+    lists.write_text(json.dumps([[2531, 2715, 2869, 2869], [2048]]))
+    assert preflight.main([str(bundle), str(lists)]) == 2
+    assert "coarse_freq names [2869] more than once" in capsys.readouterr().err
+    lists.write_text(json.dumps([[2531, 2715, 2870], [2048]]))
+    moved = dict(profiles=[dict(r, receiver_channel_id=2870) if r["physical_channel"] == 29 else r
+                           for r in BUNDLE["profiles"]])
+    bundle.write_text(json.dumps(moved))
+    assert preflight.main([str(bundle), str(lists)]) == 0  # without --instrument the location is not checked
+    assert preflight.main([str(bundle), str(lists), "--instrument", "pathfinder"]) == 1
+    assert "channel 29: receiver_channel_id 2870 is not its pilot bin 2869" in capsys.readouterr().out
 
 
 def test_preflight_fails_a_bundle_that_relays_no_channel(tmp_path, capsys):

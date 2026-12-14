@@ -12,7 +12,7 @@ from code but not run; items marked *assumed* have no source.
 `[n_peak, d_rho]` of a DTV channel's pilot bin, and the node that holds the pilot decides from it,
 at the channel's fixed word, whether the pilot is present. A DTV allocation touches 16 or 17 CHIME
 bins or 31 or 32 Pathfinder bins, and the F-engine corner turn scatters them across X-engine nodes:
-on the Pathfinder every pilot has 15 siblings, on the CHIME upgrade 0 to 15. Only the node holding
+on the Pathfinder every pilot has 15 siblings, on the CHIME upgrade 0 to 16. Only the node holding
 the pilot can decide, so today the pilot bin is masked and the rest of the allocation is not. Masking
 the whole allocation needs each decision relayed to the nodes that hold the other bins.
 
@@ -131,7 +131,9 @@ bins over many nodes, and only one node holds the pilot.
   frequencies per pipeline, 1024 global (`chime_upgrade_n2.j2:33-37`), two pipelines per host, one
   per NUMA domain and GPU (`chime_upgrade_2numa.j2:5-8`); *Inference*: 64 pipelines on 32 hosts. The frequency map comes from coco at run time
   (`:76-79`) and is not in the repository. A channel lands on 1 or 2 pipelines under a contiguous
-  map and on up to 16 under a strided one.
+  map and on up to 17 under a 64-way strided one (16 to 17 for every channel 14 to 37). The pilot
+  bins of channels 15, 18, 26, 29 and 32 lie on the edge with the channel below
+  (`msg.bin_channels`), so on the CHIME upgrade those bins take two channels' decisions.
 - **CHIME present engine, for illustration only.** It integrates 12,288 samples, not aligned with
   the detector frame, so it cannot carry the mask. Its live map (Sept 2026, 159 hosts of 4 bins,
   from `coco baseband-status`) shows the scatter. Hosts per channel, 14 to 36:
@@ -280,7 +282,10 @@ by reason, and changes nothing.
 5. **Frame.** `s` is at most `F` frames past the newest frame the node has written.
 
 A packet refused by check 5 names a frame the node cannot yet hold: a wrong frame number, or a
-pilot clock more than `F` frames ahead. It does not end link-down.
+pilot clock more than `F` frames ahead. It does not end link-down. The checks establish that a
+packet names a frame of this acquisition; they cannot establish that the pilot's detector frame
+starts on the same sample as the sibling's. A detector frame shifted by whole samples gives
+packets that pass every check, so the alignment is checked once, from recorded data (P1).
 
 ### 3.5 Receiver rules
 
@@ -294,9 +299,16 @@ pilot clock more than `F` frames ahead. It does not end link-down.
 - **Gap.** When a packet for frame `s` arrives, every queued frame at or before `s - 2N_f` that has
   no decision for the channel is masked `GAP` at once: the packets that carry it have passed. A
   decision of none for `s - N_f` masks that frame the same way. A frame written after a packet for a
-  frame two or more ahead of it is masked at its write.
+  frame two or more ahead of it is masked at its write. The gap rule acts before the timeout, so a
+  frame can be masked while a delayed repeat of its decision is still on its way.
 - **Timeout.** A frame with no decision for the channel 2 frame periods after its write is masked
   `TIMEOUT`.
+- **Service time.** Every rule takes the time at which the receiver services an event. The
+  frame-clocked thread masks a frame whose deadline (its write plus the timeout) is at or before
+  the time of its poll. A packet serviced before that poll resolves the frame even if it arrived
+  after the deadline: the frame is still held and the decision is the pilot's own. A packet
+  serviced after it finds the frame masked and is counted late. The stage polls about once a
+  millisecond; the record gives each frame's first arrival, release and deadline.
 - **End of queue.** When a write leaves `C - spare - 1` frames waiting, the oldest leaves with its
   waiting channels masked `QUEUE_END`. The GPU needs `spare` slots for its next write and
   `N2Accumulate` may hold one frame for its pair, so the GPU never waits. A frame released and not
@@ -319,9 +331,10 @@ pilot clock more than `F` frames ahead. It does not end link-down.
 - **Masked is final.** A frame once masked stays masked, even when a late or reordered packet
   brings its bit. The late decision is counted.
 - **Epoch change.** On an F-engine resync the queued frames leave, with their waiting channels
-  masked `EPOCH`, and the receiver's state clears.
+  masked `EPOCH`; a channel already resolved keeps its code. The receiver's state clears.
 - **Operator switch.** Switched off, the receiver stops waiting: every relayed bin passes with code
-  `OFF` and no reject bit, and frames waiting when the switch is set off are resolved the same way.
+  `OFF` and no reject bit, and the channels still pending when the switch is set off are resolved
+  the same way; a channel already resolved keeps its code.
   A packet accepted while off decides nothing and is not kept for a later frame. On a sister that
   writes after the pilot, the packet for the first frame after switch-on arrives before that frame's
   write, while the switch is still off, and is dropped: the frame is
@@ -330,6 +343,8 @@ pilot clock more than `F` frames ahead. It does not end link-down.
 - **Threads.** The network thread receives and applies packets. The frame-clocked thread writes
   frames and runs the timeouts. They share the queue under a lock, so a slow network never delays a
   write.
+- **Frame identity.** A write, and the local feed of the pilot node's own decisions, refuse a
+  `seq` that is not a multiple of `N_f`, as check 1 of Section 3.4 refuses it on the wire.
 - **Copy and release at the pilot node.** The pilot node copies each `dtv_stat` frame and releases
   it at once. Nothing may hold a `host_dtv_stat_buffer` frame, which is `host_side_buffer_depth` = 24
   frames deep on the Pathfinder (`config/chord/dtv.j2:34-40` at the #1924 head cbe3e5144), while it
@@ -630,8 +645,8 @@ frame-clocked thread, as the single producer of that pipeline's DTV input.
 |---|---|---|
 | frame | 16384 x 2.56 us = 41.94304 ms | 8192 x 5.12 us = 41.94304 ms |
 | bins per DTV channel, by center (touched) | 15 or 16 (16 or 17) | 30 or 31 (31 or 32) |
-| pipelines per channel | 1 or 2 (contiguous map) to 16 (strided) | all 16 |
-| siblings of a pilot | 0 to 15 | 15 |
+| pipelines per channel | 1 or 2 (contiguous map) to 17 (strided) | all 16 |
+| siblings of a pilot | 0 to 16 | 15 |
 | multicast groups per pipeline | up to 23, typically 4 to 6 under a strided map | 23 |
 | correlation buffer and co-inputs | 4 frames, sized by `gpu_buffer_depth` (`chime_upgrade_n2.j2:663-665,870-872,881-883,892-894,900-902`) | 24 frames (`chord_pathfinder.j2:573-578`) |
 | longest wait for a bit | 1 frame (42 ms), the end of the queue | 2 frames (84 ms), the timeout |
@@ -702,7 +717,12 @@ Run a clean pass, then repeat with each of these:
 
 **Pass:**
 - visibilities and counts are bit-identical to the offline reference;
-- `n_rfi_fpga_ticks` equals a run without the relay;
+- the counts follow `N2Accumulate`'s order of vetoes per frame pair: a pair the second-stage RFI
+  frame mask rejects counts `2 N_f` RFI ticks and nothing else, a pair the DTV gate then rejects
+  counts `2 N_f` DTV ticks less its lost samples, and only the remaining pairs add first-stage RFI
+  ticks. So `n_rfi_fpga_ticks` equals a run without the relay only where no DTV-rejected pair holds
+  first-stage RFI; the comparison is against a reference that applies the same order to the same
+  gate bytes (`analysis.gate_check` holds each sample to these bounds);
 - the DTV-skipped ticks of every N2 sample equal the reference (`analysis.replay_reference --n2`;
   the N2 files carry no count by relay code, Section 3.9);
 - no frame is kept without its keep bit, and no masked frame without a DTV decision is counted as DTV;

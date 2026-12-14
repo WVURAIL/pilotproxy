@@ -17,7 +17,13 @@ test) and on the receiver side (delay, jitter, loss, an outage), and by the pare
 The receiver queue has the depth C of the layout's correlation buffer (msg.QUEUE_DEPTH: 24 frames on the
 Pathfinder, 4 on the CHIME upgrade) unless --depth or the scenario sets it.
 
-Each scenario writes OUT_DIR/SCENARIO/summary.json and the per-host files, and prints one line.
+Each scenario writes the per-host files into OUT_DIR/SCENARIO, which must be new or empty, and prints one line.
+A host stopped by the parent (the host-restart scenarios) saves what it measured before it exits, and its restart
+writes a second file. summary.json is written only when the run is complete: every host process exited as
+expected, every pipeline reported, and the codes, lags and rows reconcile; otherwise summary.incomplete.json, with
+what is missing, and the exit status is 1. The summary gives the sister rows the layout schedules in the window,
+the rows observed, and of the even-odd frame pairs that should keep, the share that stay intact, beside the share
+of keep frames kept.
 """
 from __future__ import annotations
 
@@ -42,17 +48,13 @@ from . import node as nd
 
 EPOCH, START = 1_700_000_000_000_000_000, 1000
 HASH = 0x5245_4845_4152_5345
-PILOT_OFFSET = 0.309441  # MHz, the ATSC pilot above its channel's lower edge
 RELAYED = range(14, 37)
 REPO = Path(__file__).resolve().parent
 WARM = 1.0  # s excluded at the start
 LAYOUTS = {"pf": (msg.PATHFINDER, 16, 2), "chime": (msg.CHIME_UPGRADE, 64, 4)}  # instrument, pipelines, per host
 
 
-def pilot_bin(instrument: int, c: int) -> int:
-    nu = 470 + 6 * (c - 14) + PILOT_OFFSET
-    w = msg.BIN_WIDTH[instrument]
-    return round(nu / w) if instrument == msg.PATHFINDER else round((800 - nu) / w)
+pilot_bin = msg.pilot_bin
 
 
 def word(c: int) -> int:
@@ -236,10 +238,11 @@ class HarnessPipeline(nd.Pipeline):
         self.slow_writes += time.monotonic() - start > 1e-3
 
     # summary of this pipeline's sister records
-    def summary(self, window: tuple[int, int], timeout_s: float) -> tuple[dict, array]:
+    def summary(self, window: tuple[int, int], timeout_s: float) -> tuple[dict, array, array]:
+        """(counts, the lag of every arrival, the lag of the arrivals accepted before their frame's release)"""
         nd_on, period = self.cfg["no_decision"], self.period
-        codes, lags, masked_in_time, channels = Counter(), array("f"), Counter(), Counter()
-        should = kept_should = kept = without_bit = wrong = arrived = total = 0
+        codes, lags, used, masked_in_time, channels = Counter(), array("f"), array("f"), Counter(), Counter()
+        should = kept_should = kept = without_bit = wrong = arrived = total = pairs_should = pairs_intact = 0
         for c in self.local:
             if c in self.bound:
                 continue  # the pilot's own bins take the local feed
@@ -261,16 +264,23 @@ class HarnessPipeline(nd.Pipeline):
                 if not math.isnan(t_a):
                     arrived += 1
                     lags.append((t_a - t_w) * 1e3)
+                    if self.bit[j][i]:
+                        used.append((t_a - t_w) * 1e3)
                     if not is_kept and v == msg.KEEP and t_a - t_w <= timeout_s:
                         masked_in_time[msg.CODE_NAMES[base]] += 1
                 without_bit += base == msg.KEPT and not self.bit[j][i]
+                if (START + i) % 2 == 0 and i + 1 < min(window[1], self.frames) and self.code[j][i + 1] and \
+                        v == msg.KEEP and truth(c, START + i + 1, nd_on, period) == msg.KEEP:
+                    pairs_should += 1  # an N2 pair of two keep frames: intact when both are kept
+                    pairs_intact += is_kept and not self.code[j][i + 1] & msg.REJECT_BIT
         win = [x for x in self.write_lag[:]]
         return dict(name=self.name, total=total, should=should, kept_should=kept_should, kept=kept,
+                    pairs_should=pairs_should, pairs_intact=pairs_intact, used=len(used),
                     without_bit=without_bit, wrong=wrong, arrived=arrived, codes=codes, channels=channels,
                     masked_in_time=masked_in_time, refused=self.receiver.refused, late=self.receiver.late,
                     alarms=len(self.receiver.alarms), sent=self.sent, send_dropped=self.dropped,
                     write_late_ms=_quantiles([x * 1e3 for x in win]), write_call_ms=self.write_seconds * 1e3,
-                    slow_writes=self.slow_writes), lags
+                    slow_writes=self.slow_writes), lags, used
 
 
 def run_host(cfg: dict) -> None:
@@ -321,6 +331,7 @@ def run_host(cfg: dict) -> None:
             out[e["frame"]] = fire
         return out
 
+    signal.signal(signal.SIGTERM, lambda *_: [p.stop.set() for p in pipes])  # the parent's stop: save, then exit
     clocks = []
     for p in pipes:
         first_i = max(0, int((time.monotonic() - p.t0) / period))  # a restarted host resumes on the grid
@@ -333,20 +344,22 @@ def run_host(cfg: dict) -> None:
         t.join()
     time.sleep(0.2)
     window = (int(WARM / period), int(cfg["seconds"] / period) - 8)
-    out, lags = [], array("f")
+    out, lags, used = [], array("f"), array("f")
     for p in pipes:
-        s, lag = p.summary(window, params.timeout * period if params.timeout else math.inf)
+        s, lag, u = p.summary(window, params.timeout * period if params.timeout else math.inf)
         out.append(s)
         lags.extend(lag)
+        used.extend(u)
         p.close()
-    Path(cfg["out"]).write_text(json.dumps(out))
-    with open(Path(cfg["out"]).with_suffix(".lags"), "wb") as f:
-        lags.tofile(f)
+    for suffix, a in ((".lags", lags), (".used", used)):
+        with open(Path(cfg["out"]).with_suffix(suffix), "wb") as f:
+            a.tofile(f)
+    Path(cfg["out"]).write_text(json.dumps(out))  # last: a host file with its lag files beside it
 
 
 def host_main(path: str) -> None:
     cfg = json.loads(Path(path).read_text())
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))  # until run_host has its pipelines
     run_host(cfg)
 
 
@@ -487,9 +500,14 @@ class Proc:
                 pass
 
     def kill(self):
+        """Stop the host: SIGTERM, on which it saves what it measured, then SIGKILL if it has not exited."""
         if self.p.poll() is None:
-            self.p.kill()
-            self.p.wait()
+            self.p.terminate()
+            try:
+                self.p.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                self.p.kill()
+                self.p.wait()
 
 
 def scenario_params(sc: Scenario) -> dict:
@@ -498,9 +516,9 @@ def scenario_params(sc: Scenario) -> dict:
 
 
 def run(sc: Scenario, out_dir: Path) -> dict:
+    if out_dir.exists() and any(out_dir.iterdir()):
+        raise ValueError(f"{out_dir} is not empty: each run writes into a new directory")
     out_dir.mkdir(parents=True, exist_ok=True)
-    for old in out_dir.glob("host*"):
-        old.unlink()
     params = scenario_params(sc)
     port = 36000 + 100 * random.randrange(200)
     period = msg.FRAME_SECONDS / sc.speed
@@ -526,6 +544,7 @@ def run(sc: Scenario, out_dir: Path) -> dict:
         return Proc([sys.executable, "-m", "relay.rehearsal", "--host-config", str(path)], out_dir / f"host{h}.log")
 
     procs = {h: host_cfg(h, 0) for h in range(len(hosts))}
+    stopped = []  # the incarnations the parent stopped
     timeline, killed = [], None
     while time.monotonic() < t_end + 30:
         time.sleep(0.25)
@@ -535,6 +554,7 @@ def run(sc: Scenario, out_dir: Path) -> dict:
                 p.sample()
         if sc.kill_host and killed is None and now >= sc.kill_host[1]:
             procs[sc.kill_host[0]].kill()
+            stopped.append(procs[sc.kill_host[0]])
             killed = now
             timeline.append(f"{now:.2f} s: host {sc.kill_host[0]} killed")
         if sc.kill_host and killed is not None and killed >= 0 and now >= killed + sc.kill_host[2]:
@@ -546,29 +566,66 @@ def run(sc: Scenario, out_dir: Path) -> dict:
         if all(p.p.poll() is not None for p in procs.values()):
             break
     for p in procs.values():
-        p.p.wait(timeout=60)
+        try:
+            p.p.wait(timeout=60)
+        except subprocess.TimeoutExpired:
+            p.kill()
     summary = analyse(sc, out_dir, params, period)
     summary["timeline"] = timeline
+    failed = [f"host {h}: exit {p.p.returncode}" for h, p in procs.items() if p.p.returncode != 0]
+    if failed:
+        summary["complete"] = False
+        summary["incomplete"] = failed + summary["incomplete"]
     cpu = [statistics.fmean(p.cpu) for p in procs.values() if p.cpu]
     summary["host_cpu_percent_mean"] = round(statistics.fmean(cpu), 1) if cpu else None
-    (out_dir / "summary.json").write_text(json.dumps(summary, indent=1))
+    name = "summary.json" if summary["complete"] else "summary.incomplete.json"
+    (out_dir / name).write_text(json.dumps(summary, indent=1))
     return summary
 
 
+def scheduled_rows(sc: Scenario, period: float) -> int:
+    """The sister rows the layout schedules in the window: each pipeline's relayed channels whose pilot it does
+    not hold, for every frame of the window."""
+    roles = msg.bundle_roles(bundle(sc.instrument), mask_control=sc.mask_control)
+    window = int(sc.seconds / period) - 8 - int(WARM / period)
+    return sum(len(set(msg.local_channels(sc.instrument, roles, f)) - set(msg.bound_pilots(roles, f))) * window
+               for f in frequency_lists(sc.instrument, sc.nodes))
+
+
 def analyse(sc: Scenario, out_dir: Path, params: dict, period: float) -> dict:
-    """Release codes, kept share and bit lag of every (channel, frame) on every sister pipeline."""
-    rows, lags = [], array("f")
+    """Release codes, kept share and bit lag of every (channel, frame) on every sister pipeline, and whether the
+    files reconcile: every pipeline of the layout reported, each lag file holds one lag per arrival, the codes sum
+    to the rows, and no more rows than the layout schedules."""
+    rows, lags, used, incomplete = [], array("f"), array("f"), []
     for path in sorted(out_dir.glob("host*-*.json")):
-        rows += json.loads(path.read_text())
-        with open(path.with_suffix(".lags"), "rb") as f:
-            data = f.read()
-            lags.frombytes(data[: len(data) // 4 * 4])
+        part = json.loads(path.read_text())
+        rows += part
+        for suffix, a, key in ((".lags", lags, "arrived"), (".used", used, "used")):
+            data = path.with_suffix(suffix).read_bytes()
+            if len(data) != 4 * sum(r[key] for r in part):
+                incomplete.append(f"{path.with_suffix(suffix).name}: {len(data) // 4} lags for "
+                                  f"{sum(r[key] for r in part)} {key}")
+            a.frombytes(data[: len(data) // 4 * 4])
+    missing = sorted({f"gpu{i}" for i in range(sc.nodes)} - {r["name"] for r in rows}, key=lambda x: int(x[3:]))
+    if missing:
+        incomplete.append(f"no report from {', '.join(missing)}")
     add = lambda key: sum(r[key] for r in rows)
     merge = lambda key: sum((Counter(r[key]) for r in rows), Counter())
     total, should = add("total"), add("should")
     codes = merge("codes")
     write_late = [r["write_late_ms"].get("max", 0) for r in rows]
-    return dict(
+    scheduled = scheduled_rows(sc, period)
+    if sum(codes.values()) != total:
+        incomplete.append(f"codes sum to {sum(codes.values())}, not the {total} rows")
+    if total > scheduled:
+        incomplete.append(f"{total} rows observed, more than the {scheduled} scheduled")
+    if not total:
+        incomplete.append("no sister row observed")
+    pairs_should = add("pairs_should")
+    timeout_ms = params["timeout"] * period * 1e3
+    return dict(complete=not incomplete, incomplete=incomplete, scheduled_rows=scheduled, observed_rows=total,
+        unavailable_rows=scheduled - total, pairs_should_keep=pairs_should,
+        pairs_intact_share=add("pairs_intact") / pairs_should if pairs_should else None,
         scenario=sc.name, about=sc.about, layout=sc.layout, transport=sc.transport, copies=sc.copies,
         seconds=sc.seconds, speed=sc.speed, mask_control=sc.mask_control, nodes=sc.nodes, params=params,
         frame_ms=round(period * 1e3, 3),
@@ -577,7 +634,7 @@ def analyse(sc: Scenario, out_dir: Path, params: dict, period: float) -> dict:
         kept_share=add("kept_should") / should if should else None,
         reasons={k: v / total for k, v in sorted(codes.items())} if total else {}, codes=dict(codes),
         bits_arrived=add("arrived") / total if total else None,
-        lag_ms=_quantiles(lags), over_timeout=sum(x > params["timeout"] * period * 1e3 for x in lags),
+        lag_ms=_quantiles(lags), used_lag_ms=_quantiles(used), over_timeout=sum(x > timeout_ms for x in lags) if params["timeout"] else None,
         masked_with_keep_bit_in_time=dict(merge("masked_in_time")),
         kept_without_bit=add("without_bit"), wrong_keep=add("wrong"),
         slow_writes=add("slow_writes"), write_late_ms_max=round(max(write_late, default=0), 3),
@@ -589,8 +646,11 @@ def analyse(sc: Scenario, out_dir: Path, params: dict, period: float) -> dict:
 def line(s: dict) -> str:
     lag = s["lag_ms"]
     reasons = ", ".join(f"{k} {100 * v:.3f}%" for k, v in s["reasons"].items())
-    return (f"{s['scenario']}: kept {100 * (s['kept_share'] or 0):.3f}% of {s['should_keep']} keep frames "
-            f"({s['sister_frames']} sister frames); lag p50 {lag.get('p50')} p99 {lag.get('p99')} p99.9 "
+    pairs = s["pairs_intact_share"]
+    return (f"{s['scenario']}: {'' if s['complete'] else 'INCOMPLETE (' + '; '.join(s['incomplete']) + ') '}kept "
+            f"{100 * (s['kept_share'] or 0):.3f}% of {s['should_keep']} keep frames, "
+            f"{'-' if pairs is None else f'{100 * pairs:.3f}'}% of {s['pairs_should_keep']} keep pairs intact "
+            f"({s['observed_rows']} of {s['scheduled_rows']} scheduled sister rows observed); lag p50 {lag.get('p50')} p99 {lag.get('p99')} p99.9 "
             f"{lag.get('p999')} max {lag.get('max')} ms; {reasons}; kept without bit {s['kept_without_bit']}, "
             f"wrong keep {s['wrong_keep']}, write late max "
             f"{s['write_late_ms_max']} ms; refused {s['refused']}; host CPU {s.get('host_cpu_percent_mean')}%")
@@ -614,14 +674,17 @@ def main(argv=None) -> int:
         for x in known.values():
             print(f"{x.name:20s} {x.about}")
         return 0
+    status = False
     for name in args.names or [n for n in known if not n.endswith("soak")]:
         sc = known[name]
         if args.seconds:
             sc.seconds = args.seconds
         if args.depth:
             sc.params = {**sc.params, "c": args.depth}
-        print(line(run(sc, Path(args.out) / name)), flush=True)
-    return 0
+        s = run(sc, Path(args.out) / name)
+        print(line(s), flush=True)
+        status = status or not s["complete"]
+    return int(status)
 
 
 if __name__ == "__main__":

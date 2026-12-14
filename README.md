@@ -26,7 +26,7 @@ python3 -m analysis.gate_check --help
 
 The multicast tests need loopback multicast, and are skipped without it; the test of the dtv_stat HDF5 reader is skipped without pilotproxy.
 
-An analysis tool exits 0 only when every check was made and passed. A check with nothing to compare is reported `NOT RUN` and does not pass: `gate_check` and `mask_onoff` then exit 2 (1 when a check fails), and `shadow`, `replay_reference --n2` and `relay/preflight.py` exit non-zero. A check the file format cannot give (CHIME's files keep no DTV counts) is reported `SKIP` and does not change the status. The latency benchmark:
+An analysis tool exits 0 only when every check was made and passed. A check with nothing to compare is reported `NOT RUN` and does not pass: `gate_check`, `mask_onoff`, `shadow` and `replay_reference --n2` then exit 2 (1 when a check fails), and `relay/preflight.py` exits 1. `shadow` and `replay_reference --n2` also report an incomplete comparison (a listed bin, a frame or a reference bin with no record) as `NOT RUN`. `relay.rehearsal` exits 1 when a run is incomplete, and then writes `summary.incomplete.json` in place of `summary.json`. A check the file format cannot give (CHIME's files keep no DTV counts) is reported `SKIP` and does not change the status. The latency benchmark:
 
 ```bash
 python3 bench/latency.py OUT_DIR

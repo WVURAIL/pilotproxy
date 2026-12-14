@@ -22,10 +22,10 @@ def test_kept_without_bit_follows_the_lock_order_not_the_clock_reads():
             p.deliver(msg.encode(msg.Packet(inst, c, rh.EPOCH, s, rh.HASH, decision(c))), 0.0053)
     [pilot] = p.bound
     p.receiver.local_feed(msg.Packet(inst, pilot, rh.EPOCH, s, rh.HASH, decision(pilot)), 0.0050)
-    summary, lags = p.summary((0, 1), 2 * period)
+    summary, lags, used = p.summary((0, 1), 2 * period)
     p.close()
     assert summary["total"] == 22 and summary["kept"] > 0 and min(lags) > 5
-    assert summary["without_bit"] == 0 and summary["wrong"] == 0
+    assert summary["without_bit"] == 0 and summary["wrong"] == 0 and len(used) == summary["used"] > 0
 
 
 @pytest.mark.parametrize("transport", [pytest.param("multicast", marks=pytest.mark.skipif(
@@ -57,7 +57,9 @@ def test_killed_host_masks_its_channels_link_down(tmp_path):
     s = rh.run(sc, tmp_path)
     print(rh.line(s))
     assert s["codes"]["link-down"] > 0 and s["kept_without_bit"] == 0 and s["wrong_keep"] == 0
-    assert s["pipelines_reported"] == 64
+    assert s["pipelines_reported"] == 64 + 4 and s["complete"], s["incomplete"]  # host 9's pipelines twice
+    before = __import__("json").loads((tmp_path / "host9-0.json").read_text())  # saved when it was stopped
+    assert len(before) == 4 and sum(r["total"] for r in before) > 0
     assert s["params"]["c"] == msg.QUEUE_DEPTH[msg.CHIME_UPGRADE] == 4
 
 
@@ -74,3 +76,56 @@ def test_scenario_depth_is_the_layout_s_correlation_buffer_unless_set():
     sc = known["pf-drop2-t3"]
     sc.params = {**sc.params, "c": 6}  # as --depth sets it
     assert rh.scenario_params(sc)["c"] == 6
+
+
+def host_row(name, total=10, arrived=10):
+    return dict(name=name, total=total, should=8, kept_should=8, kept=8, pairs_should=4, pairs_intact=3, used=arrived,
+                without_bit=0, wrong=0, arrived=arrived, codes={"kept": 8, "dtv": total - 8}, channels={"29": total},
+                masked_in_time={}, refused={}, late=0, alarms=0, sent=0, send_dropped=0, write_late_ms={},
+                write_call_ms=0.0, slow_writes=0)
+
+
+def write_host(path, rows, lags=None):
+    from array import array
+    path.write_text(__import__("json").dumps(rows))
+    for suffix in (".lags", ".used"):
+        array("f", [5.0] * (sum(r["arrived"] for r in rows) if lags is None else lags)).tofile(
+            open(path.with_suffix(suffix), "wb"))
+
+
+def test_analyse_reconciles_the_host_files(tmp_path):
+    """Every pipeline reported and every lag file whole: complete, with the rows the layout schedules beside the
+    rows observed and the share of keep pairs intact. A missing pipeline or a short lag file: incomplete."""
+    sc = rh.Scenario("stub", "", seconds=8)
+    params = rh.scenario_params(sc)
+    write_host(tmp_path / "host0-0.json", [host_row(f"gpu{i}") for i in range(16)])
+    s = rh.analyse(sc, tmp_path, params, msg.FRAME_SECONDS)
+    assert s["complete"] and s["observed_rows"] == 160 and s["scheduled_rows"] == rh.scheduled_rows(sc, msg.FRAME_SECONDS)
+    assert s["unavailable_rows"] == s["scheduled_rows"] - 160 and s["pairs_intact_share"] == 0.75
+    assert s["over_timeout"] == 0 and s["used_lag_ms"]["n"] == 160
+    write_host(tmp_path / "host0-0.json", [host_row(f"gpu{i}") for i in range(15)], lags=3)
+    s = rh.analyse(sc, tmp_path, params, msg.FRAME_SECONDS)
+    assert not s["complete"] and s["incomplete"] == ["host0-0.lags: 3 lags for 150 arrived",
+                                                     "host0-0.used: 3 lags for 150 used", "no report from gpu15"]
+
+
+def test_analyse_has_no_timeout_count_without_a_timeout(tmp_path):
+    sc = rh.Scenario("stub", "", seconds=8, params=dict(timeout=0))
+    write_host(tmp_path / "host0-0.json", [host_row(f"gpu{i}") for i in range(16)])
+    assert rh.analyse(sc, tmp_path, rh.scenario_params(sc), msg.FRAME_SECONDS)["over_timeout"] is None
+
+
+def test_run_needs_a_new_directory(tmp_path):
+    (tmp_path / "notes.txt").write_text("keep me")
+    with pytest.raises(ValueError, match="not empty"):
+        rh.run(rh.Scenario("stub", "", seconds=1), tmp_path)
+    assert (tmp_path / "notes.txt").read_text() == "keep me"
+
+
+def test_main_fails_an_incomplete_run(tmp_path, monkeypatch):
+    s = dict(complete=False, incomplete=["no report from gpu3"])
+    monkeypatch.setattr(rh, "run", lambda sc, out: s)
+    monkeypatch.setattr(rh, "line", lambda s: "")
+    assert rh.main([str(tmp_path), "pf-clean-mc"]) == 1
+    s.update(complete=True, incomplete=[])
+    assert rh.main([str(tmp_path), "pf-clean-mc"]) == 0

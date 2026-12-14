@@ -40,6 +40,10 @@ t_write), with the per-bin row it writes and the arrival of each bit:
     channels     int [C]             Receiver::local(), the relayed channels with local bins
     t_write      float64 [T]         monotonic s of the frame's write
     t_arrival    float64 [T, C]      monotonic s of the first packet carrying a decision for the frame, NaN if none
+    t_release    float64 [T]         optional: monotonic s of the frame's release
+    t_deadline   float64 [T]         optional: monotonic s at which the frame's timeout fell due (inf with none)
+    run, pipeline, epoch             optional: the run, pipeline and epoch that wrote the file (read when present)
+A bit that arrived after t_deadline while the frame was still held was used (DESIGN.md, the release rules).
 DtvRelayReceiver writes this record when `record_dir` is set (kotekan#1995, branch pilotproxy-fixed-word), one
 file per `record_frames` frames, named <record_name>_<first seq>.npz. Every node gives its files the same name
 field by default, so the files of one pipeline are the ones with its coarse_freq list.
@@ -98,50 +102,109 @@ def read_bundle(path: str) -> dict:
 
 # ---------------------------------------------------------------- pairs
 
+def _stat_rows(stat) -> np.ndarray:
+    """dtv_stat rows [..., 2] as uint64, refusing what a cast would change: masked rows, fractions, negative or
+    out-of-range values."""
+    if isinstance(stat, np.ma.MaskedArray):
+        raise ValueError("dtv_stat rows are masked")
+    a = np.asarray(stat)
+    if a.shape[-1:] != (2,):
+        raise ValueError(f"dtv_stat rows have shape {a.shape}, not [..., 2]")
+    if a.dtype.kind == "O":
+        return np.array([msg.uint64(x, "dtv_stat") for x in a.ravel()], np.uint64).reshape(a.shape)
+    if a.dtype.kind not in "iu":
+        raise ValueError(f"dtv_stat rows must be integers, not {a.dtype}")
+    if a.dtype.kind == "i" and (a < 0).any():
+        raise ValueError("dtv_stat rows hold a negative value")
+    return a.astype(np.uint64)
+
+
 def flags(stat: np.ndarray, word: int) -> np.ndarray:
     """True where the gate rejects a frame: untested, d_rho = 0, or n_peak 2^16 > word d_rho (pilotproxy_v3_keep).
 
-    Exact: floats decide the rows clear of the boundary, and the rows near it are compared as integers.
+    Exact, for one row [2] as for rows [..., 2]: floats decide the rows clear of the boundary, and the rows near it
+    are compared as Python integers.
     """
-    stat = np.asarray(stat, dtype=np.uint64)
+    word = msg.uint64(word, "word")
+    stat = _stat_rows(stat)
     n, d = stat[..., 0], stat[..., 1]
     lhs, rhs = n.astype(np.float64) * 65536.0, float(word) * d.astype(np.float64)
-    out = lhs > rhs
+    out = np.array(lhs > rhs)  # writable, also for a single row
+    flat = out.reshape(-1)
     for i in np.flatnonzero(np.abs(lhs - rhs) <= 1e-9 * np.maximum(lhs, rhs)):
-        out.flat[i] = int(n.flat[i]) * 65536 > word * int(d.flat[i])
+        flat[i] = int(n.flat[i]) * 65536 > word * int(d.flat[i])
     return out | (d == 0) | ((n == 0) & (d == UNTESTED_D))
 
 
 def ratio(stat: np.ndarray) -> np.ndarray:
     """n_peak / d_rho, NaN for an untested row or d_rho = 0."""
-    stat = np.asarray(stat, dtype=np.uint64)
+    stat = _stat_rows(stat)
     n, d = stat[..., 0].astype(np.float64), stat[..., 1]
     bad = (d == 0) | ((stat[..., 0] == 0) & (d == UNTESTED_D))
     with np.errstate(divide="ignore", invalid="ignore"):
         return np.where(bad, np.nan, n / d.astype(np.float64))
 
 
+ACQUISITION_NS = 20_000_000  # dtv_stat windows of one acquisition agree on the time of FPGA seq 0 within this
+
+
 def load_pairs(paths, n_f: int) -> dict[int, tuple[np.ndarray, np.ndarray]]:
-    """{freq ID: (seq [T], stat [T, 2])} in time order, each frame once."""
+    """{freq ID: (seq [T], stat [T, 2])} in time order, each frame once.
+
+    Every file's shapes are checked before it is indexed, and every seq must lie on the frame grid. A frame two
+    files hold is kept once when both rows agree; rows that disagree stop the load and name both files, whatever
+    their order. Kotekan's HDF5 windows carry fpga_seq_time_nsec: windows whose time of FPGA seq 0 differs by more
+    than ACQUISITION_NS (another acquisition, or an F-engine resync) stop the load too. An .npz has no time, so
+    its frames are taken to be of one acquisition.
+    """
     parts = defaultdict(list)
+    sources = []
+    frame0 = {}  # time of FPGA seq 0 -> a file that gives it
+    seq_ns = msg.FRAME_SECONDS * 1e9 / n_f
     for path in expand(paths):
         if path.endswith(".npz"):
             z = np.load(path)
-            chunks = [(z["seq"].astype(np.int64), z["coarse_freq"], z["stat"])]
+            chunks = [(z["seq"], z["coarse_freq"], z["stat"], None)]
         else:
             from pilot_proxy.run_files import iter_windows
-            chunks = [(int(a["fpga_seq_num"]) + n_f * np.arange(d.shape[0], dtype=np.int64), a["coarse_freq"], d)
-                      for a, d in iter_windows(path)]
-        for seq, coarse, stat in chunks:
+            chunks = [(int(a["fpga_seq_num"]) + n_f * np.arange(np.shape(d)[0], dtype=np.int64), a["coarse_freq"], d,
+                       a.get("fpga_seq_time_nsec")) for a, d in iter_windows(path)]
+        for seq, coarse, stat, t_ns in chunks:
+            seq, coarse, stat = np.asarray(seq), np.asarray(coarse), np.asarray(stat)
+            if seq.ndim != 1 or coarse.ndim != 1 or stat.shape != (seq.size, coarse.size, 2):
+                raise ValueError(f"{path}: seq {seq.shape}, coarse_freq {coarse.shape} and stat {stat.shape} are not "
+                                 f"[T], [F] and [T, F, 2]")
+            if seq.dtype.kind not in "iu" or coarse.dtype.kind not in "iu":
+                raise ValueError(f"{path}: seq and coarse_freq must be integers")
+            seq = seq.astype(np.int64)
+            if np.any(seq % n_f):
+                raise ValueError(f"{path}: a frame seq is not a multiple of N_f = {n_f}")
+            if t_ns is not None and seq.size:
+                f0 = int(t_ns) - round(int(seq[0]) * seq_ns)
+                other = next((k for k in frame0 if abs(k - f0) > ACQUISITION_NS), None)
+                if other is not None:
+                    raise ValueError(f"{path} and {frame0[other]}: dtv_stat windows of different acquisitions (time "
+                                     f"of FPGA seq 0 {f0} and {other} ns)")
+                frame0.setdefault(f0, path)
+            stat = _stat_rows(stat)
+            sources.append(path)
             for col, k in enumerate(int(c) for c in coarse):
                 if k >= 0:
-                    parts[k].append((seq, np.asarray(stat)[:, col]))
+                    parts[k].append((seq, stat[:, col], len(sources) - 1))
     out = {}
     for k, chunks in parts.items():
         seq = np.concatenate([c[0] for c in chunks])
-        stat = np.concatenate([c[1] for c in chunks]).astype(np.uint64)
+        stat = np.concatenate([c[1] for c in chunks])
+        src = np.concatenate([np.full(c[0].size, c[2]) for c in chunks])
         order = np.argsort(seq, kind="stable")
-        seq, stat = seq[order], stat[order]
+        seq, stat, src = seq[order], stat[order], src[order]
+        again = np.flatnonzero(seq[1:] == seq[:-1]) + 1
+        clash = again[(stat[again] != stat[again - 1]).any(axis=1)]
+        if clash.size:
+            i = int(clash[0])
+            raise ValueError(f"freq {k} frame {int(seq[i])}: {sources[src[i - 1]]} and {sources[src[i]]} hold "
+                             f"different dtv_stat rows (a restart that reused sequence numbers is the likely cause; "
+                             f"read each run on its own)")
         first = np.r_[True, seq[1:] != seq[:-1]]
         out[k] = (seq[first], stat[first])
     return out
@@ -268,6 +331,24 @@ def _power(h, f: int) -> np.ndarray:
     return _median_auto(h["vis"][f, cols, :].real, _get(h, "flags")[f][inputs] > 0)
 
 
+COUNT_FIELDS = ("length", "valid", "pl", "rfi_only", "dtv", "enabled", "excision")
+
+
+def _unique(k: int, a: dict) -> dict:
+    """The samples of freq k sorted by start, each start once. Two samples with one start (a file read twice, or
+    a sample in both CHIME's raw and archive files) are kept once when their counts agree; counts that differ stop
+    the load."""
+    order = np.argsort(a["start"], kind="stable")
+    a = {name: v[order] for name, v in a.items()}
+    again = np.flatnonzero(a["start"][1:] == a["start"][:-1]) + 1
+    for i in again:
+        for name in COUNT_FIELDS:
+            if name in a and not np.array_equal(a[name][i], a[name][i - 1], equal_nan=True):
+                raise ValueError(f"freq {k}: two N2 samples start at {int(a['start'][i])} with different {name}")
+    first = np.r_[True, a["start"][1:] != a["start"][:-1]] if a["start"].size else np.zeros(0, bool)
+    return {name: v[first] for name, v in a.items()}
+
+
 def _finish(rows) -> dict[int, dict[str, np.ndarray]]:
     """Concatenate, drop the bins not added, sort by start, and add pl_dtv = length - valid - rfi_only (and, where
     the file has the packet loss apart, dtv = pl_dtv - pl)."""
@@ -275,12 +356,11 @@ def _finish(rows) -> dict[int, dict[str, np.ndarray]]:
     for k, r in rows.items():
         a = {name: np.concatenate(v) for name, v in r.items()}
         keep = a.pop("added") & (a["length"] > 0)
-        order = np.argsort(a["start"][keep], kind="stable")
-        a = {name: v[keep][order] for name, v in a.items()}
+        a = {name: v[keep] for name, v in a.items()}
         a["pl_dtv"] = a["length"] - a["valid"] - a["rfi_only"]
         if "dtv" not in a:
             a["dtv"] = a["pl_dtv"] - a["pl"]
-        out[k] = a
+        out[k] = _unique(k, a)
     return out
 
 
@@ -295,8 +375,7 @@ def _merge(parts: list[dict]) -> dict[int, dict[str, np.ndarray]]:
     out = {}
     for k, r in rows.items():
         a = {name: np.concatenate(v) for name, v in r.items() if len(v) == len(r["start"])}
-        order = np.argsort(a["start"], kind="stable")
-        out[k] = {name: v[order] for name, v in a.items()}
+        out[k] = _unique(k, a)
     return out
 
 
@@ -320,15 +399,16 @@ def _load_hdf5n2(paths, instrument: int, want=None, power: bool = False) -> dict
             ids = freq_ids(instrument, h["index_map/freq"]["centre"])
             start = h["fpga_start_tick"][()].astype(np.int64)
             length = h["frame_length_fpga_ticks"][()].astype(np.int64)
-            excision = h["rfi_frame_excision_enabled"][()].astype(bool) if "rfi_frame_excision_enabled" in h \
-                else np.zeros(start.size, bool)
+            # hdf5N2Write records the second-stage switch per freq and time ([F, T]); older files per time ([T])
+            exc = h["rfi_frame_excision_enabled"][()] if "rfi_frame_excision_enabled" in h else None
             for f, k in enumerate(ids):
                 if want is not None and int(k) not in want:
                     continue
                 r = rows[int(k)]
                 r["start"].append(start)
                 r["length"].append(length)
-                r["excision"].append(excision)
+                r["excision"].append(np.zeros(start.size, bool) if exc is None
+                                     else np.asarray(exc[f] if np.ndim(exc) == 2 else exc).astype(bool))
                 r["added"].append(h["frames_added"][f].astype(bool))
                 r["enabled"].append(h["frac_dtv_mask_enabled"][f].astype(np.float64) if "frac_dtv_mask_enabled" in h
                                     else np.full(start.size, np.nan))
@@ -463,6 +543,8 @@ def load_chime_raw(paths, instrument: int = msg.CHIME_UPGRADE, want=None, power:
                 continue
             fr = frames[:, f]
             m = fr["meta"]
+            if np.any((fr["valid"] == 1) & (m["freq_id"] != k)):
+                raise ValueError(f"{stem}: a frame of freq {int(k)} in index_map/freq carries another freq_id")
             r = rows[int(k)]
             _chime_row(r, m["fpga_seq"].astype(np.int64), m["fpga_length"].astype(np.int64),
                        m["fpga_total"].astype(np.int64), m["rfi_total"].astype(np.int64), fr["valid"] == 1)
@@ -472,14 +554,24 @@ def load_chime_raw(paths, instrument: int = msg.CHIME_UPGRADE, want=None, power:
     return _finish(rows)
 
 
+TIMEBASE_RESIDUAL_NS = 1_000_000  # samples of one clock lie within this of the fitted line
+
+
 def fit_timebase(seq: np.ndarray, t_ns: np.ndarray) -> tuple[int, int] | None:
-    """(frame0_unix_ns, fpga_seq_length_ns) from the sample times, None with fewer than two."""
+    """(frame0_unix_ns, fpga_seq_length_ns) from the sample times, None with fewer than two. Integer arithmetic
+    throughout (a float64 at 1.7e18 ns rounds to 256 ns); a sample off the fitted line by more than
+    TIMEBASE_RESIDUAL_NS stops the fit."""
     seq, i = np.unique(np.asarray(seq, np.int64), return_index=True)
     t_ns = np.asarray(t_ns, np.int64)[i]
     if seq.size < 2:
         return None
-    seq_ns = int(round((t_ns[-1] - t_ns[0]) / (seq[-1] - seq[0])))
-    return int(round(float(np.median(t_ns - seq * seq_ns)))), seq_ns
+    seq_ns = round((int(t_ns[-1]) - int(t_ns[0])) / (int(seq[-1]) - int(seq[0])))
+    off = np.sort(t_ns - seq * seq_ns)
+    frame0 = int(off[(off.size - 1) // 2]) + (int(off[off.size // 2]) - int(off[(off.size - 1) // 2])) // 2
+    worst = int(np.abs(off - frame0).max())
+    if worst > TIMEBASE_RESIDUAL_NS:
+        raise ValueError(f"the N2 sample times are {worst} ns off one clock of {seq_ns} ns per FPGA seq")
+    return frame0, seq_ns
 
 
 def n2_timebase(paths) -> tuple[int, int] | None:
@@ -494,8 +586,8 @@ def n2_timebase(paths) -> tuple[int, int] | None:
             if stem in stems:
                 continue
             stems.add(stem)
-            m = read_chime_raw(stem)[1]["meta"]
-            m = m[m["fpga_length"] > 0]
+            fr = read_chime_raw(stem)[1]
+            m = fr["meta"][(fr["valid"] == 1) & (fr["meta"]["fpga_length"] > 0)]
             seq.append(m["fpga_seq"].astype(np.int64))
             t_ns.append(m["ctime_sec"].astype(np.int64) * 10**9 + m["ctime_nsec"].astype(np.int64))
             continue
@@ -521,39 +613,35 @@ def state_of(enabled: float) -> str:
     return "on" if enabled >= ON else "off" if enabled <= OFF else "switched"
 
 
-def tick_check(st: str, dtv: int, expected: int, pl: int, excision: bool) -> bool:
-    """A bin's DTV-skipped ticks against the ticks of its skipped pairs. Mask off: none. Mask on: all of them, less
-    the lost samples (they stay in the packet-loss count); under RFI frame excision a pair skipped by the RFI mask
-    counts as RFI, so only the upper bound holds. The lower bound, expected - pl, counts every skipped pair only
-    while pl is under one pair's ticks: `unchecked` takes the other mask-on samples out before this check."""
-    if st == "off":
-        return dtv == 0
-    low = 0 if excision else expected - pl
-    return low <= dtv <= expected
+def sample_verdict(a: dict, t: int, st: str, expected: int, pair_ticks: int) -> str:
+    """N2 sample t of a gated bin against the DTV ticks its skipped pairs predict, `expected` = 2 N_f per pair.
 
-
-def unchecked(a: dict, t: int, st: str, expected: int, out: dict, pair_ticks: int) -> bool:
-    """True when sample t cannot confirm the gate; it counts in out["unchecked"].
-
-    A sample that does not record its DTV-skipped ticks (CHIME's files): a mask-on one whose lost ticks,
-    pl_dtv = length - valid - rfi_only, fall short of the flagged pairs' also counts in out["lost_below_flagged"].
-    Without RFI frame excision (which CHIME's files do not record) pl_dtv is the DTV ticks plus the kept pairs'
-    lost samples, so it cannot be below them.
-
-    A mask-on sample with flagged pairs that lost at least one pair's ticks (pl >= pair_ticks = 2 N_f), without
-    RFI frame excision: tick_check's lower bound would pass a gate that skipped a pair fewer, and with
-    pl >= expected a gate that skipped none. It also counts in out["lossy"]. A sample with more DTV ticks than
-    expected is not taken out: tick_check fails it."""
+    N2Accumulate takes each even-odd pair in order (N2Accumulate.cpp, the loop over frequencies): its lost
+    samples always count as packet loss; a pair the second-stage RFI frame mask rejects counts whole as RFI and is
+    then never DTV-skipped; a pair the DTV gate rejects adds its ticks less its lost samples to the DTV count; the
+    first-stage RFI ticks count only for the pairs neither rejects. The DTV ticks D, the loss L and the remaining
+    RFI ticks R (rfi_only) of a sample are therefore bound by
+        mask off:                              D = 0
+        mask on, no second-stage excision:     max(0, E - L) <= D <= E
+        mask on, second-stage excision on:     max(0, E - L - R) <= D <= E
+    with every count in [0, length]. Returns
+      'unknown'    the files keep no DTV count (CHIME's archive and raw files);
+      'fail'       a count is out of range or breaks the bound;
+      'ambiguous'  within the bound, but mask on with flagged pairs and L (plus R under second-stage excision) of
+                   a pair's ticks or more, so a gate that skipped a pair fewer would give the same counts;
+      'pass'       within the bound, and the counts fix the number of skipped pairs.
+    """
     if not np.isfinite(a["dtv"][t]):
-        out["unchecked"] += 1
-        if st == "on" and a["pl_dtv"][t] < expected:
-            out["lost_below_flagged"] += 1
-        return True
-    if st == "on" and expected and a["pl"][t] >= pair_ticks and not a["excision"][t] and a["dtv"][t] <= expected:
-        out["unchecked"] += 1
-        out["lossy"] += 1
-        return True
-    return False
+        return "unknown"
+    length, valid, pl, rfi, dtv = (int(a[x][t]) for x in ("length", "valid", "pl", "rfi_only", "dtv"))
+    if min(valid, pl, rfi, dtv) < 0 or max(valid, pl, rfi) > length:
+        return "fail"
+    if st == "off":
+        return "pass" if dtv == 0 else "fail"
+    slack = pl + (rfi if a["excision"][t] else 0)
+    if not max(0, expected - slack) <= dtv <= expected:
+        return "fail"
+    return "ambiguous" if expected and slack >= pair_ticks else "pass"
 
 
 # ---------------------------------------------------------------- mask schedule
@@ -577,33 +665,51 @@ def _enabled(v: str) -> bool:
     raise ValueError(f"enabled must be true, false, 1 or 0, not {v!r}")
 
 
-def load_schedule(path) -> list[tuple[int, bool]]:
-    """(switch time in ns, enabled) of each switch that takes effect, in time order."""
+def load_schedule(path, reposts: list | None = None) -> list[tuple[int, bool]]:
+    """(switch time in ns, enabled) of each switch that takes effect, in time order.
+
+    A switch posted again to the same state (a read-back that failed, re-posted with a later valid time) is taken
+    at its last time. Each Kotekan stage holds one pending switch, so a stage that took the first POST switches at
+    the first time: DtvRfiMask and N2Accumulate can disagree in between. Each such (first, last) time is appended
+    to reposts when given."""
     out = []
     with open(path, newline="") as f:
         for r in csv.DictReader(f):
             t = int(r["valid_at_time_ns"])
+            enabled = _enabled(r["enabled"])
             posted = (r.get("posted_time_ns") or "").strip()
+            first = None
             if posted:
                 t = switch_time_ns(t, int(posted))
                 if out and out[-1][0] > int(posted):  # still pending at this POST: replaced
+                    if out[-1][1] == enabled:
+                        first = out[-1][0]
                     out.pop()
+            if out and out[-1][1] == enabled and first is None:
+                first = out[-1][0]  # the same state again: a re-post after the first time passed
+                out.pop()
             if out and t < out[-1][0]:
                 raise ValueError(f"{path}: the switch at {t} ns comes before the one at {out[-1][0]} ns")
-            out.append((t, _enabled(r["enabled"])))
+            if first is not None and reposts is not None:
+                reposts.append((min(first, t), max(first, t)))
+            out.append((t, enabled))
     return out
 
 
 class Schedule:
     """The mask state the schedule gives each frame, from the first frame whose seq is at or after the switch's S."""
 
-    def __init__(self, switches: list[tuple[int, bool]], frame0_ns: int, seq_ns: int):
+    def __init__(self, switches: list[tuple[int, bool]], frame0_ns: int, seq_ns: int, reposts=()):
         t = np.array([s[0] for s in switches], np.int64)
         self.seq = np.where(t < frame0_ns, 0, (t - frame0_ns) // seq_ns)
         self.enabled = np.array([s[1] for s in switches], bool)
         self.frame0_ns, self.seq_ns = int(frame0_ns), int(seq_ns)
+        to_seq = lambda t: max(0, (int(t) - self.frame0_ns) // self.seq_ns)
+        self.unresolved = [(to_seq(a), to_seq(b)) for a, b in reposts]  # seq spans the stages may disagree over
 
     def _span(self, first, last) -> str:
+        if any(a <= last and first <= b for a, b in self.unresolved):
+            return "unresolved"
         i0 = np.searchsorted(self.seq, first, side="right") - 1
         i1 = np.searchsorted(self.seq, last, side="right") - 1
         if i0 < 0:
@@ -612,8 +718,8 @@ class Schedule:
         return "on" if e.all() else "off" if not e.any() else "mixed"
 
     def samples(self, start, length, n_f: int) -> np.ndarray:
-        """on, off, mixed or unscheduled per N2 sample [start, start + length): the states of its frames, which
-        start at start + j n_f."""
+        """on, off, mixed, unresolved (inside a re-posted switch's interval) or unscheduled per N2 sample
+        [start, start + length): the states of its frames, which start at start + j n_f."""
         start, length = np.asarray(start, np.int64), np.asarray(length, np.int64)
         last = start + (-(-length // n_f) - 1) * n_f
         return np.array([self._span(a, b) for a, b in zip(start, last)], dtype=object)
@@ -635,24 +741,29 @@ class Schedule:
 
 
 def label_states(n2: dict, schedule: Schedule | None, n_f: int) -> dict:
-    """Give each N2 sample its mask state, a["state"]: on, off, switched (left out) or unscheduled (left out).
+    """Give each N2 sample its mask state, a["state"]: on, off, switched, unresolved or unscheduled (the last three
+    left out).
 
-    frac_dtv_mask_enabled decides where the files have it, the schedule elsewhere (a mixed sample is switched).
+    frac_dtv_mask_enabled decides where the files have it, the schedule elsewhere (a mixed sample is switched). A
+    sample the schedule gives as unresolved is unresolved whatever the file says: frac_dtv_mask_enabled is
+    N2Accumulate's state, and DtvRfiMask may not have switched with it.
     Also a["schedule"], the schedule's state, when there is a schedule. Returns the disagreements between the two.
     """
     disagree, n = [], 0
     for k, a in n2.items():
         have = np.isfinite(a["enabled"])
+        if np.any((a["enabled"][have] < 0) | (a["enabled"][have] > 1)):
+            raise ValueError(f"freq {k}: frac_dtv_mask_enabled outside [0, 1]")
         state = np.array([state_of(v) if h else None for v, h in zip(a["enabled"], have)], dtype=object)
         if schedule is not None:
             sched = schedule.samples(a["start"], a["length"], n_f)
             a["schedule"] = sched
             as_file = np.where(sched == "mixed", "switched", sched)
-            for t in np.flatnonzero(have & (sched != "unscheduled") & (as_file != state)):
+            for t in np.flatnonzero(have & ~np.isin(sched, ["unscheduled", "unresolved"]) & (as_file != state)):
                 n += 1
                 if len(disagree) < 50:
                     disagree.append(dict(freq=int(k), start=int(a["start"][t]), file=state[t], schedule=sched[t]))
-            state = np.where(have, state, as_file)
+            state = np.where(have & (sched != "unresolved"), state, as_file)
         elif not have.all():
             raise ValueError("the N2 files do not record frac_dtv_mask_enabled: give --schedule")
         a["state"] = state
@@ -679,11 +790,12 @@ def schedule_checks(n2: dict, schedule: Schedule, metrics: list[dict] | None = N
     """
     report, checks, not_run = {}, {}, {}
     states = {s: int(sum((a["schedule"] == s).sum() for a in n2.values()))
-              for s in ("on", "off", "mixed", "unscheduled")}
+              for s in ("on", "off", "mixed", "unresolved", "unscheduled")}
     unscheduled = f"{states['unscheduled']} of {sum(states.values())} N2 samples are unscheduled"
     if disagreements is not None:
         name = "frac_dtv_mask_enabled agrees with the schedule"
-        compared = sum(int((np.isfinite(a["enabled"]) & (a["schedule"] != "unscheduled")).sum()) for a in n2.values())
+        compared = sum(int((np.isfinite(a["enabled"]) & ~np.isin(a["schedule"], ["unscheduled", "unresolved"])).sum())
+                       for a in n2.values())
         report["schedule_samples_compared"] = compared
         if compared:
             checks[name] = disagreements == 0
@@ -715,7 +827,7 @@ def schedule_checks(n2: dict, schedule: Schedule, metrics: list[dict] | None = N
         for pts in series.values():
             active += [(t - lag_ns, t) for t, v in sorted(pts) if v > 0]
         in_off = [w for w in active if schedule.times(*w) == "off"]
-        times = [r["time_ns"] for r in metrics]
+        times = [t for pts in series.values() for t, _ in pts]  # the coverage of the DTV series themselves
         covered = [(lo, hi) for lo, hi in schedule.on_blocks()
                    if times and min(times) <= lo and (hi is not None and hi <= max(times))]
         quiet = [b for b in covered if not any(lo < b[1] and hi > b[0] for lo, hi in active)]
@@ -768,7 +880,8 @@ def read_schedule(path, n2_paths, timebase=None) -> Schedule | None:
                              "and --seq-ns")
         frame0 = found[0] if frame0 is None else frame0
         seq_ns = found[1] if seq_ns is None else seq_ns
-    return Schedule(load_schedule(path), frame0, seq_ns)
+    reposts = []
+    return Schedule(load_schedule(path, reposts), frame0, seq_ns, reposts)
 
 
 # ---------------------------------------------------------------- receiver records and metrics
@@ -779,14 +892,18 @@ def load_receiver(paths) -> list[dict]:
         z = np.load(path, allow_pickle=False)
         r = {k: z[k] for k in z.files}
         r["name"] = str(r.get("name", Path(path).stem))
+        r["path"] = str(path)
         out.append(r)
     return out
 
 
-def save_receiver(path, name, coarse_freq, seq, codes, channels, t_write, t_arrival):
+def save_receiver(path, name, coarse_freq, seq, codes, channels, t_write, t_arrival, t_release=None,
+                  t_deadline=None):
+    times = {k: np.asarray(v, np.float64) for k, v in (("t_release", t_release), ("t_deadline", t_deadline))
+             if v is not None}
     np.savez(path, name=np.array(name), coarse_freq=np.asarray(coarse_freq, int), seq=np.asarray(seq, np.int64),
              codes=np.asarray(codes, np.uint8), channels=np.asarray(channels, int),
-             t_write=np.asarray(t_write, np.float64), t_arrival=np.asarray(t_arrival, np.float64))
+             t_write=np.asarray(t_write, np.float64), t_arrival=np.asarray(t_arrival, np.float64), **times)
 
 
 def load_metrics(path) -> list[dict]:

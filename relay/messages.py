@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import operator
 import struct
 from fractions import Fraction
 from functools import lru_cache
@@ -80,18 +81,37 @@ def params_from_args(args) -> Params:
     return check_params(Params(**{f.name: getattr(args, f.name) for f in dataclasses.fields(Params)}))
 
 
+def uint64(value, name: str = "value") -> int:
+    """A uint64 value as a Python int: an int or a NumPy integer in [0, 2^64 - 1]. A float, a bool or a value out
+    of range is refused, so that no product below wraps or rounds as NumPy's fixed-width integers would."""
+    if isinstance(value, bool):
+        raise TypeError(f"{name} must be an integer, not a bool")
+    try:
+        v = operator.index(value)
+    except TypeError:
+        raise TypeError(f"{name} must be an integer, not {type(value).__name__}") from None
+    if not 0 <= v < 2**64:
+        raise ValueError(f"{name} {v} is outside [0, 2**64 - 1]")
+    return v
+
+
 def keep(n_peak: int, d_rho: int, word: int) -> int:
-    """pilotproxy_v3_keep of cuda/pilotproxy_decision.h: 1 keeps, 0 flags, -1 when d_rho = 0."""
-    if d_rho == 0:
+    """pilotproxy_v3_keep of cuda/pilotproxy_decision.h: 1 keeps, 0 flags, -1 when d_rho = 0.
+
+    Exact: the operands are Python integers, whatever integer type the caller passes (a NumPy uint64 product
+    wraps at 2^64 and would turn a flag into a keep). Equality keeps."""
+    n, d, w = uint64(n_peak, "n_peak"), uint64(d_rho, "d_rho"), uint64(word, "word")
+    if d == 0:
         return -1
-    return int(n_peak * 2**16 <= word * d_rho)
+    return int(n * 2**16 <= w * d)
 
 
 def decide(pair: Pair, word: int) -> int:
     """The pilot node's decision of one dtv_stat row at its channel's fixed word."""
-    if tuple(pair) == UNTESTED_PAIR:
+    n, d = (uint64(x, "dtv_stat") for x in pair)
+    if (n, d) == UNTESTED_PAIR:
         return NO_DECISION
-    k = keep(*pair, word)
+    k = keep(n, d, word)
     return NO_DECISION if k < 0 else KEEP if k else FLAG
 
 
@@ -127,6 +147,12 @@ class Roles(NamedTuple):
     pilots: dict[int, int]  # receiver_channel_id of each pilot the detector binds where it is local
 
 
+def _integer(value, name: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise ValueError(f"{name} must be an integer, not {value!r}")
+    return value
+
+
 def bundle_roles(pilot_profiles: dict, permanent: frozenset[int] = frozenset(),
                  mask_control: bool = False) -> Roles:
     """Roles of the channels of a fine_decision_v3 bundle under the cluster-wide permanent list P.
@@ -139,15 +165,17 @@ def bundle_roles(pilot_profiles: dict, permanent: frozenset[int] = frozenset(),
     mask_control); otherwise it is bound but neither relayed nor masked. A pending_campaign channel must have
     its pilot in P, as the detector requires, and a relayed channel of an older decision version is refused.
     A bundle the detector refuses is refused too: a channel outside 14 to 37, a physical_channel or
-    receiver_channel_id given twice, or a control other than channel 37.
+    receiver_channel_id given twice, or a control other than channel 37. physical_channel, receiver_channel_id
+    and the word must be JSON integers: a fraction or a string is refused, not rounded or parsed.
     """
     words, masked, pilots = {}, set(), {}
     channels, receivers = set(), set()
     for row in pilot_profiles.get("profiles", []):
-        c, cal = int(row["physical_channel"]), row.get("fine_calibration", {})
+        c, cal = _integer(row["physical_channel"], "physical_channel"), row.get("fine_calibration", {})
         if not FIRST_CHANNEL <= c <= CONTROL_CHANNEL:
             raise ValueError(f"channel {c} is outside 14 to 37")
         status, rid = cal.get("status"), row.get("receiver_channel_id")
+        rid = None if rid is None else _integer(rid, f"channel {c} receiver_channel_id")
         if c in channels or (rid is not None and int(rid) in receivers):
             raise ValueError(f"channel {c}: a physical_channel or receiver_channel_id is in the bundle twice")
         if (c == CONTROL_CHANNEL) != (status == "control"):
@@ -169,8 +197,8 @@ def bundle_roles(pilot_profiles: dict, permanent: frozenset[int] = frozenset(),
             continue
         if cal.get("decision_version") != "fine_decision_v3":
             raise ValueError(f"channel {c} is {cal.get('decision_version')}, and the relay needs fine_decision_v3")
-        word = int(cal["power_limit_multiplier_q16"] if "power_limit_multiplier_q16" in cal
-                   else cal["cfar_multiplier_q16"])
+        word = _integer(cal["power_limit_multiplier_q16"] if "power_limit_multiplier_q16" in cal
+                        else cal["cfar_multiplier_q16"], f"channel {c} word")
         if not 0 < word < 2**64:
             raise ValueError(f"channel {c} word must be in [1, 2**64 - 1]")
         words[c] = word
@@ -186,9 +214,19 @@ def bundle_hash(profiles_path: str, weights_path: str) -> int:
     return int.from_bytes(digest.digest()[:8], "big")
 
 
+def check_frequencies(coarse_freq) -> tuple[int, ...]:
+    """A node's coarse_freq list, refused when it names a freq twice: the pilot's dtv_stat row would then depend on
+    which copy a reader takes."""
+    freqs = tuple(coarse_freq)
+    if len(set(freqs)) != len(freqs):
+        twice = sorted({k for k in freqs if freqs.count(k) > 1})
+        raise ValueError(f"coarse_freq names {twice} more than once")
+    return freqs
+
+
 def bound_pilots(roles: Roles, coarse_freq) -> dict[int, int]:
     """Local index of each relayed pilot the detector binds on a node, by physical_channel: its dtv_stat row."""
-    index = {k: f for f, k in enumerate(coarse_freq)}
+    index = {k: f for f, k in enumerate(check_frequencies(coarse_freq))}
     return {c: index[rid] for c, rid in roles.pilots.items() if rid in index and c in roles.words}
 
 
@@ -230,6 +268,16 @@ def group(c: int, base: str = "239.77.0.0") -> str:
     """The multicast group of channel c: the base address plus c."""
     a = int.from_bytes(bytes(map(int, base.split("."))), "big") + c
     return ".".join(str(b) for b in a.to_bytes(4, "big"))
+
+
+PILOT_OFFSET = 0.309441  # MHz, the ATSC pilot above its channel's lower edge (ATSC A/53 Part 2)
+
+
+def pilot_bin(instrument: int, c: int) -> int:
+    """The coarse_freq of the bin nearest channel c's pilot."""
+    nu = 470 + 6 * (c - 14) + PILOT_OFFSET
+    w = BIN_WIDTH[instrument]
+    return round(nu / w) if instrument == PATHFINDER else round((800 - nu) / w)
 
 
 @lru_cache(maxsize=None)

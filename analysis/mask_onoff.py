@@ -21,11 +21,19 @@ the flagged fraction, 2 N_f flagged pairs / frame_length. Mask on: the DTV-excis
 flagged pairs, less at most the bin's lost samples. A mask-on bin with flagged pairs that lost one pair's ticks
 (2 N_f) or more cannot tell a skipped pair from lost samples: it is left out and counted. Mask off: zero.
 
+A relayed channel is checked only on positive evidence: every one of its bins (msg.bin_channels) must have an N2
+sample, and each must have a mask-on sample in which the pairs flag frames and a mask-off sample. A channel that
+lacks one is reported NOT RUN, with the bins, and neither row is accepted for it: a level fitted where no pair was
+ever vetoed, or on part of a channel, shows nothing. With no relayed channel checked (none in the bundle, or none
+with that evidence) there is no check, and the status is 2.
+
 Row 5. Power is the median autocorrelation over the good inputs. Per channel, the spectrogram (power against bin
 and time) and the time-averaged spectrum in each state. The pilot line test: E = pilot-bin power over the median
-of its sister bins, minus 1. In the mask-off bins E is fitted as a x + b, with x the mean of n_peak/d_rho - 1
-over the bin's frames; sigma is the scatter about the fit. In the mask-on bins the prediction is a x_kept + b,
-with x_kept over the kept frames only. The line is removed when the mean mask-on residual is within 3 standard
+of its sister bins, minus 1, over the N2 bins in which the pilot and every sister bin have a sample of the same
+length and state. In the mask-off bins E is fitted as a x + b, with x the mean of n_peak/d_rho - 1 over the
+bin's frames; sigma is the scatter about the fit. In the mask-on bins the prediction is a x_kept + b, with
+x_kept over the frames the pilot bin's own gate keeps (its every channel's pilot and, with --records, the
+receiver's rule masks, as in Row 4). The line is removed when the mean mask-on residual is within 3 standard
 errors, sigma sqrt(1/n_on + 1/n_off + (mean x_kept - mean x_off)^2 / S_xx), and the mean mask-on E lies more than
 3 sigma sqrt(1/n_on + 1/n_off) below the mean mask-off E. "Far below" has no agreed number; 3 sigma is a working
 value. Checked for the relayed channels; the control, when not masked, is reported.
@@ -78,29 +86,38 @@ def bin_flags(k: int, instrument: int, channel_flags: dict, records: list[dict])
 
 
 def row4(n2: dict, frames: rec.Frames | None, n_f: int) -> dict:
-    out = {s: dict(bins=0, failed=0, excised=0.0, flagged=0.0) for s in ("on", "off")}
-    out.update(switched=0, unscheduled=0, uncovered=0, unchecked=0, lossy=0, lost_below_flagged=0, failures=[])
+    out = {s: dict(bins=0, failed=0, excised=0.0, flagged=0.0, flagged_pairs=0) for s in ("on", "off")}
+    out.update(switched=0, unresolved=0, unscheduled=0, uncovered=0, unchecked=0, ambiguous=0, lost_below_flagged=0,
+               failures=[], on_samples_flagged=0, off_samples=0)
     for t in range(n2["start"].size):
         st = n2["state"][t]
         if st not in ("on", "off"):
             out[st] += 1
             continue
-        if frames is None:
-            expected = 0
-        else:
+        expected = 0
+        if frames is not None and st == "on":
             p = frames.pairs(n2["start"][t], n2["length"][t])
             if p[2]:
                 out["uncovered"] += 1
                 continue
             expected = 2 * n_f * p[1]
-        if rec.unchecked(n2, t, st, expected, out, 2 * n_f):
+        out["on_samples_flagged"] += st == "on" and expected > 0
+        out["off_samples"] += st == "off"
+        verdict = rec.sample_verdict(n2, t, st, expected, 2 * n_f)
+        if verdict == "unknown":
+            out["unchecked"] += 1
+            out["lost_below_flagged"] += st == "on" and n2["pl_dtv"][t] < expected
+            continue
+        if verdict == "ambiguous":
+            out["ambiguous"] += 1
             continue
         length, dtv = int(n2["length"][t]), int(n2["dtv"][t])
         s = out[st]
         s["bins"] += 1
         s["excised"] += dtv / length
         s["flagged"] += expected / length
-        if not rec.tick_check(st, dtv, expected, int(n2["pl"][t]), bool(n2["excision"][t])):
+        s["flagged_pairs"] += expected // (2 * n_f)
+        if verdict == "fail":
             s["failed"] += 1
             out["failures"].append(dict(start=int(n2["start"][t]), state=st, expected_ticks=expected, dtv_ticks=dtv))
     for st in ("on", "off"):
@@ -123,11 +140,16 @@ def pilot_line(n2: dict, pilot: int, sisters: list[int], frames: rec.Frames) -> 
     i = np.searchsorted(a["start"], start)
     st = a["state"][i]
     length = a["length"][i]
+    same = np.ones(start.size, bool)
+    for k in sisters:
+        j = np.searchsorted(n2[k]["start"], start)
+        same &= (n2[k]["state"][j] == st) & (n2[k]["length"][j] == length)
+    st = np.where(same, st, "unmatched")
     x_all = np.array([frames.all_value(s, n) for s, n in zip(start, length)])
     x_kept = np.array([frames.kept_value(s, n) for s, n in zip(start, length)])
     off = (st == "off") & np.isfinite(e) & np.isfinite(x_all)
     on = (st == "on") & np.isfinite(e) & np.isfinite(x_kept)
-    out = dict(bins_on=int(on.sum()), bins_off=int(off.sum()))
+    out = dict(bins_on=int(on.sum()), bins_off=int(off.sum()), unmatched=int((~same).sum()))
     if off.sum() < 3 or not on.any():
         return out
     xo, xk = x_all[off], x_kept[on]
@@ -204,8 +226,11 @@ def run(instrument: int, bundle: dict, stat_paths, n2_paths, record_paths=(), ma
     pilots = rec.bundle_words(bundle, mask_control)
     pairs = rec.load_pairs(stat_paths, n_f)
     records = rec.load_receiver(record_paths) if record_paths else []
+    if record_paths and not records:
+        raise ValueError(f"--records {list(record_paths)} names no file")
     channels = sorted(set(roles.words) | ({msg.CONTROL_CHANNEL} if msg.CONTROL_CHANNEL in roles.pilots else set()))
-    want = {k for c in channels for k in range(8192) if c in msg.bin_channels(instrument, k)}
+    claimed = {c: [k for k in range(8192) if c in msg.bin_channels(instrument, k)] for c in channels}
+    want = {k for c in channels for k in claimed[c]}
     n2 = rec.load_n2(n2_paths, instrument, want, power=True)
     schedule = rec.read_schedule(schedule_path, n2_paths, timebase)
     labels = rec.label_states(n2, schedule, n_f)
@@ -213,34 +238,47 @@ def run(instrument: int, bundle: dict, stat_paths, n2_paths, record_paths=(), ma
         origin = min(int(a["start"][0]) for a in n2.values() if a["start"].size)
     channel_flags = {c: (pairs[k][0], rec.flags(pairs[k][1], w)) for k, (c, w) in pilots.items() if k in pairs}
     report = dict(pair_origin=origin, channels={}, skipped={})
-    checks_ok, unchecked_row4 = [], False
+    not_run = {} if roles.words else {"row 4 and row 5": "the bundle relays no channel"}
+    checks_ok, unchecked_row4, relayed_checked = [], False, False
     for c in channels:
         bins = sorted(k for k in n2 if c in msg.bin_channels(instrument, k))
         pilot = roles.pilots[c]
         r = dict(pilot=pilot, bins=bins, row4={})
+        flags_of = {}
         for k in bins:
-            bf = bin_flags(k, instrument, channel_flags, records)
+            flags_of[k] = bf = bin_flags(k, instrument, channel_flags, records)
             frames = rec.Frames(*bf, origin, n_f) if bf is not None else None
             r["row4"][str(k)] = row4(n2[k], frames, n_f)
         checked = any(x["on"]["bins"] + x["off"]["bins"] for x in r["row4"].values())
-        r["row4_pass"] = None if not checked and any(x["unchecked"] > x["lossy"] for x in r["row4"].values()) else \
+        r["row4_pass"] = None if not checked and any(x["unchecked"] for x in r["row4"].values()) else \
             all(x["on"]["failed"] == 0 and x["off"]["failed"] == 0 for x in r["row4"].values()) \
             and any(x["on"]["bins"] for x in r["row4"].values())
         sisters = [k for k in bins if k != pilot and msg.bin_channels(instrument, k) == (c,)]
-        if pilot in n2 and pilot in pairs and sisters:
+        if pilot in n2 and pilot in pairs and sisters and flags_of.get(pilot) is not None:
             seq, stat = pairs[pilot]
-            flag = rec.flags(stat, pilots[pilot][1]) if pilot in pilots else np.zeros(seq.size, bool)
-            frames = rec.Frames(seq, flag, origin, n_f, rec.ratio(stat) - 1)
-            r["row5"] = pilot_line(n2, pilot, sisters, frames)
+            gate_seq, gate_flag = flags_of[pilot]  # the pilot bin's own gate: every channel it lies in, and rules
+            x = (rec.ratio(stat) - 1)[np.searchsorted(seq, gate_seq)]
+            r["row5"] = pilot_line(n2, pilot, sisters, rec.Frames(gate_seq, gate_flag, origin, n_f, x))
         else:
             r["row5"] = dict(error="no pilot bin, pairs or sister bins")
         r["spectrum"] = spectra(n2, bins)
-        if r["row4_pass"] is not None:
-            checks_ok.append(r["row4_pass"])
+        missing = sorted(set(claimed[c]) - set(bins))
+        no_on = [k for k in bins if not r["row4"][str(k)]["on_samples_flagged"]]
+        no_off = [k for k in bins if not r["row4"][str(k)]["off_samples"]]
+        if c in roles.words and (missing or no_on or no_off):
+            r["not_run"] = "; ".join(why for why in (
+                missing and f"bins {missing} have no N2 sample",
+                no_on and f"bins {no_on} have no mask-on sample in which the pairs flag a frame",
+                no_off and f"bins {no_off} have no mask-off sample") if why)
+            not_run[f"ch{c}"] = r["not_run"]
         else:
-            unchecked_row4 = True
-        if c in roles.words:
-            checks_ok.append(bool(r["row5"].get("agrees")) and bool(r["row5"].get("far_below")))
+            if r["row4_pass"] is not None:
+                checks_ok.append(r["row4_pass"])
+            else:
+                unchecked_row4 = True
+            if c in roles.words:
+                checks_ok.append(bool(r["row5"].get("agrees")) and bool(r["row5"].get("far_below")))
+                relayed_checked = True
         report["channels"][str(c)] = r
         if out_dir is not None and bins:
             try:
@@ -250,13 +288,14 @@ def run(instrument: int, bundle: dict, stat_paths, n2_paths, record_paths=(), ma
     if unchecked_row4:
         report["skipped"]["row 4"] = rec.UNKNOWN_DTV
     name = "row 5 passes on every channel" if unchecked_row4 else "row 4 and row 5 pass on every channel"
-    report["checks"] = {name: bool(checks_ok) and all(checks_ok)}
+    report["checks"] = {name: all(checks_ok)} if relayed_checked else {}
+    report["not_run"] = not_run
     if schedule is not None:
         has_file = any(np.isfinite(a["enabled"]).any() for a in n2.values())
         sr, sc = rec.schedule_checks(n2, schedule, rec.load_metrics(metrics_path) if metrics_path else None, lag_ns,
                                      labels["disagreements"] if has_file else None)
         report["skipped"].update(sr.pop("skipped", {}))
-        report["not_run"] = sr.pop("not_run", {})
+        report["not_run"].update(sr.pop("not_run", {}))
         report["schedule"] = dict(labels, **sr)
         report["checks"].update(sc)
     return report
@@ -284,8 +323,8 @@ def main(argv=None) -> int:
         row4 = "not checkable" if x["row4_pass"] is None else "pass" if x["row4_pass"] else "FAIL"
         short = sum(v["lost_below_flagged"] for v in x["row4"].values())
         print(f"ch{c}: {len(x['bins'])} bins, row 4 {row4} ({failed} N2 bins differ, mask-on N2 bins "
-              f"{sum(v['bins'] for v in on)}, {sum(v['lossy'] for v in x['row4'].values())} left out with a pair's "
-              f"ticks or more lost, {short} mask-on bins with fewer lost ticks than flagged); "
+              f"{sum(v['bins'] for v in on)}, {sum(v['ambiguous'] for v in x['row4'].values())} left out as not "
+              f"attributable, {short} mask-on bins with fewer lost ticks than flagged); "
               f"row 5 {x['row5']}")
     if "schedule" in r:
         print("schedule: N2 samples " + ", ".join(f"{k} {v}" for k, v in r["schedule"]["schedule_states"].items()))

@@ -232,11 +232,30 @@ def cluster(instrument: int, epoch: int, lists, roles: msg.Roles, bundle_hash: i
 
 
 def run(pipes: list[Pipeline], frames: int, first: int = 1000, events: dict[int, dict[int, Callable]] | None = None):
-    """Run every pipeline on one capture clock for a number of frames, each with its two threads."""
+    """Run every pipeline on one capture clock for a number of frames, each with its two threads.
+
+    An exception in any thread (a detector, a release callback) stops every pipeline, and run raises the first
+    one once the threads have ended: a run with a failed worker does not return as if it had finished."""
     t0 = time.monotonic() + 0.2
-    nets = [p.start_network() for p in pipes]
-    clocks = [threading.Thread(target=p.clock_loop, args=(t0, first, frames, None, (events or {}).get(i)), daemon=True)
-              for i, p in enumerate(pipes)]
+    errors: list[BaseException] = []
+
+    def guard(target, *args):
+        def body():
+            try:
+                target(*args)
+            except BaseException as e:
+                errors.append(e)
+                for q in pipes:
+                    q.stop.set()
+        return body
+
+    nets = []
+    for p in pipes:
+        t = threading.Thread(target=guard(p.network_loop), name=f"{p.name}-net", daemon=True)
+        t.start()
+        nets.append(t)
+    clocks = [threading.Thread(target=guard(p.clock_loop, t0, first, frames, None, (events or {}).get(i)),
+                               daemon=True) for i, p in enumerate(pipes)]
     for t in clocks:
         t.start()
     for t in clocks:
@@ -245,3 +264,5 @@ def run(pipes: list[Pipeline], frames: int, first: int = 1000, events: dict[int,
         p.close()
     for t in nets:
         t.join(timeout=1)
+    if errors:
+        raise errors[0]

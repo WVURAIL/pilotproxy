@@ -8,7 +8,8 @@ import numpy as np
 from relay import messages as msg
 
 WORD = 75000  # eta about 1.144
-FRAME0_NS, SEQ_NS = 1_765_000_000_000_000_000, 2560  # the N2 files' time base
+FRAME0_NS, SEQ_NS = 1_765_000_000_000_000_000, 2560  # the N2 files' time base on CHIME: 2.56 us per FPGA seq
+TICK_NS = {msg.CHIME_UPGRADE: SEQ_NS, msg.PATHFINDER: 5120}  # ns per FPGA seq: N_f of each makes T_f = 41.94304 ms
 
 
 def bundle(pilots: dict[int, int], word: int = WORD, control: int | None = None) -> dict:
@@ -49,16 +50,19 @@ def centre(instrument: int, k: int) -> float:
     return w * k if instrument == msg.PATHFINDER else 800 - w * k
 
 
-def write_n2(path, instrument: int, freqs, start, length, dtv, enabled, power=None, pl=None):
+def write_n2(path, instrument: int, freqs, start, length, dtv, enabled, power=None, pl=None, rfi=None,
+             excision=None):
     """An hdf5N2Write file: CHORD layout on the Pathfinder, CHIME layout (counts under /flags) on CHIME.
-    dtv, enabled, power and pl are [F, T]; valid = length - pl - dtv, rfi_only = 0. enabled None leaves
-    frac_dtv_mask_enabled out, as CHIME's archiver does."""
+    dtv, enabled, power, pl, rfi and excision are [F, T]; valid = length - pl - dtv - rfi, rfi_only = rfi (0 by
+    default). enabled None leaves frac_dtv_mask_enabled out, as CHIME's archiver does; excision, when given, is
+    written as /rfi_frame_excision_enabled [F, T], as hdf5N2Write writes it."""
     import h5py
 
     freqs = list(freqs)
     F, T = len(freqs), len(start)
     length = np.asarray(length, np.int64)
     pl = np.zeros((F, T), np.int64) if pl is None else np.asarray(pl, np.int64)
+    rfi = np.zeros((F, T), np.int64) if rfi is None else np.asarray(rfi, np.int64)
     dtv = np.asarray(dtv, np.int64)
     power = np.ones((F, T)) if power is None else np.asarray(power, np.float64)
     prefix = "flags/" if instrument == msg.CHIME_UPGRADE else ""
@@ -69,16 +73,18 @@ def write_n2(path, instrument: int, freqs, start, length, dtv, enabled, power=No
         h["fpga_start_tick"] = np.asarray(start, np.uint64)
         h["frame_length_fpga_ticks"] = length.astype(np.uint64)
         h["frames_added"] = np.ones((F, T), np.uint8)
-        h.attrs["frame0_unix_ns"], h.attrs["fpga_seq_length_ns"] = FRAME0_NS, SEQ_NS
+        h.attrs["frame0_unix_ns"], h.attrs["fpga_seq_length_ns"] = FRAME0_NS, TICK_NS[instrument]
         if enabled is not None:
             h["frac_dtv_mask_enabled"] = np.asarray(enabled, np.float32)
+        if excision is not None:
+            h["rfi_frame_excision_enabled"] = np.asarray(excision, bool)
         vis = np.zeros((F, 3, T), np.complex64)
         vis[:, 0], vis[:, 2], vis[:, 1] = power, power, 0.1
         h["vis"] = vis
         h[prefix + "flags"] = np.ones((F, 2, T), np.float32)
-        h[prefix + "valid_fpga_count"] = (length[None, :] - pl - dtv).astype(np.uint64)
+        h[prefix + "valid_fpga_count"] = (length[None, :] - pl - dtv - rfi).astype(np.uint64)
         h[prefix + "pl_fpga_count"] = pl.astype(np.uint64)
-        h[prefix + "rfi_only_fpga_count"] = np.zeros((F, T), np.uint64)
+        h[prefix + "rfi_only_fpga_count"] = rfi.astype(np.uint64)
 
 
 def pair_skips(gate: np.ndarray) -> np.ndarray:
@@ -87,9 +93,9 @@ def pair_skips(gate: np.ndarray) -> np.ndarray:
     return np.repeat(~g.all(axis=1), 2)
 
 
-def seq_time(seq) -> int:
-    """Unix ns of an FPGA seq on the synthetic time base."""
-    return FRAME0_NS + int(seq) * SEQ_NS
+def seq_time(seq, instrument: int = msg.CHIME_UPGRADE) -> int:
+    """Unix ns of an FPGA seq on the synthetic time base of the instrument."""
+    return FRAME0_NS + int(seq) * TICK_NS[instrument]
 
 
 def write_schedule(path, rows):

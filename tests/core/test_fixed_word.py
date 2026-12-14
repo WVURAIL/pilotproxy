@@ -471,8 +471,60 @@ def test_builder_names_the_channels_it_cannot_fill(tmp_path):
     with pytest.raises(ValueError, match=r"channels that cannot be filled: \{31: \"not in \['phase_call'"):
         _builder().build(_records(tmp_path / "a"), TEMPLATE, (31, 32))
     edit = {"analytic/inputs/second_test_direct.json": lambda v: v["channels"].clear()}
-    with pytest.raises(ValueError, match="32: 'no direct second test'"):
+    with pytest.raises(ValueError, match="the inputs hold different channels"):
         _builder().build(_records(tmp_path / "b", **edit), TEMPLATE, (32,))
+
+
+@pytest.mark.parametrize("name, edit, message", [
+    # a duplicated row: the join kept the last one
+    ("model_thresholds.json", lambda v: v["channels"].insert(0, dict(channel=32, power_limit=9e-10)), "appears twice"),
+    ("pilot_passband.json", lambda v: v["channels"].append(dict(v["channels"][0])), "appears twice"),
+    ("analytic/archive.json", lambda v: v["channels"].extend([dict(channel=32), dict(channel=32)]), "appears twice"),
+    ("model_thresholds.json", lambda v: v["channels"][0].update(channel="032"), "not a plain integer"),
+    ("model_thresholds.json", lambda v: v["channels"][0].update(channel=32.0), "not a plain integer"),
+    # an extra channel in one input only
+    ("analytic/inputs/bin_null_model.json", lambda v: v["channels"].update({"31": dict(delta_min=0.0)}),
+     "hold different channels"),
+    # a record made from another second test or phase call than the one read
+    ("analytic/inputs/second_test_direct.json",
+     lambda v: v.update(sources={"data/assembly/analytic/inputs/second_test.json": "0" * 64}),
+     "second_test_direct.json was made from another analytic/inputs/second_test.json"),
+    ("analytic/inputs/second_test.json",
+     lambda v: v.update(provenance=dict(sha256={"coupling/phase_call.json": "0" * 64})),
+     "made from another coupling/phase_call.json"),
+])
+def test_builder_refuses_inputs_that_do_not_join_one_to_one(tmp_path, name, edit, message):
+    with pytest.raises(ValueError, match=message):
+        _builder().build(_records(tmp_path, **{name: edit}), TEMPLATE, (32,))
+
+
+def test_builder_refuses_a_duplicate_key_in_a_record(tmp_path):
+    records = _records(tmp_path)
+    path = records / "analytic/inputs/power_limits.json"
+    path.write_text('{"32": 9e-10, "32": 4.1e-10}')
+    with pytest.raises(ValueError, match="duplicate keys"):
+        _builder().build(records, TEMPLATE, (32,))
+
+
+def test_builder_accepts_a_record_that_cites_the_inputs_read(tmp_path):
+    records = _records(tmp_path)
+    digest = __import__("hashlib").sha256((records / "analytic/inputs/second_test.json").read_bytes()).hexdigest()
+    path = records / "analytic/inputs/second_test_direct.json"
+    given = json.loads(path.read_text())
+    given["sources"] = {"data/assembly/analytic/inputs/second_test.json": digest, "data/assembly/other.json": "0" * 64}
+    path.write_text(json.dumps(given))
+    assert sorted(_builder().build(records, TEMPLATE, (32,))) == sorted(INPUT_FILES)
+
+
+@pytest.mark.parametrize("order", [0, 1])
+def test_a_channel_table_with_a_repeated_channel_is_refused_in_either_order(order):
+    table = channel_table.load_table()
+    row = next(r for r in table["channels"] if r["channel"] == 32)
+    other = json.loads(json.dumps(row))
+    other["normalization"]["power_scale"] *= 2
+    rows = [r for r in table["channels"] if r["channel"] != 32] + ([row, other] if order else [other, row])
+    with pytest.raises(ValueError, match="channel 32 appears 2 times"):
+        channel_table.power_scale(dict(table, channels=rows), 32)
 
 
 def test_builder_refuses_a_direct_solve_at_other_inputs(tmp_path):

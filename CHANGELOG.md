@@ -5,6 +5,13 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- `tools/build_fixed_word_inputs.py` refuses a record with a channel twice, a channel id that is not a plain integer
+  or a duplicate JSON key (each collapsed to one row), inputs joined by channel that hold different DTV channels,
+  and a record that cites another input (`sources`, `input_sha256`, `provenance.sha256`) at a SHA-256 other than
+  the file read. `channel_table.power_scale` refuses a channel that appears twice in the table (it took the first,
+  so the answer changed with the order). Rebuilt from the dissertation's records, the committed inputs are
+  unchanged.
+
 - `fixed-words` checks `budget.json` before it attaches an archive result: `within_budget` must be a JSON boolean
   (the string "false" approved channel 16 through `bool()`), `kappa` a fraction in [0, 1], `cost_years` finite and
   positive or null exactly at `kappa` 0, and `within_budget` must follow from the cost and the 5-year budget. The

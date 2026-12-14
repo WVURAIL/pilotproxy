@@ -53,7 +53,7 @@ LOOSE = dict(test="noise", bias_at_limit=0.797, growth_per_power=1.0e6, noise_fr
 def _word(**changes):
     # 0.011 is an example coupling, not a record
     given = dict(power_limit=LIMIT_32, power_scale=SCALE_32, coupling=0.011, pilot_passband=R_32, null_level=1.0,
-                 shelf_scale=SHELF_SCALE, inputs=INPUTS, second_test=LOOSE)
+                 noise_gain_ratio=1.0, shelf_scale=SHELF_SCALE, inputs=INPUTS, second_test=LOOSE)
     given.update(changes)
     return fixed_word(**given)
 
@@ -145,6 +145,23 @@ def test_null_level_scales_the_word():
     assert _word(null_level=1.007)["word_q16"] == pytest.approx(1.007 * _word()["word_q16"], abs=2)
 
 
+def test_the_pilot_excess_is_relative_to_the_null():
+    # the ratio has the mean mu_0 (h_c + delta): over the null mu_0 h_c the excess is delta / h_c, so a gain ratio
+    # h_c acts as the shelf scaled by 1 / h_c
+    s = np.linspace(1e-6, 4e-5, 50)
+    geometry = dict(eta_over_null=1.2, pilot_passband=R_32, shelf_scale=SHELF_SCALE, inputs=INPUTS)
+    for h in (0.996, 1.004):
+        assert np.allclose(keep_probability(s, noise_gain_ratio=h, **geometry),
+                           keep_probability(s / h, noise_gain_ratio=1.0, **geometry), rtol=1e-13, atol=0)
+
+
+def test_the_reference_term_scales_with_the_square_of_the_mean():
+    from pilot_proxy.fixed_word import ratio_sigma
+    for r in (0.0, 0.133, 0.5):
+        assert ratio_sigma(r, inputs=INPUTS) ** 2 == pytest.approx(
+            (1 + 2 * r) / INPUTS + math.pi * (1 + r) ** 2 / (4 * 128 * INPUTS), rel=1e-14)
+
+
 def test_noise_flag_rate_is_one_percent_near_the_model_quantile():
     # 128 independent bins of width 1/sqrt(2048): the 1% point of the peak is near 1.08
     assert noise_flag_rate(1.082, inputs=INPUTS, width_factor=1.0) == pytest.approx(0.01, rel=0.5)
@@ -154,7 +171,8 @@ def test_noise_flag_rate_is_one_percent_near_the_model_quantile():
 
 @pytest.mark.parametrize("change", [dict(coupling=1.5), dict(coupling=0.0), dict(pilot_passband=-1.0),
                                     dict(power_limit=float("nan")), dict(null_level=0.0),
-                                    dict(budget_years=0.0), dict(width_factor=0.9)])
+                                    dict(budget_years=0.0), dict(width_factor=0.9), dict(noise_gain_ratio=0.0),
+                                    dict(noise_gain_ratio=1.3)])
 def test_invalid_inputs_are_refused(change):
     with pytest.raises(ValueError):
         _word(**change)
@@ -162,7 +180,8 @@ def test_invalid_inputs_are_refused(change):
 
 def test_every_channel_needs_its_own_coupling():
     given = dict(limits={32: LIMIT_32, 16: 1.756e-10}, power_scales={32: SCALE_32, 16: 36.1175},
-                 pilot_passband={32: R_32, 16: 0.976}, null_level={32: 1.0, 16: 1.0}, shelf_scale=SHELF_SCALE,
+                 pilot_passband={32: R_32, 16: 0.976}, null_level={32: 1.0, 16: 1.0},
+                 noise_gain_ratio={32: 1.0, 16: 1.0}, shelf_scale=SHELF_SCALE,
                  inputs=INPUTS, second_test={32: LOOSE, 16: LOOSE})
     with pytest.raises(ValueError, match="channel 16 has no coupling"):
         fixed_words(coupling={32: 0.011}, **given)
@@ -174,7 +193,7 @@ def test_every_channel_needs_its_own_coupling():
 
 def test_every_channel_needs_a_complete_second_test():
     given = dict(limits={32: LIMIT_32}, power_scales={32: SCALE_32}, coupling={32: 0.011}, pilot_passband={32: R_32},
-                 null_level={32: 1.0}, shelf_scale=SHELF_SCALE, inputs=INPUTS)
+                 null_level={32: 1.0}, noise_gain_ratio={32: 1.0}, shelf_scale=SHELF_SCALE, inputs=INPUTS)
     with pytest.raises(ValueError, match="channel 32 needs a second test"):
         fixed_words(second_test={}, **given)
     with pytest.raises(ValueError, match=r"channel 32 has no \['growth_per_power'\]"):
@@ -183,7 +202,7 @@ def test_every_channel_needs_a_complete_second_test():
         fixed_words(second_test={32: dict(LOOSE, test="remainder")}, **given)
 
 
-GEOMETRY = dict(pilot_passband=R_32, shelf_scale=SHELF_SCALE, inputs=INPUTS)
+GEOMETRY = dict(pilot_passband=R_32, noise_gain_ratio=1.0, shelf_scale=SHELF_SCALE, inputs=INPUTS)
 
 
 def _bound(word, tolerated, budget=BUDGET_YEARS):
@@ -224,8 +243,8 @@ def test_noise_widening_lowers_the_word():
     assert word["word_q16"] < _word(width_factor=1.0)["word_q16"]
 
 
-@pytest.mark.parametrize("worst_case, words", [(False, {14: 82768, 16: 70589, 21: 77594, 23: 76221, 25: 75541, 29: 72743, 32: 64514}),
-                                               (True, {14: 66760, 16: 66636, 32: 64514})])
+@pytest.mark.parametrize("worst_case, words", [(False, {14: 82685, 16: 69898, 21: 77272, 23: 76063, 25: 75457, 29: 72479, 32: 64165}),
+                                               (True, {14: 66684, 16: 66446, 32: 64165})])
 def test_regression_pins_of_the_project_words(worst_case, words):
     # a regression pin, not an independent check: the proposal's scripts/analytic_words.py copies this code.
     # Its data/assembly/analytic/words.json ("measured", "worst_case") holds the same words.
@@ -294,7 +313,7 @@ def _c(n):
 @pytest.mark.parametrize("name, edit, message", [
     ("coupling.json", _json_edit(lambda g: _c(32)(g).update(coupling=0.0108)), "the rule gives"),
     ("coupling.json", _json_edit(lambda g: g.update(schema="pilotproxy-coupling-v1")), "is not a pilotproxy-coupling-v3"),
-    ("second_test.json", _json_edit(lambda g: g.update(schema="other")), "is not a pilotproxy-second-test-v3"),
+    ("second_test.json", _json_edit(lambda g: g.update(schema="other")), "is not a pilotproxy-second-test-v4"),
     ("coupling.json", _json_edit(lambda g: _c(14)(g).update({"class": "fail"})), "the rule calls"),
     ("coupling.json", _json_edit(lambda g: _c(32)(g).update(survey_phases=300)), "not the policy values"),
     ("coupling.json", _json_edit(lambda g: _c(14)(g).update(coupling_level=0.99)), "not the policy values"),
@@ -304,7 +323,11 @@ def _c(n):
     ("second_test.json", _json_edit(lambda g: _c(15)(g).update(test="noise")), "fail and takes the remainder test"),
     ("second_test.json", _json_edit(lambda g: _c(32)(g).update(bias_at_limit=50)), "outside \\(0, 1\\]"),
     ("pilot_passband.json", _json_edit(lambda g: g["channels"].update({"32": 3.0})), "not a passband factor"),
-    ("null_level.json", _json_edit(lambda g: g["channels"].update({"32": 1.3})), "null_level 1.3 is outside"),
+    ("null_level.json", _json_edit(lambda g: g["channels"].update({"32": 1.3})), "null_level is not mu_0 times"),
+    ("noise_gain_ratio.json", _json_edit(lambda g: g["channels"].update({"32": 1.01})), "null_level is not mu_0 times"),
+    ("noise_gain_ratio.json", _json_edit(lambda g: g["channels"].pop("32")), "no noise_gain_ratio"),
+    ("second_test.json", _json_edit(lambda g: g.update(schema="pilotproxy-second-test-v3")),
+     "is not a pilotproxy-second-test-v4"),
     ("coupling.json", lambda text: text.replace('"32": {', '"032": {"coupling": 0.001}, "32": {', 1),
      "plain channel number"),
     ("coupling.json", lambda text: text.replace('"32": {', '"32": {"coupling": 0.001}, "32": {', 1), "duplicate keys"),
@@ -329,7 +352,8 @@ def test_a_channel_missing_from_the_channel_table_is_named():
 def test_a_refusal_names_its_channel():
     with pytest.raises(ValueError, match="channel 32: power_limit must be finite"):
         fixed_words(limits={32: float("nan")}, power_scales={32: SCALE_32}, coupling={32: 0.011},
-                    pilot_passband={32: R_32}, null_level={32: 1.0}, shelf_scale=SHELF_SCALE, inputs=INPUTS,
+                    pilot_passband={32: R_32}, null_level={32: 1.0}, noise_gain_ratio={32: 1.0}, shelf_scale=SHELF_SCALE,
+                    inputs=INPUTS,
                     second_test={32: LOOSE})
 
 
@@ -390,7 +414,7 @@ def test_mean_square_sets_the_failing_remainder_channels():
     # dissertation proposal: on 24, 30 and 35 the mean-square bound of the remainder test stops the next word
     table = words_from_inputs(PROJECT_INPUTS, inputs=INPUTS)["channels"]
     assert {c: (table[c]["word_q16"], table[c]["set_by"]) for c in (24, 30, 35)} == {
-        24: (65319, "mean square"), 30: (65867, "mean square"), 35: (64340, "mean square")}
+        24: (65017, "mean square"), 30: (65709, "mean square"), 35: (64014, "mean square")}
 
 
 def test_phase_call_threshold():
@@ -417,11 +441,13 @@ def _records(tmp_path, **edits):
         "pilot_passband.json": dict(channels=[dict(channel=32, model=dict(r_c=0.6, noise_gain_target=1.0,
                                                                          noise_gain_reference=1.0))]),
         "model_thresholds.json": dict(channels=[dict(channel=32, power_limit=4.1e-10)]),
-        "coupling/noise_budget.json": dict(channels=[dict(channel=32, s_meas=dict(growth=0.01, P_d_mK2=1e-11))]),
-        "analytic/inputs/remainder_reference.json": dict(channels={}),
+        "analytic/inputs/second_test_direct.json": dict(channels=[dict(
+            channel=32, test="noise", bias_at_limit=0.797, noise_fraction=1 / 365, steady_fraction=None,
+            growth_per_power=1e9)]),
         "analytic/inputs/second_test.json": dict(channels={"32": dict(test="noise", bias_at_limit=0.797)}),
         "analytic/archive.json": dict(budget_years=5.0, channels=[]),
         "analytic/inputs/power_limits.json": {"32": 4.1e-10},
+        "analytic/inputs/bin_null_model.json": dict(channels={"32": dict(delta_min=-0.004)}),
     }
     for name, value in files.items():
         if name in edits:
@@ -444,20 +470,19 @@ def test_builder_refuses_a_call_that_is_not_the_rules(tmp_path):
 def test_builder_names_the_channels_it_cannot_fill(tmp_path):
     with pytest.raises(ValueError, match=r"channels that cannot be filled: \{31: \"not in \['phase_call'"):
         _builder().build(_records(tmp_path / "a"), TEMPLATE, (31, 32))
-    edit = {"analytic/inputs/second_test.json": lambda v: v["channels"].update({"32": dict(test="remainder",
-                                                                                         bias_at_limit=0.5)})}
-    with pytest.raises(ValueError, match="32: 'no remainder reference'"):
+    edit = {"analytic/inputs/second_test_direct.json": lambda v: v["channels"].clear()}
+    with pytest.raises(ValueError, match="32: 'no direct second test'"):
         _builder().build(_records(tmp_path / "b", **edit), TEMPLATE, (32,))
 
 
-def test_builder_refuses_a_remainder_reference_not_at_the_survey_phases(tmp_path):
+def test_builder_refuses_a_direct_solve_at_other_inputs(tmp_path):
     builder = _builder()
-    edit = {"analytic/inputs/second_test.json": lambda v: v["channels"].update(
-                {"32": dict(test="remainder", bias_at_limit=0.5)}),
-            "analytic/inputs/remainder_reference.json": lambda v: v["channels"].update(
-                {"32": dict(N=20, growth_per_power=1e8)})}
-    with pytest.raises(ValueError, match="remainder_reference.json is at N = 20, not the survey's 365"):
-        builder.build(_records(tmp_path, **edit), TEMPLATE, (32,))
+    edit = {"analytic/inputs/second_test_direct.json": lambda v: v["channels"][0].update(bias_at_limit=0.8)}
+    with pytest.raises(ValueError, match="second_test_direct.json is for noise with b = 0.8"):
+        builder.build(_records(tmp_path / "a", **edit), TEMPLATE, (32,))
+    edit = {"analytic/inputs/second_test_direct.json": lambda v: v["channels"][0].update(noise_fraction=1 / 300)}
+    with pytest.raises(ValueError, match="not at the fractions of the coupling rule"):
+        builder.build(_records(tmp_path / "b", **edit), TEMPLATE, (32,))
 
 
 def test_a_wider_real_width_up_to_the_widening_never_loosens_a_word():
@@ -467,7 +492,8 @@ def test_a_wider_real_width_up_to_the_widening_never_loosens_a_word():
         for w in (1.0, 1.07, 1.1):
             looser = loosest_word(r["steady_tolerated_shelf"], second=r["second_tolerated_shelf"],
                                   null_level=r["null_level"], pilot_passband=r["pilot_passband"],
-                                  shelf_scale=words["shelf_scale"], inputs=INPUTS, width_factor=w)
+                                  noise_gain_ratio=r["noise_gain_ratio"], shelf_scale=words["shelf_scale"],
+                                  inputs=INPUTS, width_factor=w)
             assert r["word_q16"] <= looser, (c, w)
 
 
@@ -481,7 +507,7 @@ def test_kept_mean_and_mean_square_stay_within_their_shelves_for_every_two_shelf
     xs, x2 = r["steady_tolerated_shelf"], r["second_tolerated_shelf"]
     s = np.linspace(0, 1.6 * max(xs, x2), 301)
     p = keep_probability(s, eta_over_null=r["eta_over_null"], pilot_passband=r["pilot_passband"],
-                         shelf_scale=words["shelf_scale"], inputs=INPUTS)
+                         noise_gain_ratio=r["noise_gain_ratio"], shelf_scale=words["shelf_scale"], inputs=INPUTS)
     upper = s[:, None] >= s[None, :]
     for q in np.linspace(0.005, 1, 80):
         kappa = q * p[:, None] + (1 - q) * p[None, :]

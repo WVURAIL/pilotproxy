@@ -77,7 +77,8 @@ def _check_row(channel: int, row: Any, table: dict[str, Any]) -> int:
     if row["kept_shelf_bound"] > steady or (second is not None and row["kept_mean_square_bound"] > second**2):
         raise ValueError(f"{where}: the recorded bounds exceed their shelves")
     again = loosest_word(steady, second=second, null_level=row["null_level"], pilot_passband=row["pilot_passband"],
-                         shelf_scale=table["shelf_scale"], inputs=table["inputs"])
+                         noise_gain_ratio=row["noise_gain_ratio"], shelf_scale=table["shelf_scale"],
+                         inputs=table["inputs"])
     if again != word:
         raise ValueError(f"{where}: the recorded shelves and geometry set word {again}, not {word}")
     return word

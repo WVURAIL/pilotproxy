@@ -4,14 +4,14 @@
  "provenance": {
   "records": "dissertation-proposal/data/assembly",
   "sha256": {
-   "coupling/phase_call.json": "8c216f9aaf4db63cd29802c18d1834e3955c880026bf5393be3018471da695c2",
+   "coupling/phase_call.json": "8400fcaafee421b30311882bf56f15dd34942ba25b7188482c024e776b832672",
    "pilot_passband.json": "a9b19247f0d37ffec4f521bf70dd4f8353b740bd5e74c889a0283ea4ed9b72aa",
    "model_thresholds.json": "46bd9b9d0d4e887ad8d16d5ae3bf9c6bb22269300492551ba47e211f379f1cca",
-   "coupling/noise_budget.json": "bd19c884c4d9ddfb824655d708868b47304e7c9b824081f5d776937549bc00de",
-   "analytic/inputs/remainder_reference.json": "2053716a8832b8ed19c1b14f96121bf26cd272681376e19c5b2af07d2c3f91c8",
-   "analytic/inputs/second_test.json": "2c62c0865836c9999251dfe2158b9a8893ede8a573b5a9eb6fab1eb65a536d78",
-   "analytic/archive.json": "d4e6657576284e639900da09e9e8a83625fbce1c2c7ef59f5134ff2f72e4175c",
-   "analytic/inputs/power_limits.json": "1f5a0eb8004a7149648a5699f08a87f326767da86121b5fb80ef793f1c90a652"
+   "analytic/inputs/second_test_direct.json": "9a51e69717714dbeb6df7971b8b1eab8671df856f1b69071be02a38a845fc989",
+   "analytic/inputs/second_test.json": "11c3b4e74cb030a04a3a507a3cd5d93a6e5b3250993025df802f445a772199ed",
+   "analytic/archive.json": "e46b60502f393da8489d519695ebd2d29dc378ae2a8fdc7d1d353c9b35bb2ca1",
+   "analytic/inputs/power_limits.json": "7b53309cd58448bb70d46aba438c08c5ac8715e5473856cf1c82339665dba328",
+   "analytic/inputs/bin_null_model.json": "a56e26b4d25e7eeb5c7e1de727cbb5d13e2349dc608dd51730c09d799101503c"
   }
  },
  "channels": {

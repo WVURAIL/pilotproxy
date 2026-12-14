@@ -43,8 +43,7 @@ from array import array
 from collections import Counter
 from pathlib import Path
 
-from . import messages as msg
-from . import node as nd
+from . import messages as msg, node as nd
 
 EPOCH, START = 1_700_000_000_000_000_000, 1000
 HASH = 0x5245_4845_4152_5345

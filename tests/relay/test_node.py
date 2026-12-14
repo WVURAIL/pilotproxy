@@ -3,7 +3,6 @@ multicast or by a unicast fan-out list, and each pipeline runs its network and f
 bundle roles, the channel membership and the preflight check."""
 import hashlib
 import json
-from collections import Counter
 
 import pytest
 

@@ -54,8 +54,7 @@ from pathlib import Path
 
 import numpy as np
 
-from pilot_proxy.relay import messages as msg
-from pilot_proxy.relay import rehearsal as rh
+from pilot_proxy.relay import messages as msg, rehearsal as rh
 from pilot_proxy.relay.receiver import Receiver
 
 from . import records as rec

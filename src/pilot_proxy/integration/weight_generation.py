@@ -433,6 +433,14 @@ def target_layout(
             f"nominal pilot {nominal_pilot_hz:.0f} Hz of physical channel {channel}"
         )
     selection = receiver_frequency_to_channel(pilot_hz, profile)
+    if pilot_hz_override is not None:
+        nominal_index = int(receiver_frequency_to_channel(nominal_pilot_hz, profile).coarse_channel_index)
+        if int(selection.coarse_channel_index) != nominal_index:
+            # the bank is read by the nominal pilot's coarse channel, so the template must stay in it
+            raise ValueError(
+                f"measured pilot {pilot_hz:.0f} Hz is in coarse channel {int(selection.coarse_channel_index)}, "
+                f"not {nominal_index} of the nominal pilot {nominal_pilot_hz:.0f} Hz of physical channel {channel}"
+            )
     frame_center, forbidden_dc, frame_mode = _resolve_frame_convention(
         profile, int(selection.coarse_channel_index)
     )

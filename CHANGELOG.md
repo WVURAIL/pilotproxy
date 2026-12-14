@@ -5,6 +5,10 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- `target_layout` refuses a measured-pilot override that lands in another coarse channel than the nominal pilot's;
+  the bank is read by the nominal pilot's coarse channel, so a -1 kHz override of CHORD channel 30 gave a bank that
+  could not be read. Overrides inside the channel place the template as before.
+
 - `detector_contract.weight_term_norms_sq` sign-extends both components from their own bits and refuses
   non-integer input; a uint8 view of the bank changed the channel-18 norm ratio. Signed input gives the same norms.
 - `DetectorConfig.summed_terms` counts one term per input and detector row (`nfft / K` rows), not `K`; the two agree

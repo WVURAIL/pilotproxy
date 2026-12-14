@@ -5,6 +5,16 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- `tools/supplement_fine_campaign_plan.py` refuses a supplementary cache whose payloads are not the record's waveforms
+  (by digest) in the record's slot order (payload index = position) and at the record's input power, recomputed from
+  the file: the plan keeps the record's input powers and the driver reads payloads by position. Its docstring and
+  `levels_db_rule` state that a crossing on the 0.75 dB lattice matches a record grid's only when both hold the same
+  neighbouring levels, and that the plan is read by the dissertation's channel-37 runner, not by
+  `validate_fine_detector.py` or the reducer. `validate_fine_detector.payload_power` is the shared power function.
+
+- `tools/prepare_fine_validation_cache.py` refuses a cached normalization gain whose seed or array file belongs to
+  another channel; a channel-15 gain was accepted for channel 14 on resume.
+
 - New acceptance test `tests/core/test_tone_through_public_adapter.py`: for each telescope receiver profile
   (CHIME, CHORD, CHORD Pathfinder), both weight banks and five channels, a tone at the pilot frequency passes
   through the exported bundle's adapter step (the time reversal it states) and the kernel. The target power must

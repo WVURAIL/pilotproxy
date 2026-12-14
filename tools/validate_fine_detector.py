@@ -220,6 +220,28 @@ def _snapshot_relative(path):
     return str(Path("source_snapshots/external") / (sha(path)[:16] + "_" + path.name))
 
 
+def payload_power(payload):
+    """Mean IQ power of a cache payload's window, after checking the file against its recorded digest."""
+    if sha(payload["path"]) != payload["sha256"]:
+        raise ValueError("Payload waveform changed before amplitude normalization")
+    with Path(payload["path"]).open("rb") as stream:
+        stream.seek(payload["window_start"] * 8)
+        iq = np.fromfile(
+            stream,
+            dtype=np.complex64,
+            count=payload["window_stop_exclusive"] - payload["window_start"],
+        )
+    if (
+        iq.size != payload["window_stop_exclusive"] - payload["window_start"]
+        or not np.isfinite(iq).all()
+    ):
+        raise ValueError("Payload normalization window is incomplete or nonfinite")
+    power = float(np.mean(np.abs(iq.astype(np.complex128)) ** 2))
+    if not math.isfinite(power) or power <= 0:
+        raise ValueError("Payload normalization power must be finite and positive")
+    return power
+
+
 def validate_cache_identity(cache_plan, index, receipt):
     profiles = cache_plan["profiles"]
     if [p["physical_channel"] for p in profiles] != list(range(14, 37)):
@@ -857,26 +879,8 @@ def freeze(args):
     )
     input_powers = {}
     for payload in cp["payloads"]:
-        if sha(payload["path"]) != payload["sha256"]:
-            raise ValueError("Payload waveform changed before amplitude normalization")
-        source_sha = payload["sha256"]
-        exclusion_files[str(Path(payload["path"]).resolve())] = source_sha
-        with Path(payload["path"]).open("rb") as stream:
-            stream.seek(payload["window_start"] * 8)
-            iq = np.fromfile(
-                stream,
-                dtype=np.complex64,
-                count=payload["window_stop_exclusive"] - payload["window_start"],
-            )
-        if (
-            iq.size != payload["window_stop_exclusive"] - payload["window_start"]
-            or not np.isfinite(iq).all()
-        ):
-            raise ValueError("Payload normalization window is incomplete or nonfinite")
-        power = float(np.mean(np.abs(iq.astype(np.complex128)) ** 2))
-        if not math.isfinite(power) or power <= 0:
-            raise ValueError("Payload normalization power must be finite and positive")
-        input_powers[str(payload["index"])] = power
+        exclusion_files[str(Path(payload["path"]).resolve())] = payload["sha256"]
+        input_powers[str(payload["index"])] = payload_power(payload)
     plan = {
         "schema": SCHEMA,
         "frozen_utc": utc(),

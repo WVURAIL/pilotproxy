@@ -61,3 +61,68 @@ def test_an_unsealed_record_plan_is_refused(tmp_path, supplement_tool):
     record.with_suffix(".sha256").write_text("0" * 64 + "\n")
     with pytest.raises(ValueError, match="digest differs"):
         supplement_tool["derive"](record, tmp_path, tmp_path / "w.bin")
+
+
+def _payloads(tmp_path, powers):
+    import hashlib
+
+    import numpy as np
+
+    out = []
+    for index, power in enumerate(powers):
+        path = tmp_path / f"payload{index:02d}.cfile"
+        np.full(8, np.sqrt(power), dtype=np.complex64).tofile(path)
+        out.append({"index": index, "path": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                    "window_start": 0, "window_stop_exclusive": 8})
+    return out
+
+
+@pytest.mark.parametrize("change, message", [
+    (None, "weights differ"),  # the payloads pass and the next check, of the weights, is reached
+    ("swap", "slot order"),
+    ("power", "input power"),
+    ("foreign", "not a waveform of the record"),
+])
+def test_supplement_payloads_must_be_the_records_in_its_slot_order(tmp_path, supplement_tool, change, message):
+    record_payloads = _payloads(tmp_path, [1.0, 2.0, 3.0, 4.0])
+    record = tmp_path / "plan.json"
+    power = supplement_tool["payload_power"]
+    _sealed(record, {"source_sha256": {},
+                     "input_iq_power_by_payload": {str(p["index"]): power(p) for p in record_payloads},
+                     "prior_seed_files_sha256": {p["path"]: p["sha256"] for p in record_payloads}})
+    payloads = [dict(p) for p in record_payloads]
+    if change == "swap":
+        payloads[0], payloads[1] = payloads[1], payloads[0]
+    elif change == "power":  # the power-four fixture in the unit-power slot
+        payloads[0] = {**payloads[3], "index": 0}
+    elif change == "foreign":
+        other = tmp_path / "other"
+        other.mkdir()
+        payloads[0] = _payloads(other, [5.0])[0]
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    (cache / "plan.json").write_text(json.dumps({"profiles": [{"physical_channel": 37}], "weights_sha256": "0",
+                                                 "payloads": payloads}))
+    weights = tmp_path / "w.bin"
+    weights.write_bytes(b"w")
+    with pytest.raises(ValueError, match=message):
+        supplement_tool["derive"](record, cache, weights)
+
+
+def test_a_cached_gain_of_another_channel_is_refused(tmp_path, cache_tool):
+    import numpy as np
+
+    sha = cache_tool["sha"]
+    out = tmp_path / "cache"
+    (out / "normalization").mkdir(parents=True)
+    (out / "plan.json").write_text("{}")
+    plan = {"gain_seeds": {"14": 11, "15": 22}}
+    stream = np.ones(4, dtype=np.complex64)
+    np.savez_compressed(out / "normalization" / "ch15.npz", noise_stream=stream)
+    receipt = {"plan_sha256": sha(out / "plan.json"), "power": 1.0, "seed": 22, "array_file": "ch15.npz",
+               "array_sha256": sha(out / "normalization" / "ch15.npz")}
+    (out / "normalization" / "ch15.json").write_text(json.dumps(receipt))
+    assert cache_tool["gain"](out, plan, {"physical_channel": 15}) == 1.0
+    (out / "normalization" / "ch14.json").write_text(json.dumps(receipt))
+    with pytest.raises(ValueError, match="another channel"):
+        cache_tool["gain"](out, plan, {"physical_channel": 14})

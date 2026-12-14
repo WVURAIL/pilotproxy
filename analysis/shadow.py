@@ -17,7 +17,10 @@ channel's word. Per channel, over every sister pipeline:
     no-decision its reject, no-decision exactly where the pilot made none (an untested row or d_rho = 0). A channel with no frame compared fails. A bin on a channel edge must be kept exactly
     when every relayed channel it lies in keeps, a channel whose pilot the pipeline holds included, and its keep
     must carry an arrival of every one of those channels' bits;
-  - every decided frame has a pilot row: a decision whose frame the --stat files lack cannot be compared;
+  - every decided frame has a pilot row: a decision whose frame the --stat files lack cannot be compared. The
+    detector sends its rows in frames of many blocks (dtv_blocks_per_frame), and the last, partial one is not
+    sent when a pipeline stops. With --stat-tail-frames N, up to N decided frames of a pipeline after the pilot's
+    last row are left out and reported; more than N fail as before (default 0: none are left out);
   - frames masked by a rule (gap, timeout, end-of-queue, and link-down, which is a timeout while the channel
     is silent) are counted, at most --max-rule 1e-5 of the channel's frames, and at most --max-burst 2 in a row on
     one pipeline. Both counts run on each pipeline from the first to the last frame for which a packet of the
@@ -158,11 +161,23 @@ def longest_run(flag: np.ndarray) -> int:
 
 
 def run(instrument: int, bundle: dict, stat_paths, record_paths, max_rule=1e-5, max_lag_frames=1.0,
-        mask_control=False, sister_freq_ids=None, seq_range=None, max_burst=2, timeout_frames=2.0) -> dict:
+        mask_control=False, sister_freq_ids=None, seq_range=None, max_burst=2, timeout_frames=2.0,
+        stat_tail_frames=0) -> dict:
     n_f = msg.FRAME_LENGTH[instrument]
     roles = msg.bundle_roles(bundle, mask_control=mask_control)
     pairs = rec.load_pairs(stat_paths, n_f)
     truth = {c: truth_lookup(pairs, roles.pilots[c], w) for c, w in roles.words.items()}
+    last_row = {c: int(pairs[roles.pilots[c]][0].max()) for c in roles.words
+                if roles.pilots[c] in pairs and len(pairs[roles.pilots[c]][0])}
+
+    def without_row(missing, seq, chans_of_bin):
+        """(frames that fail for want of a pilot row, frames left out after the pilot's last row). The frames
+        after the last row of any of the bin's channels are left out when the pipeline has at most
+        stat_tail_frames of them."""
+        tail = missing & np.any([seq > last_row[c] for c in chans_of_bin if c in last_row] or
+                                [np.zeros(seq.shape, bool)], axis=0)
+        n = int(tail.sum())
+        return (int((missing & ~tail).sum()), n) if 0 < n <= stat_tail_frames else (int(missing.sum()), 0)
     codes = defaultdict(Counter)
     lags = defaultdict(list)
     late = defaultdict(list)  # per channel: lags of bits accepted after their frame's deadline
@@ -170,6 +185,8 @@ def run(instrument: int, bundle: dict, stat_paths, record_paths, max_rule=1e-5, 
     wrong_reason = Counter()  # a reject labelled DTV where the pilot made no decision, or the other way round
     compared = Counter()
     no_pilot = Counter()
+    after_rows = Counter()  # per channel: decided frames after the pilot's last row, left out (stat_tail_frames)
+    edge_after_rows = Counter()
     inconsistent = Counter()
     edge = Counter()
     edge_without_bit = Counter()
@@ -206,7 +223,9 @@ def run(instrument: int, bundle: dict, stat_paths, record_paths, max_rule=1e-5, 
                 codes[c][msg.CODE_NAMES.get(int(b), str(int(b)))] += int(n)
             t = truth[c](seq)
             decided = np.isin(base, list(DECIDED))
-            no_pilot[c] += int((decided & (t < 0)).sum())
+            failed, left = without_row(decided & (t < 0), seq, (c,))
+            no_pilot[c] += failed
+            after_rows[c] += left
             compared[c] += int((decided & (t >= 0)).sum())
             wrong[c] += int((decided & (t >= 0) & (kept != (t == 1))).sum())
             wrong_reason[c] += int((decided & (t >= 0) & ~kept & ((base == msg.UNDECIDED) != (t == 2))).sum())
@@ -240,7 +259,9 @@ def run(instrument: int, bundle: dict, stat_paths, record_paths, max_rule=1e-5, 
             known = (t >= 0).all(axis=0)
             use = (kept | np.isin(base, list(DECIDED))) & known
             edge[b] += int((use & (kept != (t == 1).all(axis=0))).sum())
-            edge_no_pilot[b] += int(((kept | np.isin(base, list(DECIDED))) & ~known).sum())
+            failed, left = without_row((kept | np.isin(base, list(DECIDED))) & ~known, seq, b)
+            edge_no_pilot[b] += failed
+            edge_after_rows[b] += left
             remote = [c for c in b if c not in bound]  # a bound channel's decision is the pipeline's own
             legs = [chans.index(c) for c in remote if c in chans]
             have = (np.isfinite(r["t_arrival"][:, legs]).all(axis=1) if len(legs) == len(remote)
@@ -266,6 +287,7 @@ def run(instrument: int, bundle: dict, stat_paths, record_paths, max_rule=1e-5, 
                                 compared=compared[c], wrong_bit=wrong[c], wrong_reason=wrong_reason[c],
                                 kept_without_bit=without_bit[c],
                                 no_pilot_row=no_pilot[c],
+                                after_last_pilot_row=after_rows[c],
                                 inconsistent_bins=inconsistent[c],
                                 lag_ms=rec.quantiles(lags[c]),
                                 after_deadline=dict(n=len(late[c]), max_ms=round(max(late[c]), 3) if late[c] else None))
@@ -302,7 +324,8 @@ def run(instrument: int, bundle: dict, stat_paths, record_paths, max_rule=1e-5, 
     late_all = [x for c in late for x in late[c]]
     return dict(channels=channels, relayed_channels=expected, no_sister_record=missing,
                 edge_bin_mismatches=edges(edge), edge_bin_kept_without_bit=edges(edge_without_bit),
-                edge_bin_no_pilot_row=edges(edge_no_pilot), illegal_codes=illegal, unrecorded=unrecorded,
+                edge_bin_no_pilot_row=edges(edge_no_pilot), edge_bin_after_last_pilot_row=edges(edge_after_rows),
+                stat_tail_frames=stat_tail_frames, illegal_codes=illegal, unrecorded=unrecorded,
                 pipelines=len(pipes), seq_range=list(seq_range) if seq_range else None,
                 lag_ms=lag, frame_ms=frame_ms, timeout_ms=timeout_frames * frame_ms,
                 after_deadline=dict(n=len(late_all), max_ms=round(max(late_all), 3) if late_all else None),
@@ -317,7 +340,8 @@ def line(c: str, x: dict) -> str:
             f"{x['rule_fraction']} ({x['rule_masked']} of {w['frames']} frames from the first to the last arrival, at "
             f"most {x['rule_burst']} in a row; left out {w['frames_before']} frames before and {w['frames_after']} "
             f"after, {w['rule_masked_outside']} of them rule-masked{silent}); wrong bit {x['wrong_bit']} of "
-            f"{x['compared']} compared; no pilot row {x['no_pilot_row']}; kept without bit {x['kept_without_bit']}; "
+            f"{x['compared']} compared; no pilot row {x['no_pilot_row']}; "
+            f"left out after the pilot's last row {x['after_last_pilot_row']}; kept without bit {x['kept_without_bit']}; "
             f"lag p50 {lag.get('p50')} p99 {lag.get('p99')} p99.9 {lag.get('p999')} max {lag.get('max')} ms, "
             f"{x['after_deadline']['n']} bits used after their frame's deadline; "
             f"{x['not_compared_switch_boundary']} frames not compared (switch boundary)")
@@ -338,10 +362,15 @@ def main(argv=None) -> int:
     p.add_argument("--max-lag-frames", type=float, default=1.0, help="bound on the lag's 99.9th percentile")
     p.add_argument("--timeout-frames", type=float, default=2.0,
                    help="the receivers' timeout, for records without t_deadline (default 2)")
+    p.add_argument("--stat-tail-frames", type=int, default=0,
+                   help="leave out up to this many decided frames of a pipeline after the pilot's last row: the "
+                        "detector's last, partial frame of rows (dtv_blocks_per_frame, 1024 on the Pathfinder) is "
+                        "not sent when a pipeline stops (default 0)")
     p.add_argument("--out", help="write the report as JSON")
     a = p.parse_args(argv)
     r = run(rec.INSTRUMENTS[a.instrument], rec.read_bundle(a.bundle), a.stat, a.records, a.max_rule,
-            a.max_lag_frames, a.mask_control, a.sister_freq_ids, a.seq_range, a.max_burst, a.timeout_frames)
+            a.max_lag_frames, a.mask_control, a.sister_freq_ids, a.seq_range, a.max_burst, a.timeout_frames,
+            a.stat_tail_frames)
     for c, x in r["channels"].items():
         print(line(c, x))
     for c in r["no_sister_record"]:

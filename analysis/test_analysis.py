@@ -706,6 +706,33 @@ def test_shadow_leaves_out_the_frames_before_the_first_and_after_the_last_arriva
     assert x["rule_masked"] == 0 and x["rule_fraction"] == 0 and x["frames"] == n
 
 
+def test_shadow_leaves_out_the_frames_after_the_pilots_last_row(tmp_path):
+    """The detector sends its rows in frames of many blocks, and the last, partial frame is not sent when its
+    pipeline stops: the run's last decided frames have no pilot row. Up to stat_tail_frames of them are left out
+    and reported. More than that, or a row missing before the pilot's last one, fails as before."""
+    n, k = 1200, 40
+    sister_run(tmp_path, n, lambda i: True)
+    seq, stat = SEQ0 + N_PF * np.arange(n), syn.pairs(n, 5)
+    go = lambda **kw: shadow.run(PF, B29, [str(tmp_path / "stat.npz")], [str(tmp_path / "rx_*.npz")], **kw)
+    check = "every decided frame has a pilot row"
+    syn.write_pairs(tmp_path / "stat.npz", seq[:-k], [2869], stat[:-k, None])
+    r = go()
+    assert r["channels"]["29"]["no_pilot_row"] == k and r["channels"]["29"]["after_last_pilot_row"] == 0
+    assert [name for name, ok in r["checks"].items() if not ok] == [check]
+    r = go(stat_tail_frames=k)
+    x = r["channels"]["29"]
+    assert all(r["checks"].values()), r["checks"]
+    assert x["no_pilot_row"] == 0 and x["after_last_pilot_row"] == k and x["wrong_bit"] == 0
+    assert x["compared"] == go()["channels"]["29"]["compared"] and r["stat_tail_frames"] == k
+    r = go(stat_tail_frames=k - 1)
+    assert r["channels"]["29"]["no_pilot_row"] == k and not r["checks"][check]
+    inside = np.r_[0:500, 501:n - k]  # a row missing inside the run is not the tail
+    syn.write_pairs(tmp_path / "stat.npz", seq[inside], [2869], stat[inside][:, None])
+    r = go(stat_tail_frames=k)
+    x = r["channels"]["29"]
+    assert x["no_pilot_row"] == 1 and x["after_last_pilot_row"] == k and not r["checks"][check]
+
+
 def test_shadow_leaves_out_whole_record_files_before_the_first_arrival(tmp_path):
     """The pilot node starts after the sister's first record file is full: the file has no arrival, and the files
     of one pipeline are one record."""

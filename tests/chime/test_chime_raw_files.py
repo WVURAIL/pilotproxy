@@ -124,3 +124,24 @@ def test_read_channel_refuses_one_frame_at_two_times(tmp_path):
     write_raw(tmp_path / "cn02_dtv_stat_n0_0000000.raw", "stat", [0], FREQS, _stat(1, 100), times=[(1_800_086_400, 0)])
     with pytest.raises(ValueError, match="two times"):
         raw_files.read_channel(tmp_path, "stat", 844)
+
+
+def test_read_channel_refuses_a_frequency_in_two_columns(tmp_path):
+    freqs = [844, *FREQS[:8], 844, *FREQS[9:15]]  # 844 at columns 0 and 9; the reader took the first
+    write_raw(tmp_path / "cn01_dtv_stat_n0_0000000.raw", "stat", [0], freqs, _stat(1, 100))
+    with pytest.raises(ValueError, match="more than one column"):
+        raw_files.read_channel(tmp_path, "stat", 844)
+
+
+def test_hdf5_frames_are_read_once_every_field_holds_them(tmp_path):
+    import h5py
+
+    acq = _unpack(tmp_path)
+    path = acq / "02ad721027b3_dtv_stat_n0.00000000.h5"
+    with h5py.File(path, "r+") as handle:  # a writer that has extended some fields, not yet the others
+        for field in ("COARSE_FREQ", "FIRST_PACKET_RECV_TIME/TV_SEC"):
+            dataset = handle["frame_metadata"][field]
+            dataset.resize(3, axis=0)
+    stat = raw_files.read_file(path)
+    assert {len(v) for v in stat.values()} == {3}
+    assert stat["fpga_seq_num"].tolist() == HDF5_SEQS[:3]

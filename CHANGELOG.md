@@ -5,6 +5,10 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- `chime.raw_files.read_channel` refuses a frame that holds the requested freq_id in more than one column (it took
+  the first), and the HDF5 reader reads a frame once the data row and every metadata field it uses hold it; a field
+  extended before another gave arrays of unequal length.
+
 - `masks_from_stat` and `keep_words` take recorded rows through the new `fine_decision.stat_rows`, which refuses a
   fraction, a negative value or a masked array instead of casting it (a cast turned -1 into `MISSING_ROW` and 1.5
   into 1), and decide a single `[n_peak, d_rho]` row as they decide it in a batch (NumPy 2.5 refused the 0-d row on

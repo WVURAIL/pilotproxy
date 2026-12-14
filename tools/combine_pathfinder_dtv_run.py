@@ -48,6 +48,12 @@ def main():
     args = parser.parse_args()
     dirs = sorted({Path(p) for pattern in args.acq for p in glob.glob(pattern)} | {Path(p) for p in args.acq
                    if not glob.has_magic(p)})
+    # each acquisition is written to <out>/<its name>: two of one name would share it
+    names = [acq.name for acq in dirs]
+    shared = sorted({name for name in names if names.count(name) > 1})
+    if shared:
+        sys.exit(f"acquisitions of one name in several directories ({', '.join(shared)}) would share their --out "
+                 "directory; combine each into its own --out. Nothing was combined.")
     refused = 0
     for acq in dirs:
         out = args.out / acq.name

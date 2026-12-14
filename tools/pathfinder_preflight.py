@@ -139,6 +139,9 @@ def main():
             check(bool(receivers) and bool(senders) and all(r.get("relay_mode") == args.relay for r in receivers),
                   f"{host}: relay receivers and senders run, the receivers in mode {args.relay} "
                   f"({len(receivers)} receiver(s), {len(senders)} sender(s))")
+            # a stage without a hash prints as None, and two of them would compare equal below
+            missing = sum(not stage.get("relay_bundle_hash") for stage in receivers + senders)
+            check(not missing, f"{host}: every relay stage names its relay_bundle_hash ({missing} without)")
         if args.relay_hash:
             check(hashes == {args.relay_hash}, f"{host}: relay bundle hash {args.relay_hash} (has {sorted(hashes)})")
 

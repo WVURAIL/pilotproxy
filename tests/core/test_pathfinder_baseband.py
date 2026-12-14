@@ -180,6 +180,9 @@ def test_blocks_outside_the_record_are_not_compared(tmp_path, voltages, clean_pa
     status = {(b["event_id"], b["fpga_seq_num"]): b["status"] for b in report["blocks"]}
     assert status == {(8, block_seq(6)): "matched", (8, block_seq(7)): "not_evaluated_live",
                       (9, block_seq(-1)): "no_live_row", (9, block_seq(0)): "missing_live_block"}
+    # one block agreed, but three whole blocks were not compared: the agreement is not coverage
+    summary = report["summary"]
+    assert (summary["blocks_mismatched"], summary["whole_blocks"], summary["complete"]) == (0, 4, False)
 
 
 def test_a_block_of_another_input_count_is_refused(tmp_path, voltages, clean_pairs):
@@ -269,3 +272,25 @@ def test_nothing_to_compare_exits_2(tmp_path, voltages, clean_pairs):
     code, report, output = run_tool(tmp_path, dumps, write_live(tmp_path / "dtv", clean_pairs), "--all-inputs")
     assert code == 2, output
     assert report["summary"]["blocks_compared"] == 0
+
+
+CHIME_BUNDLE = ROOT / "tests" / "data" / "chime_fixed_word_5a180a8b"
+
+
+@pytest.mark.parametrize("change, message", [
+    # channel 14 given channel 29's ID later in the list: its weights and word were used for 614
+    (lambda rows: rows[0].update(receiver_channel_id=614, chime_channel_id=614, coarse_channel_index=613),
+     "receiver_channel_id 614 is in two profile rows"),
+    (lambda rows: rows[1].update(physical_channel=14), "physical_channel 14 is in two profile rows"),
+    (lambda rows: rows[0].update(receiver_channel_id=843, chime_channel_id=843), "needs index \\+ 1"),
+    (lambda rows: rows[0].update(physical_channel=15), "does not hold the pilot of channel 15"),
+    (lambda rows: rows[0].update(weight_bank_offset_bytes=384), "does not read its own bank row"),
+])
+def test_load_bundle_needs_one_channel_receiver_coarse_index_and_bank_row_per_row(tmp_path, change, message):
+    assert sorted(load_bundle(CHIME_BUNDLE, "chime_freq_id", 128)) == [491, 614, 675, 706, 736, 844]
+    bundle = json.loads((CHIME_BUNDLE / "pilot_profiles.json").read_text())
+    change(bundle["profiles"])
+    (tmp_path / "pilot_profiles.json").write_text(json.dumps(bundle))
+    (tmp_path / "weights.bin").write_bytes((CHIME_BUNDLE / "weights.bin").read_bytes())
+    with pytest.raises(ValueError, match=message):
+        load_bundle(tmp_path, "chime_freq_id", 128)

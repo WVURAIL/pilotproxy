@@ -9,7 +9,7 @@ mask-on update reaches a detect-only bundle (a calibrated channel without a mask
 is read at the path in the node's /config, so this machine must see it, or --bundle-dir gives a copy. The mask switches
 at the first frame at or after now + --lead seconds, read from this machine's clock, so the
 clock must be synchronised. Recording switches at the next whole frame. The script then
-reads /config back from each node. Standard library only.
+reads /config back from each node, which must hold each switch and, for the mask, the posted valid_at_time_ns. Standard library only.
 
 On the live site, choco keeps these switches and pushes them back to the nodes, so switch them with
 `choco set` from the choco host (pathfinder_mask_schedule.sh); this script is for nodes choco does not manage.
@@ -39,8 +39,9 @@ def request(host, port, path, body=None, timeout=5.0):
 
 
 def state(config):
-    """Return the mask and write switches of a node's active config."""
-    return {name: config.get(path.lstrip("/"), {}).get("enabled") for name, path in ENDPOINTS.items()}
+    """Return the mask and write switches of a node's active config, and the mask's valid_at_time_ns."""
+    switches = {name: config.get(path.lstrip("/"), {}).get("enabled") for name, path in ENDPOINTS.items()}
+    return dict(switches, mask_at=config.get(ENDPOINTS["mask"].lstrip("/"), {}).get("valid_at_time_ns"))
 
 
 def mask_profiles(node, inherited=None):
@@ -175,6 +176,9 @@ def main():
             failed = True
             continue
         wrong = [n for n, v in wanted.items() if now[n] != v]
+        # a node that kept an earlier switch's time holds the right state from the wrong frame
+        if "mask" in wanted and now["mask_at"] != at_ns:
+            wrong.append(f"mask valid_at_time_ns (holds {now['mask_at']}, posted {at_ns})")
         print(f"{host}: mask {now['mask']}, write {now['write']}" + (f"  NOT SET: {', '.join(wrong)}" if wrong else ""))
         failed |= bool(wrong)
     sys.exit(1 if failed else 0)

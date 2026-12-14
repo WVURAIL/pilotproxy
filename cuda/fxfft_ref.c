@@ -159,6 +159,12 @@ int main(int argc, char **argv)
                 fprintf(stderr, "short read\n");
                 return 2;
             }
+        for (i = 0; i < FX_NIN; ++i)
+            if (in[i][0] > FX_INPUT_ABS_MAX || in[i][0] < -FX_INPUT_ABS_MAX
+                || in[i][1] > FX_INPUT_ABS_MAX || in[i][1] < -FX_INPUT_ABS_MAX) {
+                fprintf(stderr, "input exceeds contract (|x| <= %d at FX_N=%d)\n", FX_INPUT_ABS_MAX, FX_N);
+                return 2;
+            }
         fxfft((const int32_t (*)[2])in, out);
         if (fwrite(out, sizeof(int32_t), (size_t)FX_N * 2, fo) != (size_t)FX_N * 2) {
             fprintf(stderr, "short write\n");

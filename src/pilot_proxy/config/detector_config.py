@@ -21,8 +21,11 @@ class DetectorConfig:
     feed_sum: str          # how inputs are summed into one statistic
 
     def summed_terms(self, instrument) -> int:
-        """P, the number of independent terms in the coarse power sum."""
-        return int(instrument.n_inputs) * self.detector_window
+        """P, the number of independent terms in the coarse power sum: one per input and detector row.
+
+        A frame holds nfft / K rows; at K = 128 and nfft = 16384 that is also K, which is not so at K = 64.
+        """
+        return int(instrument.n_inputs) * (self.nfft // self.detector_window)
 
     def coarse_null_dof(self, instrument) -> tuple[int, int]:
         """Degrees of freedom (2P, 4P) of the ideal coarse null law F(2P, 4P)."""
@@ -51,6 +54,8 @@ def detector_config_from_mapping(data: Mapping[str, Any], *, where: str) -> Dete
     window = integer(data["detector_window"], field="detector_window", where=where, minimum=1)
     fine = integer(data["fine_bins"], field="fine_bins", where=where, minimum=1)
     nfft = integer(data["nfft"], field="nfft", where=where, minimum=1)
+    if nfft % window:
+        raise ProfileError(f"{where}: nfft must be a whole number of detector windows")
     if fine * window != 2 * nfft:
         raise ProfileError(f"{where}: fine_bins must equal 2 nfft / detector_window")
     scheme = choice(data["feed_sum"], FEED_SUM_SCHEMES, field="feed_sum", where=where)

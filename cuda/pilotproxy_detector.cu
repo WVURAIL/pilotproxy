@@ -1089,6 +1089,11 @@ static PilotProxyHandle* pilotproxy_create(
         record_api_error("detector_rows_per_block must be positive.");
         return nullptr;
     }
+    /* The kernels index a frame's samples as int m * detector_window_samples + k. */
+    if (detector_rows_per_block > INT_MAX / PILOTPROXY_DETECTOR_WINDOW_SAMPLES) {
+        record_api_error("detector_rows_per_block x detector_window_samples exceeds INT_MAX samples per frame.");
+        return nullptr;
+    }
     if (batch < 1) {
         record_api_error("batch must be at least one.");
         return nullptr;

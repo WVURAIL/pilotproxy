@@ -1,5 +1,7 @@
 #include "pilotproxy_reference.h"
 
+#include <climits>
+
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -85,7 +87,9 @@ void pilotproxy_ref_row_sums_i32(
     if (row_sums_out == nullptr) {
         return;
     }
-    if (x == nullptr || w == nullptr || detector_rows <= 0) {
+    /* x is indexed as int m * detector_window_samples + k, as in the kernel. */
+    if (x == nullptr || w == nullptr || detector_rows <= 0
+        || detector_rows > INT_MAX / PILOTPROXY_DETECTOR_WINDOW_SAMPLES) {
         return;
     }
 

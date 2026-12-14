@@ -413,3 +413,51 @@ def test_compare_verdict():
     assert tool.verdict({"1": failed}) == (1, "FAIL: freq_id 1: failed: a, not run: b")
     assert tool.verdict({"1": passed, "2": dict(error="no visibilities")}) == (1, "FAIL: freq_id 2: no visibilities")
     assert [tool.frequency_result(r) for r in (passed, unrun, mixed, failed)] == ["PASS", "NOT RUN", "NOT RUN", "FAIL"]
+
+
+def test_compare_tool_fails_bins_with_overlapping_blocks_or_fractions_out_of_range(switched):
+    pytest.importorskip("hdf5plugin")      # the tools read Kotekan's bitshuffled files
+    frac_rfi = switched["frac_rfi"].copy()
+    frac_rfi[2] = np.nan
+    done, report = _compare(switched, switched["enabled"], frac_rfi)
+    assert done.returncode == 1 and "1 covered bins with excised not a finite fraction" in done.stderr
+    assert report["frequencies"][str(V1)]["result"] == "FAIL"
+    # a second acquisition half a block later: every bin holds twice the blocks it spans (coverage 200%)
+    mask = np.zeros((BIN_BLOCKS * 12, 1), np.int8)
+    _write(switched["tmp"] / "dtv" / "dtv_mask.1.h5", "mask", mask, [V1], seq=4096)
+    done, report = _compare(switched, switched["enabled"], switched["frac_rfi"])
+    assert done.returncode == 1 and "bins hold more blocks than they span" in done.stderr
+
+
+CONTROL = 3115
+
+
+@pytest.mark.parametrize("excised, mask_control, result", [
+    (False, False, 0),   # the control is not gated and nothing follows its detector: the expected absence of masking
+    (True, False, 1),    # excision follows the control's detector, but the run was not to mask it
+    (True, True, 0),     # a run with dtv_mask_control: the control is checked like a pilot
+    (False, True, 1),
+])
+def test_compare_tool_checks_an_inactive_control_for_the_absence_of_masking(tmp_path, excised, mask_control, result):
+    pytest.importorskip("hdf5plugin")      # the tools read Kotekan's bitshuffled files
+    masked = [0, 2, 4, 6, 8, 9] * 2
+    stat = np.zeros((BIN_BLOCKS * len(masked), 1, 2), np.uint64)
+    stat[:, 0] = [100, 100]                                  # n/d = 1: kept at the word 1.0
+    for b, m in enumerate(masked):
+        stat[b * BIN_BLOCKS:b * BIN_BLOCKS + m, 0, 0] = 300  # n/d = 3: rejected
+    for name in ("dtv", "vis", "bundle"):
+        (tmp_path / name).mkdir()
+    _write(tmp_path / "dtv" / "dtv_stat.0.h5", "stat", stat, [CONTROL])
+    _write(tmp_path / "dtv" / "dtv_mask.0.h5", "mask", np.zeros((len(stat), 1), np.int8), [CONTROL])
+    calibration = dict(status="control", decision_version="fine_decision_v3", anchor_bin=141, cfar_multiplier_q16=65536)
+    (tmp_path / "bundle" / "pilot_profiles.json").write_text(json.dumps(dict(profiles=[dict(
+        receiver_channel_id=CONTROL, physical_channel=37, fine_calibration=calibration)])))
+    share = np.array(masked, float) / BIN_BLOCKS
+    frac_rfi = np.r_[share[:6] if excised else np.zeros(6), np.zeros(6)]
+    _write_vis(tmp_path / "vis" / "vis_0.h5", CONTROL, [1.0] * 6 + [0.0] * 6, frac_rfi)
+    done = _run_tool("compare_pathfinder_dtv_mask", "--dtv-dir", tmp_path / "dtv", "--vis-dir", tmp_path / "vis",
+                     "--bundle-dir", tmp_path / "bundle", "--freq-ids", CONTROL, "--output-dir", tmp_path / "out",
+                     *(["--mask-control"] if mask_control else []))
+    assert done.returncode == result, done.stdout + done.stderr
+    report = json.loads((tmp_path / "out" / "compare.json").read_text())["frequencies"][str(CONTROL)]
+    assert report["masking_expected"] is mask_control

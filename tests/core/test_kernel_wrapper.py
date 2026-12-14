@@ -282,3 +282,33 @@ def test_fine_power_entry_point_preserves_launch_capacity_boundary() -> None:
     assert calls == [(1, 3, 256, 128, (1 << 31) - 1, 2)]
 
 
+
+
+def test_context_manager_handle_holds_its_input_and_is_destroyed_once() -> None:
+    import gc
+    import weakref
+
+    destroyed = []
+    wrapper = _create_wrapper(lambda *args: 123)
+    wrapper._lib.PilotProxy_Destroy = _Function(lambda handle: destroyed.append(handle))
+    for create in (lambda buffer: wrapper.create_handle(128, buffer),
+                   lambda buffer: wrapper.create_batch_handle(256, 2, buffer)):
+        destroyed.clear()
+        buffer = _DeviceBuffer()
+        alive = weakref.ref(buffer)
+        handle = create(buffer)
+        del buffer
+        gc.collect()
+        assert alive() is not None                     # a temporary input lives as long as the handle
+        with handle as native:
+            assert native == 123
+            with pytest.raises(RuntimeError, match="already entered"):
+                handle.__enter__()
+        gc.collect()
+        assert alive() is None and destroyed == [123]
+        handle.close()                                 # closing again does nothing
+        assert destroyed == [123]
+        with pytest.raises(RuntimeError, match="closed"):
+            with handle:
+                pass
+        assert destroyed == [123]

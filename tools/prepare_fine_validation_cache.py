@@ -244,6 +244,8 @@ def gain(out,plan,profile):
     if path.exists():
         saved=json.loads(path.read_text())
         if saved['plan_sha256']!=sha(out/'plan.json'):raise ValueError('Cached gain plan mismatch')
+        if saved['seed']!=plan['gain_seeds'][str(channel)] or saved['array_file']!=f'ch{channel:02d}.npz':
+            raise ValueError(f'Cached gain belongs to another channel than {channel}')
         if sha(directory/saved['array_file'])!=saved['array_sha256']:raise ValueError('Cached gain array mismatch')
         with np.load(directory/saved['array_file'], allow_pickle=False) as archive:
             recounted = float(np.mean(np.abs(archive['noise_stream'].astype(np.complex128))**2))

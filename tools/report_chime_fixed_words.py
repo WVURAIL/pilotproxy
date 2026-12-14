@@ -26,6 +26,14 @@ at the channel's word. kappa_pair is the kept share of the tested pairs and the 
 tested partner (the edges of a capture). A pair is counted in the night of its even frame and dropped from the
 nights, not the run, when its frames fall in two nights.
 
+With --baseband-report, each channel's run also has a capture-weighted kept fraction (capture_weighted), the
+estimator of the dissertation's Eq. 5.1: each capture (event_id) keeps kept / (tested + no_decision) of its frames,
+a frame with no decision counting as lost, and kappa is the mean over the captures with a frame. Its ledger lists
+the captures, those without a frame, and the frames counted, lost without a decision and left out (not tested).
+The pooled kappa above stays the diagnostic. Pairs are formed within one capture only, and a block reported by two
+captures, or at two times, is refused (two epochs share the counter after a reset). A block whose channel is not
+the one whose pilot its freq_id holds is refused.
+
 For the control, also its flagged fraction (one minus kept) of the tested frames at each bound channel's word,
 beside that word's model noise flag rate (noise_flag_rate in words.json).
 
@@ -57,6 +65,10 @@ PAIR_SAMPLES = 2 * FRAME_SAMPLES        # N2Accumulate's even-odd pairs start on
 
 def channel_inputs(words, archive):
     """Return {channel: (word, (1 + g)^2)} of the bound channels and the control, and the budget in years."""
+    channels = [int(r["channel"]) for r in archive["channels"]]
+    repeated = sorted({c for c in channels if channels.count(c) > 1})
+    if repeated:
+        raise ValueError(f"archive.json has several records of channel {', '.join(map(str, repeated))}")
     records = {int(r["channel"]): r for r in archive["channels"]}
     records[CONTROL] = archive["control"]
     bound = sorted(int(c) for c, row in words["channels"].items() if row.get("within_budget"))
@@ -76,13 +88,18 @@ def _cost(kappa, gain, budget):
     return cost, None if kappa is None else bool(cost is not None and cost <= budget)
 
 
-def pair_row(seqs, words, word, gain, budget):
-    """Return the even-odd pairs of the frames (fpga_seq_num, keep word): tested, kept at word, kappa_pair, cost."""
+def pair_row(seqs, words, word, gain, budget, captures=None):
+    """Return the even-odd pairs of the frames (fpga_seq_num, keep word): tested, kept at word, kappa_pair, cost.
+
+    With captures (one label per frame), the two frames of a pair must be of one capture.
+    """
     seqs, words = np.asarray(seqs, np.int64), np.asarray(words, np.int64)
     tested = tested_mask(words)
     at = {int(s): i for i, s in enumerate(seqs) if tested[i]}
     pairs = [(i, at[int(s) + FRAME_SAMPLES]) for i, s in enumerate(seqs)
              if tested[i] and s % PAIR_SAMPLES == 0 and int(s) + FRAME_SAMPLES in at]
+    if captures is not None:
+        pairs = [(i, j) for i, j in pairs if captures[i] == captures[j]]
     kept = sum(1 for i, j in pairs if words[i] <= word and words[j] <= word)
     kappa = kept / len(pairs) if pairs else None
     cost, within = _cost(kappa, gain, budget)
@@ -90,13 +107,38 @@ def pair_row(seqs, words, word, gain, budget):
                 unpaired_frames=int(tested.sum()) - 2 * len(pairs))
 
 
-def kept_row(words, word, gain, budget, seqs):
+def kept_row(words, word, gain, budget, seqs, captures=None):
     kept, tested = kept_counts(words[tested_mask(words)], [word])
     kappa = kept[0] / tested if tested else None
     cost, within = _cost(kappa, gain, budget)
     return dict(frames=int((words != MISSING).sum()), kept=int(kept[0]), kappa=kappa, cost_years=cost,
                 within_budget=within, not_tested=int((words == NOT_TESTED).sum()),
-                no_decision=int((words == NEVER).sum()), paired=pair_row(seqs, words, word, gain, budget))
+                no_decision=int((words == NEVER).sum()), paired=pair_row(seqs, words, word, gain, budget, captures))
+
+
+def capture_weighted_row(words, word, gain, budget, captures):
+    """Return the capture-weighted kept fraction of Eq. 5.1 and its ledger: the mean over captures of each capture's
+    kept / (tested + no_decision), a frame with no decision counting as lost and an untested row left out."""
+    words, captures = np.asarray(words, np.int64), np.asarray(captures, dtype=object)
+    counted = (words != MISSING) & (words != NOT_TESTED)
+    fractions, ledger = [], dict(captures=0, captures_without_frames=0, frames_counted=0, kept=0,
+                                 no_decision_counted_lost=0, not_tested_left_out=int((words == NOT_TESTED).sum()),
+                                 missing_left_out=int((words == MISSING).sum()))
+    for label in sorted(set(captures.tolist()), key=str):
+        hit = captures == label
+        frames = int((hit & counted).sum())
+        kept = int((hit & tested_mask(words) & (words <= word)).sum())
+        ledger["captures"] += 1
+        ledger["frames_counted"] += frames
+        ledger["kept"] += kept
+        ledger["no_decision_counted_lost"] += int((hit & (words == NEVER)).sum())
+        if frames:
+            fractions.append(kept / frames)
+        else:
+            ledger["captures_without_frames"] += 1
+    kappa = float(np.mean(fractions)) if fractions else None
+    cost, within = _cost(kappa, gain, budget)
+    return dict(kappa=kappa, cost_years=cost, within_budget=within, ledger=ledger)
 
 
 def _time_ns(utc):
@@ -106,28 +148,40 @@ def _time_ns(utc):
 
 
 def baseband_blocks(paths):
-    """Return {freq_id: {fpga_seq_num: (time_ns, [n_peak, d_rho])}} of the whole blocks of chime_baseband_detect
-    reports. A block in two reports must agree."""
+    """Return {freq_id: {fpga_seq_num: (time_ns, [n_peak, d_rho], event_id)}} of the whole blocks of
+    chime_baseband_detect reports. A block in two reports must agree in its pair, time and capture, and a block's
+    channel must be the one whose pilot its freq_id holds."""
+    pilots = {raw_files.pilot_freq_id(c): c for c in range(14, 38)}
     out = {}
     for path in paths:
         for block in json.loads(Path(path).read_text())["blocks"]:
             if block["status"] == "partial":
                 continue
-            row = (_time_ns(block["utc"]), (int(block["n_peak"]), int(block["d_rho"])))
-            seen = out.setdefault(int(block["freq_id"]), {}).setdefault(int(block["fpga_seq_num"]), row)
+            freq_id = int(block["freq_id"])
+            if "channel" in block and int(block["channel"]) != pilots.get(freq_id):
+                raise ValueError(f"freq_id {freq_id} block {block['fpga_seq_num']} was detected as channel "
+                                 f"{block['channel']}, but freq_id {freq_id} holds the pilot of channel "
+                                 f"{pilots.get(freq_id)} ({path}); check the bundle's receiver_channel_id")
+            row = (_time_ns(block["utc"]), (int(block["n_peak"]), int(block["d_rho"])), block.get("event_id"))
+            seen = out.setdefault(freq_id, {}).setdefault(int(block["fpga_seq_num"]), row)
             if seen[1] != row[1]:
-                raise ValueError(f"freq_id {block['freq_id']} block {block['fpga_seq_num']}: two reports differ "
-                                 f"({path})")
+                raise ValueError(f"freq_id {freq_id} block {block['fpga_seq_num']}: two reports differ ({path})")
+            if seen != row:
+                raise ValueError(f"freq_id {freq_id} block {block['fpga_seq_num']} is in two captures or at two "
+                                 f"times ({seen[2]} at {seen[0]} ns, {row[2]} at {row[0]} ns, {path}): a counter "
+                                 "reset; report each epoch on its own")
     return out
 
 
 def baseband_channel(blocks, freq_id):
-    """Return (fpga_seq_num, time_ns, rows [n, 2]) of one freq_id from baseband_blocks, in fpga_seq_num order."""
+    """Return (fpga_seq_num, time_ns, rows [n, 2], event_id) of one freq_id from baseband_blocks, in fpga_seq_num
+    order."""
     held = sorted(blocks.get(freq_id, {}).items())
     seqs = np.array([s for s, _ in held], np.int64)
-    times = np.array([t for _, (t, _) in held], np.int64)
-    rows = np.array([r for _, (_, r) in held], np.uint64).reshape(-1, 2)
-    return seqs, times, rows
+    times = np.array([t for _, (t, _, _) in held], np.int64)
+    rows = np.array([r for _, (_, r, _) in held], np.uint64).reshape(-1, 2)
+    events = np.array([e for _, (_, _, e) in held], dtype=object)
+    return seqs, times, rows, events
 
 
 def report(chime_dir, words, archive, baseband_reports=None):
@@ -139,15 +193,20 @@ def report(chime_dir, words, archive, baseband_reports=None):
         freq_id = raw_files.pilot_freq_id(channel)
         if blocks is None:
             seqs, times, rows = raw_files.read_channel(chime_dir, "stat", freq_id)
+            events = None
         else:
-            seqs, times, rows = baseband_channel(blocks, freq_id)
+            seqs, times, rows, events = baseband_channel(blocks, freq_id)
         frame_words, night = keep_words(rows), nights(times)
         by_night = {}
         for label in sorted(set(night[frame_words != MISSING])):
             hit = night == label
-            by_night[label or "unknown"] = kept_row(frame_words[hit], word, gain, budget, seqs[hit])
+            by_night[label or "unknown"] = kept_row(frame_words[hit], word, gain, budget, seqs[hit],
+                                                    None if events is None else events[hit])
+        run = kept_row(frame_words, word, gain, budget, seqs, events)
+        if events is not None:
+            run["capture_weighted"] = capture_weighted_row(frame_words, word, gain, budget, events)
         entry = dict(channel=channel, freq_id=freq_id, word=word, eta=word / 65536, one_plus_g_squared=gain,
-                     run=kept_row(frame_words, word, gain, budget, seqs), nights=by_night)
+                     run=run, nights=by_night)
         channels.append(entry)
         if channel == CONTROL:
             bound = [c for c in inputs if c != CONTROL]
@@ -211,7 +270,10 @@ def main(argv=None):
               f"{run['not_tested']} not tested, {run['no_decision']} without a decision, "
               f"kappa {run['kappa']}, cost {run['cost_years']} yr, {len(entry['nights'])} nights; "
               f"{run['paired']['pairs']} pairs, kappa_pair {run['paired']['kappa_pair']}, pair cost "
-              f"{run['paired']['pair_cost_years']} yr")
+              f"{run['paired']['pair_cost_years']} yr" + (
+                  f"; capture-weighted kappa {run['capture_weighted']['kappa']}, cost "
+                  f"{run['capture_weighted']['cost_years']} yr over {run['capture_weighted']['ledger']['captures']} "
+                  "captures" if "capture_weighted" in run else ""))
     for row in result["control_at_bound_words"] or []:
         print(f"control at ch {row['word_of_channel']}'s word {row['word']}: flagged {row['flagged_fraction']} of "
               f"{row['frames']} frames, model {row['model_noise_flag_rate']:.3g}")

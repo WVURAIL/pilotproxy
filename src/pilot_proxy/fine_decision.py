@@ -179,6 +179,30 @@ def v3_word(calibration: dict) -> int:
     return int(calibration.get("power_limit_multiplier_q16", calibration["cfar_multiplier_q16"]))
 
 
+def stat_rows(stat: Any) -> np.ndarray:
+    """Return recorded ``[..., 2]`` rows as uint64, refusing what a cast would change.
+
+    Unsigned and non-negative signed integer arrays convert as they are. Anything else must hold Python or
+    NumPy integers in ``[0, 2**64 - 1]`` (a list holding ``MISSING_ROW`` reads as float64, so its integers are
+    taken one by one). A fraction, a negative value or a masked array is refused: a cast turned 1.5 into 1,
+    -1 into ``MISSING_ROW`` and a masked sample into a decided row.
+    """
+    if isinstance(stat, np.ma.MaskedArray):
+        raise ValueError("stat rows must not be a masked array")
+    rows = np.asarray(stat)
+    if rows.dtype.kind == "i" and np.any(rows < 0):
+        raise ValueError("stat rows must be integers in [0, 2**64 - 1]")
+    if rows.dtype.kind not in "iu":
+        values = np.asarray(stat, dtype=object)
+        if not all(isinstance(v, (int, np.integer)) and not isinstance(v, (bool, np.bool_))
+                   and 0 <= v < (1 << 64) for v in values.flat):
+            raise ValueError("stat rows must be integers in [0, 2**64 - 1]")
+    rows = np.asarray(stat, dtype=np.uint64)
+    if rows.shape[-1:] != (2,):
+        raise ValueError("stat rows must end in [n_peak, d_rho]")
+    return rows
+
+
 def masks_from_stat(stat: Any, multiplier_q16: int) -> np.ndarray:
     """Return the per-block decisions of recorded ``[n_peak, d_rho]`` rows as a dtv_mask would hold them.
 
@@ -186,9 +210,7 @@ def masks_from_stat(stat: Any, multiplier_q16: int) -> np.ndarray:
     row with ``d_rho = 0`` has no decision and is rejected, as in DtvRfiMask. The test is exact:
     floats decide every row clear of the keep boundary, and the rows near it are compared as integers.
     """
-    stat = np.asarray(stat, dtype=np.uint64)
-    if stat.shape[-1] != 2:
-        raise ValueError("stat rows must end in [n_peak, d_rho]")
+    stat = stat_rows(stat)
     word = _exact_integer(multiplier_q16, field="multiplier_q16")
     if not 0 < word < (1 << 64):
         raise ValueError("multiplier_q16 must be in [1, 2**64 - 1].")
@@ -198,9 +220,10 @@ def masks_from_stat(stat: Any, multiplier_q16: int) -> np.ndarray:
     with np.errstate(divide="ignore", invalid="ignore"):
         lhs = n.astype(np.float64) * MULTIPLIER_ONE
         rhs = float(word) * d.astype(np.float64)
-        reject = lhs > rhs
+        reject = np.asarray(lhs > rhs)
         near = np.abs(lhs - rhs) <= 1e-9 * np.maximum(lhs, rhs)
-    for index in zip(*np.nonzero(near)):
+    for index in np.argwhere(near):  # argwhere also takes the 0-d arrays of a single row
+        index = tuple(index)
         reject[index] = int(n[index]) * MULTIPLIER_ONE > word * int(d[index])
     out = np.where(reject | (d == np.uint64(0)), 1, 0).astype(np.int8)
     out[unevaluated] = 0

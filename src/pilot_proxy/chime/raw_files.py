@@ -105,8 +105,12 @@ def _read_hdf5(path: Path, product: str, num_freq: int) -> dict[str, np.ndarray]
         if data.dtype != np.dtype(payload) or data.shape[1:] != (num_freq, *tail):
             raise ValueError(f"{path}: dtv_{product} is {data.dtype} {data.shape[1:]}, not "
                              f"{np.dtype(payload)} {(num_freq, *tail)}")
-        # a file still being written can hold a frame's metadata before its row
-        count = min(meta["FPGA_SEQ_NUM"].shape[0], data.shape[0])
+        # a file still being written can hold a frame's metadata before its row, and one metadata field before
+        # another: a frame is read once the row and every field used here hold it
+        fields = ["FPGA_SEQ_NUM", "dim", "name", "COARSE_FREQ"]
+        if "FIRST_PACKET_RECV_TIME" in meta:
+            fields += ["FIRST_PACKET_RECV_TIME/TV_SEC", "FIRST_PACKET_RECV_TIME/TV_USEC"]
+        count = min(data.shape[0], *(meta[field].shape[0] for field in fields))
         rows = meta["dim"][:count, 0]
         seq = meta["FPGA_SEQ_NUM"][:count].astype(np.int64)
         checks = [(rows == 1, "frame is not one block"),
@@ -140,7 +144,7 @@ def read_channel(root: str | Path, product: str, freq_id: int, num_freq: int = N
     """Return (fpga_seq_num, time_ns, rows) of one coarse frequency over every file of a product under root.
 
     Frames are in fpga_seq_num order. A frame recorded twice (a copy of a file) is kept once; two different frames
-    with one fpga_seq_num, as two runs on either side of an F-engine resync give, are refused.
+    with one fpga_seq_num, or one at two times, as two runs on either side of an F-engine resync give, are refused.
     """
     seqs, times, rows = [], [], []
     for path in product_files(root, product):
@@ -149,6 +153,8 @@ def read_channel(root: str | Path, product: str, freq_id: int, num_freq: int = N
         at = np.flatnonzero(hit.any(axis=1))
         if not at.size:
             continue
+        if (hit[at].sum(axis=1) > 1).any():
+            raise ValueError(f"{path}: a frame holds freq_id {freq_id} in more than one column")
         column = hit[at].argmax(axis=1)
         seqs.append(frames["fpga_seq_num"][at])
         times.append(frames["time_ns"][at])
@@ -161,9 +167,9 @@ def read_channel(root: str | Path, product: str, freq_id: int, num_freq: int = N
     seq, time_ns, data = seq[order], time_ns[order], data[order]
     repeat = np.flatnonzero(np.diff(seq) == 0)
     for i in repeat:
-        if not np.array_equal(data[i], data[i + 1]):
-            raise ValueError(f"dtv_{product} frames at fpga_seq_num {seq[i]} differ (an F-engine resync?); "
-                             "read each run on its own")
+        if not np.array_equal(data[i], data[i + 1]) or time_ns[i] != time_ns[i + 1]:
+            raise ValueError(f"dtv_{product} frames at fpga_seq_num {seq[i]} differ, or are at two times (an F-engine "
+                             "resync?); read each run on its own")
     keep = np.ones(seq.size, bool)
     keep[repeat + 1] = False
     return seq[keep], time_ns[keep], data[keep]

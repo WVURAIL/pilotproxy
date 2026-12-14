@@ -220,6 +220,9 @@ const char* PilotProxy_LastError(void);
  *       buffer is passed to the compute entry that writes it.
  * @note The handle owns the device weight storage, freed by PilotProxy_Destroy.
  * @note The handle is bound to the CUDA device current at creation time.
+ * @note detector_rows_per_block * detector_window_samples must not exceed
+ *       INT_MAX, the kernels' sample index of one frame; a larger frame is
+ *       refused (NULL).
  */
 void* PilotProxy_Create(
     const InputType* d_in,

@@ -22,6 +22,8 @@ with open(f"{state}/calls.jsonl", "a") as calls:
 lose = f"{state}/lose.json"
 plan = json.load(open(lose)) if os.path.exists(lose) else {}
 key = f"{target} {endpoint} {json.dumps(json.loads(body).get('enabled'))}"
+if os.environ.get("FREEZE_ON") == key:   # the schedule becomes unwritable at this switch
+    os.chmod(os.environ["SCHEDULE"], 0o444)
 if plan.get(key, 0) != 0:
     plan[key] -= 1   # a negative count never runs out
     json.dump(plan, open(lose, "w"))
@@ -63,8 +65,10 @@ def site(tmp_path):
                    PORT=str(server.server_address[1]), BLOCK="1", BLOCKS="2", LEAD="0", SETTLE="0", RETRIES="2")
         env.update(settings)
         done = subprocess.run(["bash", str(SCRIPT)], env=env, capture_output=True, text=True, timeout=60)
-        calls = [json.loads(line) for line in (tmp_path / "calls.jsonl").read_text().splitlines()]
-        rows = (tmp_path / "schedule.csv").read_text().splitlines()[1:]
+        log = tmp_path / "calls.jsonl"
+        calls = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
+        schedule = Path(env["SCHEDULE"])
+        rows = schedule.read_text().splitlines()[1:] if schedule.is_file() else []
         return done, calls, [row.split(",")[:2] for row in rows]
 
     yield run, tmp_path
@@ -111,3 +115,28 @@ def test_without_nodes_nothing_is_read_back(site):
     done, calls, rows = run(lose={"cx/127.0.0.2 dtv_mask_enabled true": -1}, NODES="")
     assert done.returncode == 0 and "NODES is not set" in done.stdout
     assert [enabled for _, enabled in rows] == ["false", "true", "false"]
+
+
+def test_a_schedule_that_cannot_be_written_switches_nothing(site):
+    run, state = site
+    (state / "readonly").mkdir()
+    (state / "readonly").chmod(0o555)
+    try:
+        done, calls, rows = run(SCHEDULE=str(state / "readonly" / "schedule.csv"))
+    finally:
+        (state / "readonly").chmod(0o755)
+    assert done.returncode == 2 and "nothing was switched" in done.stdout
+    assert calls == [] and rows == []
+
+
+def test_a_schedule_that_fails_during_the_run_stops_with_the_mask_off(site):
+    run, state = site
+    done, calls, rows = run(BLOCKS="4", FREEZE_ON="cx/127.0.0.2 dtv_mask_enabled true")
+    assert done.returncode == 1 and "cannot append" in done.stdout and "stopped" in done.stdout
+    assert [enabled for _, enabled in rows] == ["false"]           # written before the schedule froze
+    masks = [body["enabled"] for target, endpoint, body in calls if endpoint == "dtv_mask_enabled"
+             and target == "cx/127.0.0.1"]
+    assert masks == [False, True, False]                            # no further blocks after the failure
+    for node in NODES:
+        config = json.loads((state / f"{node}.json").read_text())
+        assert config["dtv_mask_enabled"]["enabled"] is False and config["dtv_write_enabled"] == {"enabled": False}

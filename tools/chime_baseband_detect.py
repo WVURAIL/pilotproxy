@@ -72,7 +72,20 @@ def main(argv=None):
         path = paths.pop(0)
         try:
             capture = read_capture(path, args.slot_samples)
+            notes = []
+            if capture["problems"]:                          # a raw file cut short can hold less than its archive
+                for archive in list(archives.get(path, [])):
+                    try:
+                        other = read_capture(archive, args.slot_samples)
+                    except (OSError, KeyError, ValueError, MemoryError):
+                        continue
+                    if other["present"].sum() > capture["present"].sum():
+                        notes.append(f"{path} holds {int(capture['present'].sum())} samples, fewer than its archive "
+                                     f"{archive} ({int(other['present'].sum())}): the archive was read")
+                        archives[path].remove(archive)
+                        capture = other
             summary, rows = detect(capture, channels, _ints(args.bad_inputs), args.grid_phase)
+            summary["problems"] += notes
         except (OSError, KeyError, ValueError, MemoryError) as error:
             summary, rows = not_read(path, error), []
             paths = archives.pop(path, []) + paths           # the archive of a raw file that cannot be read

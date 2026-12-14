@@ -508,3 +508,15 @@ def test_runtime_bundle_validator_requires_null_ids_for_null_namespace(
     checks = {error["check"] for error in report["errors"]}
     assert "sha256sums.pilot_profiles.json" not in checks
     assert "pilot_profiles.receiver_channel_binding" in checks
+
+
+def test_a_measured_pilot_must_stay_in_the_nominal_pilots_coarse_channel() -> None:
+    # the channel-30 pilot is less than 1 kHz above a CHORD coarse-channel edge
+    profile = load_receiver_profile(CHORD_PROFILE)
+    core = load_detector_core_profile(CORE_PROFILE).with_detector_window_samples(CHORD_DETECTOR_WINDOW)
+    nominal = physical_channel_to_pilot_hz(30)
+    layout = target_layout(physical_channel=30, profile=profile, core=core, pilot_hz_override=nominal + 1000.0)
+    assert layout["coarse_channel_index"] == target_layout(physical_channel=30, profile=profile,
+                                                           core=core)["coarse_channel_index"]
+    with pytest.raises(ValueError, match="not 2900 of the nominal pilot"):
+        target_layout(physical_channel=30, profile=profile, core=core, pilot_hz_override=nominal - 1000.0)

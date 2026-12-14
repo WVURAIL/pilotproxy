@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <cassert>
+#include <climits>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -560,6 +562,21 @@ static void test_row_sums_batch_exact()
     PilotProxy_Destroy(handle);
 }
 
+// The kernels index a frame's samples with int; a larger frame is refused at
+// creation, before any device memory is touched.
+void test_create_refuses_a_frame_beyond_the_int_sample_index()
+{
+    void* fake_input = reinterpret_cast<void*>(static_cast<std::uintptr_t>(256));
+    const int too_many = INT_MAX / PILOTPROXY_DETECTOR_WINDOW_SAMPLES + 1;
+    assert(PilotProxy_Create(static_cast<const InputType*>(fake_input), too_many) == 0);
+    assert(PilotProxy_LastError()[0] != '\0');
+    assert(PilotProxy_Create_Batch(static_cast<const InputType*>(fake_input), too_many, 2) == 0);
+    void* handle = PilotProxy_Create(static_cast<const InputType*>(fake_input), too_many - 1);
+    assert(handle != 0);
+    PilotProxy_Destroy(handle);
+    check_last_error_clear();
+}
+
 int main()
 {
     int major = 0;
@@ -589,6 +606,7 @@ int main()
     test_set_stream_matches_default();
     test_batch_equivalence();
     test_v3_stat_shares_the_fine_accumulator();
+    test_create_refuses_a_frame_beyond_the_int_sample_index();
 
     std::printf("test_pilotproxy_cuda: kernel core %d.%d.%d, all checks passed\n",
                 major, minor, patch);

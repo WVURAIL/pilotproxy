@@ -13,7 +13,12 @@ Four quantities are measured on the golden families and on a synthetic
 3. the headroom, as the per-stage working maxima against the int32 bound;
 4. the end-to-end change in the fine statistic F2[b] between the frozen
    fixed-point path and the analyzer's float pipeline (``fine_reduction``),
-   on a frame with a line at the survey-measured +1287 Hz offset.
+   on a frame with a line at the survey-measured +1287 Hz offset;
+5. on the same frame, the change in the statistic the detector decides on
+   (fine decision v3): twice the largest target power over the reference at
+   zero-based rank 63 of the 128 even bins, fixed point against binary64 on
+   the same projections. The per-bin ratio of 4 has another denominator, and
+   the two can differ even in the sign of the peak change.
 
 The fourth quantity shows that the quantization error is negligible against
 the coherent gain. These measurements set the frozen tolerances in
@@ -30,6 +35,7 @@ import numpy as np
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "src"))
 
 from pilot_proxy import fine_reduction  # noqa: E402
+from pilot_proxy.fine_decision import V3_RANK, V3_REFERENCE_BINS, fine_stat_v3  # noqa: E402
 from pilot_proxy.fxfft import (  # noqa: E402
     fine_power_fx,
     fine_power_ratio_fx,
@@ -71,8 +77,8 @@ def spectrum_errors() -> None:
     print()
 
 
-def f2_delta() -> None:
-    print("== end-to-end fine-statistic delta (fixed-point vs float pipeline) ==")
+def line_frame() -> tuple[np.ndarray, int]:
+    """Return the projections [3, rows, 2] of a 128-stream frame with a line at +1287 Hz, and the stream count."""
     rng = np.random.default_rng(4242)
     streams, windows = 128, 128
     fine_bin_hz = (390625.0 / 128.0) / 256.0
@@ -88,6 +94,51 @@ def f2_delta() -> None:
         base[0, :, 0] += line.real
         base[0, :, 1] += line.imag
         terms[:, s * windows:(s + 1) * windows, :] = np.round(base)
+    return terms, streams
+
+
+def v3_delta(terms: np.ndarray, streams: int) -> dict:
+    """Return the v3 statistic of one frame in fixed point and in binary64 on the same projections, and their
+    relative errors: the peak 2 max S_t, the reference at rank 63 of the even bins of S_l + S_u, their ratio, and
+    the worst per-bin relative error of the target and of the even-bin reference."""
+    fixed = fine_power_fx(terms, num_streams=streams)
+    stat = fine_stat_v3(fixed)
+    z = (terms[..., 0] + 1j * terms[..., 1]).astype(np.complex128).reshape(3, streams, -1)
+    spectra = np.fft.fft(z, n=256, axis=-1)
+    power = (spectra.real ** 2 + spectra.imag ** 2).sum(axis=1)
+    num, den = 2.0 * power[0], power[1] + power[2]
+    even = np.asarray(V3_REFERENCE_BINS)
+    n_float, d_float = float(num.max()), float(np.sort(den[even])[V3_RANK])
+    num_fx = 2.0 * fixed[0].astype(np.float64)
+    den_fx = fixed[1].astype(np.float64) + fixed[2].astype(np.float64)
+    target_rel = np.abs(num_fx - num) / np.maximum(num, 1e-300)
+    ref_rel = np.abs(den_fx[even] - den[even]) / np.maximum(den[even], 1e-300)
+    return dict(peak_bin_fx=stat.peak_bin, peak_bin_float=int(np.argmax(num)), rank_bin_fx=stat.rank_bin,
+                n_peak_fx=stat.n_peak, n_peak_float=n_float, d_rho_fx=stat.d_rho, d_rho_float=d_float,
+                peak_rel=stat.n_peak / n_float - 1.0, reference_rel=stat.d_rho / d_float - 1.0,
+                ratio_fx=stat.n_peak / stat.d_rho, ratio_float=n_float / d_float,
+                ratio_rel=(stat.n_peak / stat.d_rho) / (n_float / d_float) - 1.0,
+                worst_target_rel=float(target_rel.max()), worst_target_bin=int(np.argmax(target_rel)),
+                worst_reference_rel=float(ref_rel.max()), worst_reference_bin=int(even[np.argmax(ref_rel)]))
+
+
+def v3_report() -> None:
+    print("== fine decision v3 statistic (fixed-point vs binary64 on the same projections) ==")
+    r = v3_delta(*line_frame())
+    print(f"  peak bin fx {r['peak_bin_fx']}, binary64 {r['peak_bin_float']}; rank-63 reference bin {r['rank_bin_fx']}")
+    print(f"  2 max S_t: fx {r['n_peak_fx']}, binary64 {r['n_peak_float']:.3f}, relative {r['peak_rel']:+.5e}")
+    print(f"  rank-63 reference: fx {r['d_rho_fx']}, binary64 {r['d_rho_float']:.3f}, relative "
+          f"{r['reference_rel']:+.5e}")
+    print(f"  ratio: fx {r['ratio_fx']:.9f}, binary64 {r['ratio_float']:.9f}, relative {r['ratio_rel']:+.5e}")
+    print(f"  worst relative error: target {r['worst_target_rel']:.5e} at bin {r['worst_target_bin']}, "
+          f"even-bin reference {r['worst_reference_rel']:.5e} at bin {r['worst_reference_bin']}")
+    print()
+
+
+def f2_delta() -> None:
+    print("== end-to-end fine-statistic delta (fixed-point vs float pipeline) ==")
+    terms, streams = line_frame()
+    windows = 128
 
     ref = fine_reduction.fine_reduce(
         terms, num_streams=streams, windows_per_stream=windows
@@ -112,3 +163,4 @@ def f2_delta() -> None:
 if __name__ == "__main__":
     spectrum_errors()
     f2_delta()
+    v3_report()

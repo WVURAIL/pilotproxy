@@ -230,3 +230,15 @@ def test_setup_ships_the_profile_as_a_wheel_resource(monkeypatch):
     profile = {path.relative_to(root).as_posix()
                for path in (root / "projects").rglob("*") if path.is_file()}
     assert profile and profile <= shipped
+
+
+def test_summed_terms_count_one_per_input_and_detector_row():
+    from types import SimpleNamespace
+
+    from pilot_proxy.config.detector_config import DetectorConfig
+
+    instrument = SimpleNamespace(n_inputs=2048)
+    # the CHIME frame: 128 rows of K = 128; the Pathfinder frame: 128 rows of K = 64
+    assert DetectorConfig(128, 256, 16384, "all_inputs").summed_terms(instrument) == 2048 * 128
+    assert DetectorConfig(64, 256, 8192, "all_inputs").summed_terms(instrument) == 2048 * 128
+    assert DetectorConfig(64, 256, 8192, "all_inputs").coarse_null_dof(instrument) == (2 * 2048 * 128, 4 * 2048 * 128)

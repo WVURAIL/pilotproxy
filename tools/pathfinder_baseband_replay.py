@@ -99,8 +99,10 @@ def print_report(report, show):
         for block in listed[:show]:
             values = "".join(f" {key} {block[key]}" for key in ("offline", "live", "samples_in_dump") if key in block)
             print(f"  freq_id {block['freq_id']} (ch{block['channel']}) seq {block['fpga_seq_num']}:{values}")
-    print(f"blocks compared {summary['blocks_compared']}, matched {summary['blocks_matched']}, mismatched "
-          f"{summary['blocks_mismatched']}, partial blocks dropped {summary['partial_blocks_dropped']}")
+    print(f"blocks compared {summary['blocks_compared']} of {summary['whole_blocks']} whole blocks"
+          f"{'' if summary['complete'] else ' (INCOMPLETE: the agreement covers the compared blocks only)'}, "
+          f"matched {summary['blocks_matched']}, mismatched {summary['blocks_mismatched']}, partial blocks dropped "
+          f"{summary['partial_blocks_dropped']}")
 
 
 if __name__ == "__main__":

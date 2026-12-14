@@ -20,8 +20,9 @@ from pilot_proxy.run_files import expand_paths as _expand
 def read_good_inputs(vis_paths: Iterable[str], freq_ids: Iterable[int]) -> dict[int, tuple[np.ndarray, np.ndarray]]:
     """Return {freq_id: (time_ns, good inputs)} over the visibility files, in time order.
 
-    A frequency counts the inputs of the stream that carries it. Rows the stream's mask frame did not reach
-    (-1) are dropped, and rows that two files share are kept once.
+    A frequency counts the inputs of the stream that carries it, which must be one stream. Rows the stream's mask
+    frame did not reach (-1) are dropped, and rows that two files share are kept once; two different counts at one
+    time are refused.
     """
     import h5py
 
@@ -43,6 +44,8 @@ def read_good_inputs(vis_paths: Iterable[str], freq_ids: Iterable[int]) -> dict[
                 hit = np.flatnonzero((streams == freq_id).any(axis=1))
                 if not hit.size:
                     continue
+                if hit.size > 1:
+                    raise ValueError(f"{path}: freq_id {freq_id} is in streams {hit.tolist()}")
                 mask = group["mask"][:, int(hit[0])].reshape(len(seq), -1)
                 received = ~(mask < 0).any(axis=1)
                 if received.any():
@@ -53,6 +56,12 @@ def read_good_inputs(vis_paths: Iterable[str], freq_ids: Iterable[int]) -> dict[
             continue
         times = np.concatenate([t for t, _ in parts])
         good = np.concatenate([g for _, g in parts])
+        order = np.lexsort((good, times))
+        times, good = times[order], good[order]
+        clash = (times[1:] == times[:-1]) & (good[1:] != good[:-1])
+        if clash.any():
+            raise ValueError(f"freq_id {freq_id}: two files give {int(good[:-1][clash][0])} and "
+                             f"{int(good[1:][clash][0])} good inputs at {int(times[1:][clash][0])} ns")
         times, first = np.unique(times, return_index=True)
         out[freq_id] = (times, good[first].astype(np.int32))
     return out

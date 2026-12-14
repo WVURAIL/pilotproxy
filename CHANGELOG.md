@@ -5,6 +5,123 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- `cuda/fxfft_ref.c` refuses an input beyond the limit of its size (`FX_INPUT_ABS_MAX`, 2**21 at 128 down to 2**16
+  at 2048), as the frozen `fxfft256_ref.c` does; it transformed them. The tests run the limit and the first value
+  past it at every size.
+
+- `target_layout` refuses a measured-pilot override that lands in another coarse channel than the nominal pilot's;
+  the bank is read by the nominal pilot's coarse channel, so a -1 kHz override of CHORD channel 30 gave a bank that
+  could not be read. Overrides inside the channel place the template as before.
+
+- `detector_contract.weight_term_norms_sq` sign-extends both components from their own bits and refuses
+  non-integer input; a uint8 view of the bank changed the channel-18 norm ratio. Signed input gives the same norms.
+- `DetectorConfig.summed_terms` counts one term per input and detector row (`nfft / K` rows), not `K`; the two agree
+  at the CHIME geometry (K = 128, nfft = 16384) and differ by two at the Pathfinder's (K = 64, nfft = 8192). A
+  detector config whose nfft is not a whole number of windows is refused.
+
+- `chime.baseband.read_raw` refuses a raw file whose slots hold samples outside its declared event window
+  (basebandReadout writes only inside it); a window and slots that did not overlap passed. When a raw file is read
+  with problems (cut short or still being written), `tools/chime_baseband_detect.py` also reads its archives and
+  keeps the copy with more samples present, and says so; a short raw file hid a complete archive.
+
+- `chime.raw_files.read_channel` refuses a frame that holds the requested freq_id in more than one column (it took
+  the first), and the HDF5 reader reads a frame once the data row and every metadata field it uses hold it; a field
+  extended before another gave arrays of unequal length.
+
+- `masks_from_stat` and `keep_words` take recorded rows through the new `fine_decision.stat_rows`, which refuses a
+  fraction, a negative value or a masked array instead of casting it (a cast turned -1 into `MISSING_ROW` and 1.5
+  into 1), and decide a single `[n_peak, d_rho]` row as they decide it in a batch (NumPy 2.5 refused the 0-d row on
+  the integer path). `kept_counts` refuses grid words outside `[1, NEVER - 1]`, so the `NEVER` sentinel is never
+  counted as kept. Valid rows decide as before.
+
+- `tools/supplement_fine_campaign_plan.py` refuses a supplementary cache whose payloads are not the record's waveforms
+  (by digest) in the record's slot order (payload index = position) and at the record's input power, recomputed from
+  the file: the plan keeps the record's input powers and the driver reads payloads by position. Its docstring and
+  `levels_db_rule` state that a crossing on the 0.75 dB lattice matches a record grid's only when both hold the same
+  neighbouring levels, and that the plan is read by the dissertation's channel-37 runner, not by
+  `validate_fine_detector.py` or the reducer. `validate_fine_detector.payload_power` is the shared power function.
+
+- `tools/prepare_fine_validation_cache.py` refuses a cached normalization gain whose seed or array file belongs to
+  another channel; a channel-15 gain was accepted for channel 14 on resume.
+
+- New acceptance test `tests/core/test_tone_through_public_adapter.py`: for each telescope receiver profile
+  (CHIME, CHORD, CHORD Pathfinder), both weight banks and five channels, a tone at the pilot frequency passes
+  through the exported bundle's adapter step (the time reversal it states) and the kernel. The target power must
+  dominate, the detector must flag the frame at the word of the decision boundary, and the mirrored tone must not
+  reach the target. Inverting the bundle's reversal flag fails all 30 cases.
+
+- `PilotProxy_Create` and `PilotProxy_Create_Batch` refuse a frame of more than `INT_MAX` samples
+  (`detector_rows_per_block` x window samples), and the CPU reference `pilotproxy_ref_row_sums_i32` leaves its
+  output untouched for one. The kernels index a frame's samples with `int`, which went negative at 2 GiB. The
+  current frame is 32 MiB; no valid output changes.
+
+- `PilotProxyKernel.create_handle` and `create_batch_handle` return a handle that keeps its device input buffer
+  until it is closed (a temporary array lost its last reference before the context was entered), is entered once,
+  and is destroyed exactly once: `close()` is idempotent and a closed handle refuses to be entered.
+
+- `pathfinder_baseband.replay` states in its summary the whole blocks (`whole_blocks`) and whether every one was
+  compared (`complete`); `tools/pathfinder_baseband_replay.py` prints "compared N of M whole blocks" and
+  `INCOMPLETE` when some were not. Its exit status still says only whether the compared blocks agreed.
+
+- `tools/sweep_dtv_words.py` writes the words it added to the stepped grid (`grid_extra_words`) and the method of
+  its keep-word quantiles (`keep_word_quantile_method`, numpy "higher"; the Pathfinder word rule uses "linear").
+
+- `bind-pathfinder-words`:
+  - refuses a rehearsal with a reviewer: a rehearsal was qualified for masking although its README forbids use;
+  - refuses a word that is not the rule's word from the record's control quantile and mu0 (a doubled word,
+    checked again at the doubled words, was bound);
+  - needs the report to be a check of the record's own dtv_stat files (`tools/check_pathfinder_dtv_run.py --words`
+    now writes their SHA-256 in `dtv_stat_sha256`) with a decided block (`valid_test_percent` above 0) for every
+    pilot. The check of an unrelated record with one untested row per channel qualified three pilots;
+  - cites in each channel's provenance its own good-input count files. Every channel cited the control's.
+  `pathfinder-words` refuses a frame time in two runs or acquisitions (one acquisition under two labels counted
+  every frame twice). `input_counts.read_good_inputs` refuses two counts at one time (the first file read won) and
+  a frequency in two streams.
+
+- `tools/pathfinder_mask_schedule.sh` switches nothing when its `SCHEDULE` cannot be written (exit 2). It printed
+  the errors, switched the mask on and exited 0. A row that cannot be appended during the run stops the blocks,
+  switches the mask and recording off and exits 1.
+
+- `tools/pathfinder_preflight.py --relay` fails a relay stage without a `relay_bundle_hash`. Two stages without one
+  compared equal as `None`.
+
+- `tools/pathfinder_dtv_switch.py` reads back the mask's `valid_at_time_ns` as well as its state. A node that kept
+  an earlier switch's time passed.
+
+- `tools/compare_pathfinder_dtv_mask.py` fails a frequency with bins holding more blocks than they span (two
+  acquisitions read together gave 199% coverage and passed) or a covered bin whose `frac_rfi` or
+  `frac_dtv_mask_enabled` is not a finite fraction in [0, 1]. Without `--mask-control`, the bundle's control is
+  decided from its `dtv_stat` rows and checked for the absence of masking (excised ignores the detector in both
+  states); with it, as a pilot. `compare.json` records each frequency's `masking_expected`.
+
+- `run_files.combine` groups windows by their attributes as well as their bound channels, and writes groups that
+  would share a name (`[2531, -1]` and `[-1, 2531]`, or one layout at two cadences) to `<half>.part<n>`. One file
+  replaced the other, and a combined file held the first window's `time_downsampling_fpga` for all. With verify,
+  every file is reopened after the last write and each window's counter, time, source, attributes and rows are
+  compared with its source, every source in exactly one file. `tools/combine_pathfinder_dtv_run.py` refuses two
+  acquisitions of one name, which shared their `--out` directory.
+
+- `pathfinder_baseband.load_bundle` (the offline detector of `tools/chime_baseband_detect.py` and
+  `tools/pathfinder_baseband_replay.py`) needs one physical channel, one `receiver_channel_id`
+  (`coarse_channel_index` + 1 on CHIME, + 0 on CHORD), a coarse channel that holds the channel's pilot and its own
+  bank row (`weight_bank_offset_bytes` = `weight_bank_index` x `weight_bank_nbytes`) in each row. A repeated
+  `receiver_channel_id` gave channel 14's weights and word to freq_id 614, and the report labelled the result
+  channel 29.
+
+- `tools/report_chime_fixed_words.py --baseband-report`:
+  - each channel's run has `capture_weighted`, the kept fraction of the dissertation's Eq. 5.1 (the mean over
+    captures of each capture's kept share, a frame without a decision counting as lost) with its cost and a ledger
+    of captures and frames counted, lost and left out. The pooled `kappa` stays as the diagnostic;
+  - pairs are formed within one capture (`event_id`). Two captures a day apart paired across a counter reset;
+  - a block reported by two captures or at two times is refused (input order chose which night kept it), and so
+    is a block whose `channel` is not the one whose pilot its freq_id holds;
+  - an archive with two records of one channel is refused (the last one was used).
+  `chime.raw_files.read_channel` refuses one fpga_seq_num at two times, as well as with two values.
+
+- `tools/fxfft_report.py` also reports the statistic the detector decides on: twice the largest target power over
+  the reference at zero-based rank 63 of the 128 even bins, fixed point against binary64 on the same projections
+  (`v3_delta`). Its per-bin F2 ratio has another denominator.
+
 - `tools/pathfinder_preflight.py` prints the relay receivers' timing options (`spare_frames`, `timeout_frames`,
   `link_down_frames`, `ahead_frames`, `alarm_s`, set by the Kotekan template variable `dtv_relay_timing`), or
   `timing default`.

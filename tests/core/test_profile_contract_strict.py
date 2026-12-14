@@ -216,3 +216,14 @@ def test_active_weight_manifests_embed_exact_profiles(manifest_path: Path) -> No
     weights_path = REPO_ROOT / manifest["artifacts"]["weights_path"]
     actual_sha256 = hashlib.sha256(weights_path.read_bytes()).hexdigest()
     assert manifest["artifacts"]["weights_sha256"] == actual_sha256
+
+
+def test_weight_norms_are_the_same_from_signed_and_unsigned_bytes():
+    from pilot_proxy.detector_contract import weight_term_norms_sq
+
+    bank = Path(__file__).resolve().parents[2] / "tests" / "data" / "chime_fixed_word_5a180a8b" / "weights.bin"
+    rows = np.frombuffer(bank.read_bytes(), dtype=np.int8).reshape(-1, 3, 128)
+    for packed in rows:
+        assert weight_term_norms_sq(packed.view(np.uint8)) == weight_term_norms_sq(packed)
+    with pytest.raises(ValueError, match="integers"):
+        weight_term_norms_sq(rows[0].astype(np.float64))

@@ -5,6 +5,12 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- `detector_contract.weight_term_norms_sq` sign-extends both components from their own bits and refuses
+  non-integer input; a uint8 view of the bank changed the channel-18 norm ratio. Signed input gives the same norms.
+- `DetectorConfig.summed_terms` counts one term per input and detector row (`nfft / K` rows), not `K`; the two agree
+  at the CHIME geometry (K = 128, nfft = 16384) and differ by two at the Pathfinder's (K = 64, nfft = 8192). A
+  detector config whose nfft is not a whole number of windows is refused.
+
 - `chime.baseband.read_raw` refuses a raw file whose slots hold samples outside its declared event window
   (basebandReadout writes only inside it); a window and slots that did not overlap passed. When a raw file is read
   with problems (cut short or still being written), `tools/chime_baseband_detect.py` also reads its archives and

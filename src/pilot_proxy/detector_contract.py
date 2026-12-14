@@ -286,10 +286,14 @@ def weight_term_norms_sq(
         raise ValueError(
             f"packed_weights must have shape (3, K); got {tuple(w.shape)}."
         )
+    if w.dtype.kind not in "iu":
+        raise ValueError(f"packed_weights must be integers; got {w.dtype}.")
     p = w.astype(np.int32, copy=False)
     mask = (1 << bits) - 1
     sign_bit = 1 << (bits - 1)
-    real = p >> bits
+    # both components sign-extended from their own bits, so an unsigned view of the bytes gives the same norms
+    real_raw = (p >> bits) & mask
+    real = np.where(real_raw & sign_bit, real_raw - (1 << bits), real_raw)
     imag_raw = p & mask
     imag = np.where(imag_raw & sign_bit, imag_raw - (1 << bits), imag_raw)
     norms = (real.astype(np.int64) ** 2 + imag.astype(np.int64) ** 2).sum(axis=1)

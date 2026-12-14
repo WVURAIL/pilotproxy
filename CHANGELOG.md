@@ -5,6 +5,15 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- The DTV mask relay (WVURAIL/dtv-relay at cd39fce, with its history) is part of the package: the relay reference is
+  `pilot_proxy.relay` (`messages`, `receiver`, `node`, `preflight`, `rehearsal`) and the run analysis is
+  `pilot_proxy.analysis` (`records`, `gate_check`, `shadow`, `replay_reference`, `mask_onoff`, `synthetic`). Their
+  commands run as `python -m pilot_proxy.relay.preflight`, `python -m pilot_proxy.relay.rehearsal` and `python -m
+  pilot_proxy.analysis.<tool>`; the latency bench is `tools/relay_latency/`, the tests `tests/relay` and
+  `tests/analysis`, and the documents `docs/RELAY_DESIGN.md` and `docs/RELAY_INTEGRATION_GUIDE.md`. The analysis
+  opens HDF5 files through `run_files`, whose dtv_stat reader it already used. A new `analysis` extra lists what the
+  analysis reads with, and `msgpack` joins the `test` extra. No detector file changes.
+
 - `cuda/fxfft_ref.c` refuses an input beyond the limit of its size (`FX_INPUT_ABS_MAX`, 2**21 at 128 down to 2**16
   at 2048), as the frozen `fxfft256_ref.c` does; it transformed them. The tests run the limit and the first value
   past it at every size.

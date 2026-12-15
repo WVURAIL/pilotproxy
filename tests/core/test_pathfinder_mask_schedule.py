@@ -147,7 +147,9 @@ def test_every_switch_goes_to_the_named_nodes_and_is_read_back(site):
     assert [(enabled, status) for _, enabled, _, status in rows] == \
         [("false", "confirmed"), ("true", "confirmed"), ("false", "confirmed")]
     for at, enabled, _, _ in rows:   # one valid time per switch, the same on every node
-        assert sum(str(t) == at and e == (enabled == "true") for _, e, t in masks(calls)) == len(NODES)
+        # a switch whose read-back is slow is posted again with the same time, so a node may get it more than once
+        assert {target for target, e, t in masks(calls) if str(t) == at and e == (enabled == "true")} == \
+            {f"cx/{node}" for node in NODES}
     for node in NODES:
         config = json.loads((state / f"{node}.json").read_text())
         assert config["dtv_mask_enabled"]["enabled"] is False and config["dtv_write_enabled"] == {"enabled": False}

@@ -19,6 +19,7 @@ from pilot_proxy.fixed_word import (
     WIDTH_FACTOR,
     WORST_SCALLOP,
     bin_excess,
+    certify_word,
     COUPLING_LEVEL,
     SURVEY_PHASES,
     coupling_rule,
@@ -648,3 +649,37 @@ def test_archive_cost_is_dropped_when_the_growth_it_was_computed_at_changed(tmp_
     row = words_from_inputs(doubled, inputs=INPUTS)["channels"][21]
     assert row["word_q16"] == record["word_q16"]  # the same word: integer equality alone would keep the old cost
     assert row["within_budget"] is None and row["cost_years"] is None
+
+
+def _row_geometry(table, row):
+    return dict(null_level=row["null_level"], pilot_passband=row["pilot_passband"],
+                noise_gain_ratio=row["noise_gain_ratio"], shelf_scale=table["shelf_scale"], inputs=table["inputs"])
+
+
+@pytest.mark.parametrize("name", ["words.json", "words_worst_case.json"])
+def test_every_stored_word_is_certified_over_every_shelf_and_its_successor_is_not(name):
+    # PP-22: the sampled bound can understate the continuous one; the certificate refines each stationary point,
+    # counts a frame below the threshold shelf as kept, and must still hold at every stored word
+    table = json.loads((PROJECT_INPUTS / name).read_text())
+    for c, row in table["channels"].items():
+        given = _row_geometry(table, row)
+        tests = [certify_word(row["word_q16"], row["steady_tolerated_shelf"], **given)]
+        if row["second_tolerated_shelf"] is not None:
+            tests.append(certify_word(row["word_q16"], row["second_tolerated_shelf"], power=2, **given))
+        assert all(t["bound"] <= t["allowed"] for t in tests), c
+        assert any(t["successor_bound"] > t["allowed"] for t in tests), c
+        # the certificate is never below the sampled bound at the same word
+        assert tests[0]["bound"] >= row["kept_shelf_bound"] * (1 - 1e-12), c
+
+
+def test_certificate_rejects_a_word_the_sampled_grid_passes():
+    # a steady-only tolerance just above the one at which channel 14's word meets the sampled bound: the grid
+    # passes it by 5e-7 and the continuous maximum exceeds it by 1.4e-6 (the review's 82071 case, constructed
+    # again at the current geometry)
+    table = json.loads((PROJECT_INPUTS / "words.json").read_text())
+    row = table["channels"]["14"]
+    given, tolerated = _row_geometry(table, row), 1.893449776500219e-05
+    sampled = kept_shelf_bound(row["word_q16"], tolerated, **given)["bound"]
+    assert sampled <= tolerated
+    assert certify_word(row["word_q16"], tolerated, **given)["bound"] > tolerated
+

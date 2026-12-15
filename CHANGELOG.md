@@ -5,6 +5,14 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- `fixed_word.certify_word` bounds the kept mean or mean square of a word over every shelf, not only the grid's:
+  it refines each stationary point of the leakage with a bracketed root, adds the root tolerance times the largest
+  slope, and counts a frame below the threshold shelf as kept. Every stored word in `words.json` and
+  `words_worst_case.json` is certified (largest ratio 0.99999 of the allowed moment) and its successor is not; a
+  tolerance constructed at channel 14's word passes the grid and fails the certificate. The docstrings of the
+  module and of `kept_shelf_bound` no longer say every reference shelf lies above the threshold shelf. No word
+  changes.
+
 - `bind-fixed-words --qualify` checks the report before it writes `mask_qualification`: it must be the
   `report.json` of `tools/report_chime_fixed_words.py` for the bound table (the report now records the table's
   `table_sha256`), with each bound channel once, at its bound word and over tested frames. A zero-byte report, an

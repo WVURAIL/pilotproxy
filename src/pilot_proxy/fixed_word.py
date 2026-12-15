@@ -29,8 +29,10 @@ the shelf s is kept with probability
     sigma^2(r) = [1 + 2 r + pi (1 + r)^2 / (4 R)] / N_in,
 
 at most, for shelves at or above the threshold shelf (argument of Phi <= 0), where widening sigma can only
-raise it. Below the threshold shelf the widened P_keep can understate the keep rate; the bound does not
-depend on it there, because each reference shelf it uses lies above the threshold shelf.
+raise it. Below the threshold shelf the widened P_keep can understate the keep rate, and some reference shelves
+of the mean-square bound lie there. The bound is also taken on a grid of shelves. `certify_word` bounds the kept
+moments over every shelf, with P_keep = 1 below the threshold shelf, and every stored word passes it
+(tests/core/test_fixed_word.py).
 
 For any reference shelf x_ref, the mean shelf of the kept frames is at most x_ref + (F_a / kappa) L, with
 F_a <= 1 the share of frames at or above x_ref, kappa the kept fraction and the leakage
@@ -273,8 +275,10 @@ def kept_shelf_bound(word: int, tolerated: float, *, null_level: float, budget_y
     L_n(x_ref; u) = max over s >= x_ref of (s^n - x_ref^n) P_keep(s; u), with n = `power`. n = 1 bounds the mean
     shelf of the kept frames (the steady test), n = 2 its mean square (the noise and remainder tests, which add
     powers). The grid steps GRID_SIGMA widened sigmas at x_tol, from BELOW_SIGMA of them below x_tol to
-    REACH_SIGMA above it, and every REF_STRIDE-th point up to x_tol is a candidate x_ref. Every grid point is a
-    valid x_ref, so the minimum over the grid bounds the kept mean (square) from above.
+    REACH_SIGMA above it, and every REF_STRIDE-th point up to x_tol is a candidate x_ref. The frames at shelves
+    above x_ref are counted as kept with the probability keep_probability bounds, which holds at or above the
+    threshold shelf. The inner maximum is sampled on the grid, so the result bounds the kept mean (square) only
+    over the sampled shelves; certify_word bounds it over every shelf.
     """
     _positive(tolerated=tolerated, null_level=null_level, budget_years=budget_years)
     if power not in (1, 2):
@@ -305,6 +309,85 @@ def kept_shelf_bound(word: int, tolerated: float, *, null_level: float, budget_y
         raise ValueError("the best reference shelf lies at the lower end of the shelf grid")
     return dict(bound=float(best), reference_shelf=best_ref, leakage=best_leak,
                 leakage_peak_shelf=best_peak)
+
+
+def certify_word(word: int, tolerated: float, *, null_level: float, budget_years: float = BUDGET_YEARS,
+                 power: int = 1, pilot_passband: float, noise_gain_ratio: float, shelf_scale: float, inputs: int,
+                 windows: int = WINDOWS, scallop: float = WORST_SCALLOP, width_factor: float = WIDTH_FACTOR,
+                 candidates: int = 3) -> dict[str, float]:
+    """Return a bound on the kept moment of `word`, and of its successor, that holds over every shelf.
+
+    kept_shelf_bound samples the inner maximum on its grid, which can understate it between samples. Here, at
+    each of the `candidates` reference shelves of the grid with the lowest sampled bound, the inner maximum of
+    (s^n - x_ref^n) P_keep(s; u) over s >= x_ref is found over the continuum. P_keep is set to one below the
+    threshold shelf s_t (argument of Phi above 0), where the model can understate the keep rate, so a reference
+    below s_t is covered too: there the supremum is s_t^n - x_ref^n. Above s_t each stationary point is the
+    bracketed root of the derivative between two grid shelves at which it changes sign, and an allowance of the
+    root tolerance times the largest |derivative| on the grid is added. Every reference shelf is valid, so the
+    least of these bounds bounds the kept mean (n = 1) or mean square (n = 2) from above.
+
+    Returns bound and successor_bound (each x_ref^n + B max), allowed = tolerated^n, and the reference shelf.
+    A word is certified when bound <= allowed.
+    """
+    from scipy.optimize import brentq
+    from scipy.special import ndtr
+
+    _positive(tolerated=tolerated, null_level=null_level, budget_years=budget_years)
+    if power not in (1, 2):
+        raise ValueError("power must be 1 (mean) or 2 (mean square)")
+    geometry = dict(pilot_passband=pilot_passband, noise_gain_ratio=noise_gain_ratio, shelf_scale=shelf_scale,
+                    inputs=inputs, windows=windows, scallop=scallop, width_factor=width_factor)
+    slope = windows * scallop * pilot_passband / shelf_scale / noise_gain_ratio  # r(s) = slope * s
+    _, sigma_tol = _shelf_sigma(tolerated, **geometry)
+    one = float(sigma_tol) / slope
+    step = GRID_SIGMA * one
+    lo = max(step, tolerated - BELOW_SIGMA * one)
+    shelves = np.arange(lo, tolerated + REACH_SIGMA * one, step)
+    refs = np.flatnonzero(shelves <= tolerated)[::REF_STRIDE]
+    xtol = 1e-9 * step
+
+    def bound_of(u: int) -> tuple[float, float]:
+        eta_over_null = u / (null_level * Q16)
+        threshold = max((eta_over_null - 1.0) / slope, 0.0)
+
+        def keep(s):
+            excess, sigma = _shelf_sigma(s, **geometry)
+            z = (eta_over_null - 1.0 - excess) / sigma
+            return np.where(np.asarray(s) < threshold, 1.0, ndtr(z)), excess, sigma, z
+
+        def derivative(s, ref):
+            p, excess, sigma, z = keep(s)
+            dsigma = width_factor**2 * (2.0 + math.pi * (1.0 + excess) / (2.0 * REFERENCE_BINS)) * slope / (
+                2.0 * sigma * inputs)
+            dz = (-slope * sigma - (eta_over_null - 1.0 - excess) * dsigma) / sigma**2
+            dp = np.exp(-0.5 * z**2) / math.sqrt(2.0 * math.pi) * dz
+            return power * np.asarray(s) ** (power - 1) * p + (np.asarray(s) ** power - ref**power) * dp
+
+        p_grid = keep(shelves)[0]
+        powers = shelves**power
+        sampled = [(powers[i] + budget_years * float(np.max((powers[i:] - powers[i]) * p_grid[i:])), i) for i in refs]
+        best = (np.inf, None)
+        for _, i in sorted(sampled)[:candidates]:
+            ref = float(shelves[i])
+            peak = threshold**power - ref**power if ref < threshold else 0.0
+            start = max(ref, threshold)
+            s = np.concatenate([[start], shelves[shelves > start]])
+            f = (s**power - ref**power) * keep(s)[0]
+            d = derivative(s, ref)
+            if d[-1] > 0:  # zero only where P_keep has underflowed
+                raise ValueError("the leakage still rises at the end of the shelf grid")
+            peak = max(peak, float(f.max()))
+            for k in np.flatnonzero((d[:-1] > 0) & (d[1:] <= 0)):
+                root = brentq(lambda x: float(derivative(x, ref)), s[k], s[k + 1], xtol=xtol)
+                peak = max(peak, float((root**power - ref**power) * keep(root)[0]))
+            value = ref**power + budget_years * (peak + xtol * float(np.abs(d).max()))
+            if value < best[0]:
+                best = (value, ref)
+        return best
+
+    bound, reference = bound_of(word)
+    successor, _ = bound_of(word + 1)
+    return dict(bound=bound, successor_bound=successor, allowed=tolerated**power, reference_shelf=reference)
 
 
 def loosest_word(steady: float, *, second: float | None = None, null_level: float,

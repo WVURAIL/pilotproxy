@@ -53,20 +53,25 @@ that name is taken. Every node gives its files the same name field by default, s
 the ones with its coarse_freq list; with run and epoch, those of one (run, epoch) as well. Records without the
 optional fields are read as before.
 
-Mask schedule (.csv, from tools/pathfinder_mask_schedule.sh), one row per accepted POST of
-/updatable_config/dtv_mask_enabled, in posting order:
+Mask schedule (.csv, from tools/pathfinder_mask_schedule.sh), one row per POST of
+/updatable_config/dtv_mask_enabled that could have reached a node (one per valid time), in posting order:
     valid_at_time_ns  int   the posted valid_at_time_ns
     enabled           true/false (or 1/0)
     posted_time_ns    int   optional: the poster's clock when it posted
+    status            optional: confirmed (every node read it back) or unconfirmed (sent, not read back on every
+                      node); a file without the column, or an empty field, is confirmed
 Kotekan (DtvRfiMask, DtvRelayReceiver and N2Accumulate alike) resolves a valid_at_time_ns at or before the time
 of the POST to the next whole 5 s at least 1 s ahead (N2::switch_time_ns); with posted_time_ns the tool does the
 same. It then switches from the first frame whose start time is at or after valid_at, the first frame whose FPGA
 seq is at or after
     S = ceil((valid_at_time_ns - frame0_unix_ns) / fpga_seq_length_ns)   (0 before frame0).
-Each stage keeps every POST until it applies; a POST drops the switches it holds at or after its own time. Builds
-before that switch history (chord-dtv-stack 302184dac and earlier) round S down, which differs only when valid_at
-falls inside the first FPGA tick of a frame, and hold one pending switch, which a later POST replaces. Before the
-first row the state is the startup config, which the schedule does not give.
+Each stage keeps every POST until it applies; a POST drops the switches it holds at or after its own time. The
+tools apply this rule to every schedule, including the records of builds before that switch history
+(chord-dtv-stack 302184dac and earlier), which round S down and hold one pending switch that a later POST
+replaces. The two differ only when valid_at falls inside the first FPGA tick of a frame or when POSTs overlap.
+An unconfirmed row leaves the frames from its time to the time of the next confirmed row unresolved (to the end
+of the data when no confirmed row follows): a node that took it switched at its time, another at the confirmed
+row's. Before the first row the state is the startup config, which the schedule does not give.
 
 Metrics (.csv, optional), one Prometheus sample per row: time_ns, metric, freq_id, reason, value (empty labels
 blank).
@@ -671,6 +676,15 @@ def _enabled(v: str) -> bool:
     raise ValueError(f"enabled must be true, false, 1 or 0, not {v!r}")
 
 
+def _confirmed(v) -> bool:
+    v = (v or "").strip().lower()
+    if v in ("", "confirmed"):
+        return True
+    if v == "unconfirmed":
+        return False
+    raise ValueError(f"status must be confirmed or unconfirmed, not {v!r}")
+
+
 def load_schedule(path, reposts: list | None = None) -> list[tuple[int, bool]]:
     """(switch time in ns, enabled) of each switch that takes effect, in time order.
 
@@ -679,16 +693,25 @@ def load_schedule(path, reposts: list | None = None) -> list[tuple[int, bool]]:
     valid time (a read-back that failed) is taken at its last time. A stage that took the first POST switches at
     the first time, whether it keeps every POST or holds one pending switch, and a stage that took only the later
     POST switches at the last: DtvRfiMask and N2Accumulate can disagree in between. Each such (first, last) time
-    is appended to reposts when given. A switch posted again with the same valid time leaves no such interval."""
+    is appended to reposts when given. A switch posted again with the same valid time leaves no such interval.
+
+    A row whose status is unconfirmed gives no switch: it opens an interval from its time to the time of the next
+    confirmed row, appended to reposts, or (time, None) to the end of the data when no confirmed row follows.
+    After the interval the confirmed row's state holds."""
     out = []
+    opened = None  # the time of the first unconfirmed row since the last confirmed one
     with open(path, newline="") as f:
         for r in csv.DictReader(f):
             t = int(r["valid_at_time_ns"])
             enabled = _enabled(r["enabled"])
             posted = (r.get("posted_time_ns") or "").strip()
-            first = None
             if posted:
                 t = switch_time_ns(t, int(posted))
+            if not _confirmed(r.get("status")):
+                opened = t if opened is None else min(opened, t)
+                continue
+            first = None
+            if posted:
                 if out and out[-1][0] > int(posted) and out[-1][1] == enabled:  # pending, the same state: a re-post
                     first = out[-1][0]
                     out.pop()
@@ -701,7 +724,12 @@ def load_schedule(path, reposts: list | None = None) -> list[tuple[int, bool]]:
                 raise ValueError(f"{path}: the switch at {t} ns comes before the one at {out[-1][0]} ns")
             if first is not None and first != t and reposts is not None:
                 reposts.append((min(first, t), max(first, t)))
+            if opened is not None and reposts is not None:
+                reposts.append((min(opened, t), max(opened, t)))
+            opened = None
             out.append((t, enabled))
+    if opened is not None and reposts is not None:
+        reposts.append((opened, None))
     return out
 
 
@@ -715,7 +743,9 @@ class Schedule:
         self.enabled = np.array([s[1] for s in switches], bool)
         self.frame0_ns, self.seq_ns = int(frame0_ns), int(seq_ns)
         to_seq = lambda t: max(0, (int(t) - self.frame0_ns) // self.seq_ns)
-        self.unresolved = [(to_seq(a), to_seq(b)) for a, b in reposts]  # seq spans the stages may disagree over
+        end = np.iinfo(np.int64).max  # an interval with no end: to the end of the data
+        # seq spans the stages may disagree over
+        self.unresolved = [(to_seq(a), end if b is None else to_seq(b)) for a, b in reposts]
 
     def _span(self, first, last) -> str:
         if any(a <= last and first <= b for a, b in self.unresolved):
@@ -728,8 +758,8 @@ class Schedule:
         return "on" if e.all() else "off" if not e.any() else "mixed"
 
     def samples(self, start, length, n_f: int) -> np.ndarray:
-        """on, off, mixed, unresolved (inside a re-posted switch's interval) or unscheduled per N2 sample
-        [start, start + length): the states of its frames, which start at start + j n_f."""
+        """on, off, mixed, unresolved (inside a re-posted or unconfirmed switch's interval) or unscheduled per N2
+        sample [start, start + length): the states of its frames, which start at start + j n_f."""
         start, length = np.asarray(start, np.int64), np.asarray(length, np.int64)
         last = start + (-(-length // n_f) - 1) * n_f
         return np.array([self._span(a, b) for a, b in zip(start, last)], dtype=object)
@@ -880,7 +910,7 @@ def schedule_checks(n2: dict, schedule: Schedule, metrics: list[dict] | None = N
 
 
 def add_schedule_args(p, metrics: bool = True):
-    p.add_argument("--schedule", help="mask schedule CSV: valid_at_time_ns, enabled[, posted_time_ns]")
+    p.add_argument("--schedule", help="mask schedule CSV: valid_at_time_ns, enabled[, posted_time_ns[, status]]")
     p.add_argument("--schedule-bins", help="JSON list of the freq IDs the schedule was posted to: the bins of the "
                    "nodes that got the switches (default: every bin of the N2 files)")
     p.add_argument("--frame0-ns", type=int, help="unix ns of FPGA seq 0 (default: frame0_unix_ns of the N2 files)")

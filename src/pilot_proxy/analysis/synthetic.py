@@ -99,11 +99,13 @@ def seq_time(seq, instrument: int = msg.CHIME_UPGRADE) -> int:
 
 
 def write_schedule(path, rows):
-    """rows of (valid_at_time_ns, enabled[, posted_time_ns])."""
+    """rows of (valid_at_time_ns, enabled[, posted_time_ns[, status]]); the status column only when a row has one."""
+    status = any(len(r) > 3 for r in rows)
     with open(path, "w") as f:
-        f.write("valid_at_time_ns,enabled,posted_time_ns\n")
+        f.write("valid_at_time_ns,enabled,posted_time_ns" + (",status" if status else "") + "\n")
         for r in rows:
-            f.write(f"{r[0]},{str(bool(r[1])).lower()},{r[2] if len(r) > 2 else ''}\n")
+            f.write(f"{r[0]},{str(bool(r[1])).lower()},{r[2] if len(r) > 2 else ''}"
+                    + (f",{r[3] if len(r) > 3 else ''}" if status else "") + "\n")
 
 
 def _kotekan_fracs(length, valid, rfi):

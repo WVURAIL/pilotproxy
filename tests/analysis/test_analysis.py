@@ -1305,6 +1305,68 @@ def test_a_switch_reposted_with_the_same_time_leaves_nothing_unresolved(tmp_path
     assert rec.load_schedule(tmp_path / "s.csv", reposts) == [(at + 10**9, True)] and reposts == [(at, at + 10**9)]
 
 
+def test_an_unconfirmed_switch_leaves_the_bins_to_the_confirmed_one_unresolved(tmp_path):
+    """The off switch not read back on every node in time, then posted with a new time and confirmed: between the
+    two times a node may be off or still on. The bins there are unresolved, as for a re-posted switch."""
+    start = SEQ0 + N_PF * 10 * np.arange(8)
+    t = lambda b: syn.seq_time(start[b], PF)
+    sched = tmp_path / "s.csv"
+    rows = [(t(b), b % 2) for b in range(8)]
+    half = (t(1) - t(0)) // 2
+    assert p1b_run(tmp_path) == 0
+    syn.write_schedule(sched, [r + ("", "confirmed") for r in rows[:4]]
+                       + [(t(4) - half, False, "", "unconfirmed"), (t(4) + half, False, "", "confirmed")]
+                       + [r + ("", "") for r in rows[5:]])
+    reposts = []
+    assert [e for _, e in rec.load_schedule(sched, reposts)] == [False, True] * 4
+    assert reposts == [(t(4) - half, t(4) + half)]
+    r = gate_check.run(PF, PF_BUNDLE, [str(tmp_path / "stat.npz")], [str(tmp_path / "n2.h5")],
+                       schedule_path=str(sched))
+    assert all(x["unresolved"] == 2 for x in r["pilots"].values()), r["pilots"]
+    assert all(r["checks"].values()), r["checks"]
+
+
+def test_schedule_status_rows(tmp_path):
+    posted = 1_765_000_123_400_000_000
+    s = lambda k: posted + k * 10**9
+    sched = tmp_path / "s.csv"
+
+    def read(rows):
+        syn.write_schedule(sched, rows)
+        reposts = []
+        switches = rec.load_schedule(sched, reposts)
+        label = rec.Schedule(switches, 0, 1, reposts)
+        return switches, reposts, lambda k: label.times(s(k), s(k) + 1)
+
+    # (a) unconfirmed, then confirmed with a new time: unresolved between them, the confirmed state after
+    switches, reposts, at = read([(s(20), False, s(0), "confirmed"), (s(60), True, s(40), "unconfirmed"),
+                                  (s(80), True, s(61), "confirmed"), (s(200), False, s(180), "confirmed")])
+    assert switches == [(s(20), False), (s(80), True), (s(200), False)] and reposts == [(s(60), s(80))]
+    assert [at(k) for k in (59, 60, 70, 80, 81, 199, 200)] == \
+        ["off", "unresolved", "unresolved", "unresolved", "on", "on", "off"]
+    # two unconfirmed times before the confirmed one: one interval from the first
+    switches, reposts, at = read([(s(20), False, s(0), "confirmed"), (s(60), True, s(40), "unconfirmed"),
+                                  (s(80), True, s(61), "unconfirmed"), (s(100), True, s(81), "confirmed")])
+    assert switches == [(s(20), False), (s(100), True)] and reposts == [(s(60), s(100))]
+    # (b) an unconfirmed last row: unresolved from its time to the end of the data
+    switches, reposts, at = read([(s(20), False, s(0), "confirmed"), (s(60), True, s(40), "confirmed"),
+                                  (s(260), False, s(240), "unconfirmed")])
+    assert switches == [(s(20), False), (s(60), True)] and reposts == [(s(260), None)]
+    assert [at(k) for k in (259, 260, 10**6)] == ["on", "unresolved", "unresolved"]
+    # a first switch that is unconfirmed: unscheduled before it, as before any first row
+    switches, reposts, at = read([(s(20), False, s(0), "unconfirmed"), (s(40), False, s(21), "confirmed")])
+    assert switches == [(s(40), False)] and reposts == [(s(20), s(40))]
+    assert [at(k) for k in (19, 30, 41)] == ["unscheduled", "unresolved", "off"]
+    # (c) a file without the status column reads as every row confirmed
+    rows = [(s(20), False, s(0)), (s(60), True, s(40)), (s(60), True, s(41)), (s(0), False, s(100))]
+    plain = read(rows)[:2]
+    assert sched.read_text().splitlines()[0] == "valid_at_time_ns,enabled,posted_time_ns"
+    assert plain == ([(s(20), False), (s(60), True), (1_765_000_225_000_000_000, False)], [])
+    assert read([r + ("confirmed",) for r in rows])[:2] == plain == read([r + ("",) for r in rows])[:2]
+    with pytest.raises(ValueError, match="status must be"):
+        read([(s(20), False, s(0), "maybe")])
+
+
 def test_c4_labels_bins_from_the_schedule_without_frac_dtv_mask_enabled(tmp_path):
     r = c4_run(tmp_path, file_state=False, schedule=c4_schedule)
     ch = r["channels"]["29"]

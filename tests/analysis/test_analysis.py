@@ -599,9 +599,9 @@ def test_replay_pilot_node_takes_its_own_decision_not_the_gate_byte(tmp_path):
 
 @pytest.mark.parametrize("word, decision", [(syn.WORD, msg.KEEP), (64000, msg.FLAG)])
 def test_replay_decides_a_row_without_a_statistic_as_kotekan_s_sender_does(tmp_path, word, decision):
-    """A row of all ones is read by the replay's DtvRelaySender from the same file and decided like any row
-    (DtvRelayMessages decide): kept at a word above 2^16, flagged below. The reference does the same, and counts
-    such rows per pilot."""
+    """A row of all ones is decided like any row by Kotekan (DtvRelayMessages decide, and DtvRfiMask, which takes
+    only (0, all ones) as untested): kept at a word above 2^16, flagged below. The reference decides it the same
+    way, so the gate compares row by row, but leaves it out of the totals and counts it."""
     assert msg.decide((2**64 - 1, 2**64 - 1), word) == decision
     n = 200
     seq = SEQ0 + N_PF * np.arange(n)
@@ -612,8 +612,24 @@ def test_replay_decides_a_row_without_a_statistic_as_kotekan_s_sender_does(tmp_p
     s = replay_reference.run(PF, bundle, [str(tmp_path / "stat.npz")], {"pilots": [2531, 2869, 3115]}, "clean", 20,
                              tmp_path / "ref")
     assert s["rows_without_statistic"] == {"2531": 7, "2869": 1, "3115": 0}
-    gate = np.load(tmp_path / "ref" / "pilots.npz")["gate"]
+    ref = np.load(tmp_path / "ref" / "pilots.npz")
+    gate = ref["gate"]
     assert gate[:7, 0].tolist() == [decision == msg.KEEP] * 7 and gate[50, 1] == (decision == msg.KEEP)
+    # the totals are those of the frames with a statistic: as if the rows without one were kept, minus those
+    p = s["pipelines"]["pilots"]
+    assert p["frames_without_statistic"] == {"2531": 7, "2869": 1}
+    left = np.zeros(gate.shape, bool)
+    left[:7, 0] = left[50, 1] = True
+    flagged = (gate == 0) & ~left
+    assert p["rejected_frames"] == {str(k): int(flagged[:, j].sum()) for j, k in enumerate([2531, 2869, 3115])
+                                    if flagged[:, j].any()}
+    skips = replay_reference.dtv_pairs((gate | left).astype(np.uint8), 20)
+    assert p["dtv_pairs"] == {str(k): int(skips[:, j].sum()) for j, k in enumerate([2531, 2869, 3115])
+                              if skips[:, j].any()}
+    assert sum(p["codes"].values()) == gate.size - 8
+    if decision == msg.FLAG:
+        # flagged as decided, yet neither a rejected frame nor a DTV-skipped pair in the totals
+        assert p["rejected_frames"]["2531"] == int((gate[:, 0] == 0).sum()) - 7
 
 
 def test_replay_net_outage_masks_the_sisters_and_not_the_pilot_node(tmp_path):

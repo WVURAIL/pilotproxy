@@ -29,7 +29,9 @@ All notable changes to PilotProxy are recorded here. The project follows
 - `analysis.replay_reference` reports `rows_without_statistic`, the count of all-ones pilot rows, in
   `reference.json` and its output. It keeps deciding such a row as any other: the file-fed replay's
   `DtvRelaySender` reads the same row and decides it so (kept at a word above 2^16), and the reference must match
-  the replay. Its gate bytes are unchanged.
+  the replay (Kotekan's `DtvRfiMask` also takes only (0, all ones) as untested). Its gate bytes are unchanged; its
+  totals (`rejected_frames`, `dtv_pairs`, `codes`) leave out the frames of a bin whose relayed pilot has no
+  statistic, and the pairs holding one, with `frames_without_statistic` per bin beside them.
 
 - `analysis.mask_onoff` takes a pilot row of all ones (no statistic, `records.missing`) as a frame without a row, as
   `analysis.gate_check` does: a mask-on bin whose pairs need it is uncovered, and each channel reports

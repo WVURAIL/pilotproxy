@@ -284,9 +284,9 @@ def run(instrument: int, bundle: dict, stat_paths, record_paths, max_rule=1e-5, 
             edge_after_rows[b] += left
             remote = [c for c in b if c not in bound]  # a bound channel's decision is the pipeline's own
             legs = [chans.index(c) for c in remote if c in chans]
-            have = (np.isfinite(t_dec[:, legs]).all(axis=1) if len(legs) == len(remote)
+            bits = (np.isfinite(t_dec[:, legs]).all(axis=1) if len(legs) == len(remote)
                     else np.zeros(seq.size, bool))
-            edge_without_bit[b] += int((kept & (base == msg.KEPT) & ~have).sum())
+            edge_without_bit[b] += int((kept & (base == msg.KEPT) & ~bits).sum())
     frame_ms = msg.FRAME_SECONDS * 1e3
     channels = {}
     for c in sorted(codes):

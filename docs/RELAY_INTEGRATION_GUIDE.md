@@ -332,14 +332,12 @@ packets that pass every check, so the alignment is checked once, from recorded d
   brings its bit. The late decision is counted.
 - **Epoch change.** On an F-engine resync the queued frames leave, with their waiting channels
   masked `EPOCH`; a channel already resolved keeps its code. The receiver's state clears.
-- **Operator switch.** Switched off, the receiver stops waiting: every relayed bin passes with code
-  `OFF` and no reject bit, and the channels still pending when the switch is set off are resolved
-  the same way; a channel already resolved keeps its code.
-  A packet accepted while off decides nothing and is not kept for a later frame. On a sister that
-  writes after the pilot, the packet for the first frame after switch-on arrives before that frame's
-  write, while the switch is still off, and is dropped: the frame is
-  decided by the next packet's repeat of `s - 1`, and is masked by the gap, timeout or end-of-queue
-  rule when that packet is lost. The stage and the model do the same.
+- **Operator switch.** A frame keeps the mode in effect at its start: the switch applies from the
+  first frame whose start time is at or after `valid_at_time_ns`. A frame written while off passes
+  every relayed bin with code `OFF` and no reject bit. A frame written while on waits for its
+  decision or a rule even after the switch goes off, so no frame is kept because of the switch.
+  Packets are processed in either mode: a decision accepted while off, for a frame not yet written,
+  is used when that frame is written while on. The stage and the model do the same.
 - **Threads.** The network thread receives and applies packets. The frame-clocked thread writes
   frames and runs the timeouts. They share the queue under a lock, so a slow network never delays a
   write.
@@ -404,7 +402,9 @@ the #1924 head cbe3e5144 a `dtv_buf` byte of 1 masks and any byte other than 0 o
 writes 0 at every bin whose code has the reject bit; under `relay_mode: shadow` it copies the local
 gate unchanged and runs its rules whatever `/dtv_mask_enabled` says (Section 3.9). The codes do
 not reach `N2Accumulate`. The receiver counts them by channel
-(`kotekan_dtvrelayreceiver_released_total`) and, with `record_dir` set, writes them to its record
+(`kotekan_dtvrelayreceiver_released_total`; decisions used after their frame's deadline in
+`kotekan_dtvrelayreceiver_overdue_decisions_total`, record files dropped, renamed or not written in
+`kotekan_dtvrelayreceiver_record_errors_total{reason}`) and, with `record_dir` set, writes them to its record
 file, one uint8 per (frame, local bin): bits 0 to 3 hold the code value above, bit 7 is the reject
 bit, and bits 4 to 6 are 0 (`pilot_proxy.analysis.records`).
 
@@ -470,8 +470,8 @@ half-masked pair.
   writes its decision to the local gate and leaves the RFI mask unchanged, so the correlators read
   the SK mask (`rfi_RFImask`) and the pilot bin is masked once, at accumulation, and not booked as
   RFI. `DtvRfiMask` and `DtvRelayReceiver` subscribe to the switch, and a POST applies on both from
-  the first frame at or after its `valid_at_time_ns`. While it is off every local gate byte is 1
-  and the receiver passes the local gate unchanged. Under `relay_mode: shadow` the receiver
+  the first frame whose start time is at or after its `valid_at_time_ns`. A frame that starts
+  while it is off has every local gate byte 1, and the receiver passes its local gate unchanged. Under `relay_mode: shadow` the receiver
   changes no gate, so it does not follow the switch: it runs its rules and records its codes with
   the switch on or off. `DtvRelaySender` sends its decisions whatever the switch. The pilot
   node's own bins of `c`, the pilot bin included, get their decision through the local feed into

@@ -74,6 +74,29 @@ All notable changes to PilotProxy are recorded here. The project follows
   `analysis.shadow` takes such a pilot row as no row. Rerun on Run 3, the gate report differs only in those fields
   and the two shadow reports are unchanged.
 
+- `pilot_proxy.analysis` reads the receiver record fields Kotekan adds with its relay review fixes: `shadow` keys
+  frames by (run, epoch, seq), takes the decision lag from `t_decision` and counts decisions with `t_decision >
+  t_deadline` as overdue; records without those fields are read as before. Records of several runs or epochs, or
+  records with and without the run fields, of one coarse_freq list are counted as separate pipelines, and the
+  report lists them in `separated_pipelines`.
+- The mask schedule follows Kotekan's switch rule: from the first frame whose start time is at or after
+  `valid_at_time_ns`, every post kept until it applies. `Schedule` and `load_schedule` apply this rule to every
+  schedule, including the records of builds that round the switch frame down and hold one pending switch
+  (chord-dtv-stack 302184dac and earlier). The two differ only when a switch time falls inside a frame's first FPGA
+  tick or when posts overlap.
+- `tools/pathfinder_mask_schedule.sh` reposts a switch that did not read back with the same `valid_at_time_ns`
+  while that time is at least 1 s ahead, and otherwise posts the same state with a new time. It never posts the
+  opposite state. The schedule CSV has a fourth column, `status`, and a row for every post that could have reached
+  a node, one per valid time: `confirmed` when every node of `NODES` read it back, `unconfirmed` when choco took it
+  for at least one target but the read-back did not succeed in time. A `SCHEDULE` that does not start with the
+  four-column header stops the script before any switch (exit 2). `load_schedule` reads the column when present (a
+  file without it reads as every row confirmed) and labels the samples from an unconfirmed row's time to the next
+  confirmed row's time unresolved, or to the end of the data when no confirmed row follows.
+- `pilot_proxy.relay.receiver` follows Kotekan's operator switch rule: a frame keeps the mode in effect at its
+  start. A frame written while on waits for its decision or a rule after the switch goes off (it was given `OFF`),
+  and packets accepted while off still decide the frames they name. `Receiver.set_mode(mode)` takes no `now`
+  argument.
+
 - The DTV mask relay (WVURAIL/dtv-relay at cd39fce, with its history) is part of the package: the relay reference is
   `pilot_proxy.relay` (`messages`, `receiver`, `node`, `preflight`, `rehearsal`) and the run analysis is
   `pilot_proxy.analysis` (`records`, `gate_check`, `shadow`, `replay_reference`, `mask_onoff`, `synthetic`). Their

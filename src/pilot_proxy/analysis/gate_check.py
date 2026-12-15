@@ -20,10 +20,10 @@ gives N2Accumulate's veto order):
   - every other bin: zero DTV-skipped ticks in every bin.
 Mask-on bins that switch state inside, or that the pairs do not cover, are left out and counted. With
 --schedule, a switch posted more than once to the same state (a failed read-back, re-posted later) leaves the
-interval between its first and last valid times unresolved: DtvRfiMask and N2Accumulate each hold one pending
-switch and can disagree there, so the bins it touches are left out and counted as unresolved, not failed or
-passed. The pairs start
-at --pair-origin, the fpga_start_tick of the run's first N2 bin (default: the earliest bin in the files).
+interval between its first and last valid times unresolved, and so does an unconfirmed row up to the next
+confirmed one: a stage that got only the later post switches at the later time, so the nodes, and DtvRfiMask and
+N2Accumulate, can disagree there, and the bins it touches are left out and counted as unresolved, not failed or
+passed. The pairs start at --pair-origin, the fpga_start_tick of the run's first N2 bin (default: the earliest bin in the files).
 With --metrics: skipped_frames{reason="dtv"} and frac_flagged_fpga_ticks_dtv stay 0 on every other bin, and
 dtv_gate_correlation_buffer_full_total stays 0.
 

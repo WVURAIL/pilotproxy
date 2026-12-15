@@ -7,15 +7,23 @@
 # Recording goes on and the mask off at the start. At the end of each block the mask switches (off, on,
 # off, ...), and after the last block the mask and recording go off. Each mask switch carries
 # valid_at_time_ns LEAD seconds ahead, so every X-engine switches at the same frame. The Pathfinder
-# visibilities record frac_dtv_mask_enabled; CHIME's archived N2 does not, so each accepted switch is
-# also appended to SCHEDULE, a CSV of valid_at_time_ns,enabled,posted_time_ns that the
-# pilot_proxy.analysis tools (--schedule) read to label each N2 sample. A SCHEDULE that cannot be written stops
-# the script before any switch (exit 2); one that fails later stops the blocks, switches the mask and
-# recording off and exits 1. Piped through tee, the script's status is ${PIPESTATUS[0]}, not $?.
+# visibilities record frac_dtv_mask_enabled; CHIME's archived N2 does not, so every mask post that could
+# have reached a node is also appended to SCHEDULE, a CSV of valid_at_time_ns,enabled,posted_time_ns,status
+# that the pilot_proxy.analysis tools (--schedule) read to label each N2 sample. A SCHEDULE that cannot be
+# written, or one with another header, stops the script before any switch (exit 2); one that fails later
+# stops the blocks, switches the mask and recording off and exits 1. Piped through tee, the script's status
+# is ${PIPESTATUS[0]}, not $?.
 #
 # Every switch is read back: after SETTLE seconds each host of NODES must hold it in its active config
 # (GET /config), or the switch is posted again, up to RETRIES more times. choco can answer "queued" for a
-# switch that never reaches a node, so a run without NODES is not checked.
+# switch that never reaches a node, so a run without NODES is not checked. A switch is posted again with the
+# same valid_at_time_ns while that time is at least 1 s ahead, so every node that got either post switches at
+# the same frame. Once it is not, the same state is posted with a new time; no opposite state is ever posted.
+# Each valid time gets one row: status confirmed when every host of NODES read it back (without NODES, when
+# choco took it for every target), or unconfirmed when choco took it for at least one target but the read-back
+# did not succeed before the time came within 1 s or the retries ran out. The unconfirmed row is written when
+# the script gives up on that time, before the next post. The tools label the samples from an unconfirmed
+# row's time to the next confirmed row's time unresolved: a node may have switched at either time.
 #
 # Settings, from the environment:
 #   BLOCK   seconds per block (600)          BLOCKS  number of blocks (6; even gives as many on as off)
@@ -37,8 +45,13 @@ PORT=${PORT:-12048}
 SETTLE=${SETTLE:-5}
 RETRIES=${RETRIES:-2}
 stamp() { date -u +%FT%TZ; }
+HEADER="valid_at_time_ns,enabled,posted_time_ns,status"
 # the schedule labels the N2 samples, so a run that cannot write it switches nothing
-if ! { [ -s "$SCHEDULE" ] || echo "valid_at_time_ns,enabled,posted_time_ns" > "$SCHEDULE"; } 2>/dev/null \
+if [ -s "$SCHEDULE" ] && [ "$(head -n 1 "$SCHEDULE" 2>/dev/null)" != "$HEADER" ]; then
+    echo "$(stamp) the schedule $SCHEDULE does not start with $HEADER: name a new file; nothing was switched"
+    exit 2
+fi
+if ! { [ -s "$SCHEDULE" ] || echo "$HEADER" > "$SCHEDULE"; } 2>/dev/null \
         || ! { : >> "$SCHEDULE"; } 2>/dev/null; then
     echo "$(stamp) cannot write the schedule $SCHEDULE: nothing was switched"
     exit 2
@@ -62,28 +75,46 @@ print(" ".join(show(block.get(key)) for key in sys.argv[2:]))' "$1" $3 2>/dev/nu
     done
 }
 
+record() {  # valid_at_time_ns, enabled, posted_time_ns, status: one schedule row
+    if ! { echo "$1,$2,$3,$4" >> "$SCHEDULE"; } 2>/dev/null; then
+        # an unlabelled post: stop the blocks, and the end switches the mask and recording off
+        echo "$(stamp) cannot append $1,$2,$3,$4 to $SCHEDULE: stopping the schedule"
+        failed=1
+        stop=1
+    fi
+}
+
 mask() {
-    local posted at target sent try
+    local posted last at="" target sent reached=0 try
     for ((try = 0; try <= RETRIES; try++)); do
         posted=$(date +%s%N)
-        at=$(( (posted / 1000000000 + LEAD) * 1000000000 ))
+        if [ -n "$at" ] && ((at - posted < 1000000000)); then
+            echo "$(stamp) mask $1 from valid_at_time_ns $at is not confirmed and less than 1 s ahead: new time"
+            ((reached)) && record "$at" "$1" "$last" unconfirmed
+            at=""
+        fi
+        if [ -z "$at" ]; then
+            at=$(( (posted / 1000000000 + LEAD) * 1000000000 ))
+            reached=0
+        fi
         echo "$(stamp) mask $1 from valid_at_time_ns $at"
         sent=1
         for target in $TARGET; do
-            "$CHOCO" set "$target" dtv_mask_enabled "{\"enabled\": $1, \"valid_at_time_ns\": $at}" \
-                || { echo "$(stamp) choco set $target dtv_mask_enabled $1 FAILED"; sent=0; }
-        done
-        if ((sent)) && holds dtv_mask_enabled "$1 $at" "enabled valid_at_time_ns"; then
-            if ! { echo "$at,$1,$posted" >> "$SCHEDULE"; } 2>/dev/null; then
-                # an unlabelled switch: stop the blocks, and the end switches the mask and recording off
-                echo "$(stamp) cannot append $at,$1,$posted to $SCHEDULE: stopping the schedule"
-                failed=1
-                stop=1
+            if "$CHOCO" set "$target" dtv_mask_enabled "{\"enabled\": $1, \"valid_at_time_ns\": $at}"; then
+                reached=1
+            else
+                echo "$(stamp) choco set $target dtv_mask_enabled $1 FAILED"
+                sent=0
             fi
+        done
+        last=$posted
+        if ((sent)) && holds dtv_mask_enabled "$1 $at" "enabled valid_at_time_ns"; then
+            record "$at" "$1" "$posted" confirmed
             return 0
         fi
     done
     echo "$(stamp) mask $1 DID NOT ARRIVE in $((RETRIES + 1)) posts"
+    ((reached)) && record "$at" "$1" "$last" unconfirmed
     failed=1
 }
 

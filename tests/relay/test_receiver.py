@@ -218,23 +218,28 @@ def test_the_gap_rule_can_close_a_frame_before_a_timely_repeat():
 
 
 def test_switch_and_epoch_keep_the_decisions_already_made():
-    """A frame of two channels, 29 decided (flag) and 18 waiting: switched off, 29 keeps its code and 18 passes OFF;
-    at an epoch change, 29 keeps its code and 18 is masked EPOCH. A packet accepted while off decides nothing, and
-    its arrival is not kept for the frame it names."""
-    for change, waiting in (("pass", msg.OFF), ("epoch", msg.EPOCH | X)):
-        rx = Rx(channels=(29, 18), timeout=0, k=100)
-        rx.write(0)
-        rx.packet(0, F, c=29)
-        rx.r.set_mode("pass", 0.5 * T) if change == "pass" else rx.r.set_epoch(EPOCH + 1, 0.5 * T)
-        assert rx.out[0][1] == {29: msg.DTV | X, 18: waiting}
+    """A frame of two channels, 29 decided (flag) and 18 waiting: switched off, the frame keeps its own mode, so 18
+    waits for its decision; at an epoch change, 29 keeps its code and 18 is masked EPOCH. A packet accepted while
+    off still decides: its decision and arrival are kept for the frame it names."""
+    rx = Rx(channels=(29, 18), timeout=0, k=100)
+    rx.write(0)
+    rx.packet(0, F, c=29)
+    rx.r.set_mode("pass")
+    assert rx.out == []
+    rx.packet(0, K, c=18, t=0.6 * T)
+    assert rx.out[0][1] == {29: msg.DTV | X, 18: msg.KEPT}
+    rx = Rx(channels=(29, 18), timeout=0, k=100)
+    rx.write(0)
+    rx.packet(0, F, c=29)
+    rx.r.set_epoch(EPOCH + 1, 0.5 * T)
+    assert rx.out[0][1] == {29: msg.DTV | X, 18: msg.EPOCH | X}
     rx = Rx(timeout=0, k=100)
     rx.write(0)
-    rx.r.set_mode("pass", 0.2 * T)
+    rx.r.set_mode("pass")
     rx.packet(1, K, N, t=0.5 * T)  # frame 1, not yet written, named while off
-    rx.r.set_mode("wait", 0.8 * T)
+    rx.r.set_mode("wait")
     rx.write(1)
-    rx.packet(2, K, K, t=2.1 * T)  # the repeat decides frame 1
-    assert rx.codes()[1] == msg.KEPT and rx.arrival[1] == {29: 2.1 * T}
+    assert rx.codes()[1] == msg.KEPT and rx.arrival[1] == {29: 0.5 * T}
 
 
 def test_a_seq_off_the_frame_grid_is_not_a_frame():
@@ -388,19 +393,35 @@ def test_epoch_change_clears_the_queue():
     assert rx.codes()[0] == msg.KEPT and rx.r.refused["epoch"] == 1
 
 
-def test_operator_switch_passes_every_relayed_bin():
+def test_operator_switch_passes_the_frames_written_after_it():
+    """As Kotekan's receiver: a frame keeps the mode in effect when it is written."""
     rx = Rx(timeout=0, k=10)
     rx.write(0)
-    rx.r.set_mode("pass", 0.5 * T)
-    rx.write(1)
-    assert rx.codes() == {0: msg.OFF, 1: msg.OFF}  # passed through: no reject bit
-    rx.r.set_mode("wait", 1.5 * T)
+    rx.r.set_mode("pass")
+    rx.write(1)  # passed through, behind frame 0, which still waits for its own decision
+    assert rx.out == []
+    rx.packet(1, K, F, t=1.1 * T)
+    assert rx.codes() == {0: msg.DTV | X, 1: msg.OFF}  # OFF: no reject bit
+    rx.r.set_mode("wait")
     rx.write(2)
     rx.packet(2, F, K)
     assert rx.codes()[2] == msg.DTV | X
     for mode in ("mask", "off"):
         with pytest.raises(ValueError):
             rx.r.set_mode(mode)
+
+
+def test_frame_waiting_at_a_switch_off_is_masked_at_its_timeout():
+    """Frame 1 waits for channel 29 when the switch goes off at frame 2: no frame is kept because of the switch."""
+    rx = Rx(timeout=2, k=10)
+    rx.write(0)
+    rx.packet(0, F)
+    rx.write(1)
+    rx.r.set_mode("pass")
+    rx.write(2)
+    assert rx.codes() == {0: msg.DTV | X}
+    rx.poll(3 * T)
+    assert rx.codes() == {0: msg.DTV | X, 1: msg.TIMEOUT | X, 2: msg.OFF}
 
 
 @pytest.mark.parametrize("change, reason", [(dict(epoch=EPOCH + 1), "epoch"), (dict(hash=HASH ^ 1), "hash"),

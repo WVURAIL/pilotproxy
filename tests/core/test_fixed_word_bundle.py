@@ -50,12 +50,18 @@ def _write(path, table, *, digest=True):
     return path
 
 
-def _report(path, table, channels=WITHIN, **changes):
+# the CHIME receiver channel (freq_id) of each pilot, as report_chime_fixed_words.py reads it
+FREQ_ID = {14: 844, 29: 614, 37: 491}
+EPOCH = "coupling rule, 2026-12-05"
+
+
+def _report(path, table, channels=WITHIN, epoch=EPOCH, **changes):
     """A report.json of tools/report_chime_fixed_words.py for the bound channels, with tested frames."""
     run = dict(frames=100, kept=60, kappa=0.6, cost_years=1.0, within_budget=True, not_tested=0, no_decision=0)
-    report = dict(budget_years=5.0, source="dtv_stat", table_sha256=table["table_sha256"],
-                  channels=[dict(channel=c, freq_id=0, word=table["channels"][str(c)]["word_q16"], run=dict(run),
-                                 nights={}) for c in channels] + [dict(channel=37, word=76717, run=dict(run))],
+    report = dict(budget_years=5.0, source="dtv_stat", table_sha256=table["table_sha256"], epoch=epoch,
+                  channels=[dict(channel=c, freq_id=FREQ_ID[c], word=table["channels"][str(c)]["word_q16"],
+                                 run=dict(run), nights={}) for c in channels]
+                  + [dict(channel=37, freq_id=491, word=76717, run=dict(run))],
                   control_at_bound_words=[])
     report.update(changes)
     path.write_text(json.dumps(report))
@@ -63,7 +69,7 @@ def _report(path, table, channels=WITHIN, **changes):
 
 
 def _bind(exported, tmp_path, **changes):
-    given = dict(bundle_dir=exported, words=TABLE, reviewer="D. Gormley", epoch="coupling rule, 2026-12-05",
+    given = dict(bundle_dir=exported, words=TABLE, reviewer="D. Gormley", epoch=EPOCH,
                  control_word_q16=73989, output_dir=tmp_path / "bound")
     given.update(changes)
     return bind_fixed_words(**given)
@@ -124,6 +130,13 @@ def _edit_run(c, **run):
         json.loads(_report(path, table).read_text())))), "no tested frame of channel 29"),
     (lambda path, table: path.write_text(json.dumps((lambda r: (r["channels"][1].update(word=72480), r)[1])(
         json.loads(_report(path, table).read_text())))), "at word 72480, not 72479"),
+    # the same table and words on another receiver channel or epoch, and a report written without an epoch
+    (lambda path, table: path.write_text(json.dumps((lambda r: (r["channels"][1].update(freq_id=615), r)[1])(
+        json.loads(_report(path, table).read_text())))), "on freq_id 615, not the bundle's receiver channel 614"),
+    (lambda path, table: _report(path, table, epoch="another epoch"), "is the report of epoch 'another epoch'"),
+    (lambda path, table: _report(path, table, epoch=None), "names no epoch; write it with"),
+    (lambda path, table: path.write_text(json.dumps((lambda r: (r.pop("epoch"), r)[1])(
+        json.loads(_report(path, table).read_text())))), "names no epoch"),
 ])
 def test_qualify_refuses_a_report_that_is_not_the_detect_only_report_of_the_bound_table(exported, tmp_path, table,
                                                                                        write, message):
@@ -305,7 +318,7 @@ def test_cli_bind_fixed_words_binds_the_words_and_passes_every_option(exported, 
     assert rows[37]["status"] == "control" and rows[37]["cfar_multiplier_q16"] == 73989
     assert all("mask_qualification" not in rows[c]["provenance"] for c in WITHIN)
 
-    report = _report(tmp_path / "report.json", table)
+    report = _report(tmp_path / "report.json", table, epoch="test epoch")
     _cli(*base, "--words", TABLE, "--output-dir", tmp_path / "qualified", "--qualify", report)
     assert json.loads(capsys.readouterr().out)["qualified"] is True
     digest = hashlib.sha256(report.read_bytes()).hexdigest()

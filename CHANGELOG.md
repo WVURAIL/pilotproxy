@@ -5,6 +5,11 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- `bind-fixed-words --qualify` also checks the report's epoch and receiver channels: `report_chime_fixed_words.py`
+  writes the `--epoch` it is given into `report.json`, and bind refuses a report of another epoch, a report
+  without one (older reports, with the command to write it), and a channel whose `freq_id` is not the bundle's
+  `receiver_channel_id`.
+
 - `fixed_word.certify_word` bounds the kept mean or mean square of a word over every shelf, not only the grid's:
   it refines each stationary point of the leakage with a bracketed root, adds the root tolerance times the largest
   slope, and counts a frame below the threshold shelf as kept. The grid proposes the word and the certificate

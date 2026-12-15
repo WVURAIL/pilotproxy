@@ -57,8 +57,10 @@ def test_report(tmp_path):
                     "--archive", str(_archive(tmp_path / "archive.json")), "--output-dir", str(out)],
                    check=True, capture_output=True)
     report = json.loads((out / "report.json").read_text())
-    # bind-fixed-words --qualify takes this report only for the table it names
-    assert report["table_sha256"] == WORDS["table_sha256"]
+    # bind-fixed-words --qualify takes this report only for the table and epoch it names
+    assert report["table_sha256"] == WORDS["table_sha256"] and report["epoch"] is None
+    assert {c["channel"]: c["freq_id"] for c in report["channels"]} == {14: 844, 21: 736, 23: 706, 25: 675, 29: 614,
+                                                                         37: 491}
     channels = {c["channel"]: c for c in report["channels"]}
     assert list(channels) == [*BOUND, 37]
     # channel 29, word 72479 (eta 1.106): ratios 0.9, 1.0 and 1.1 are kept, 1.2 is not
@@ -240,3 +242,12 @@ def test_a_channel_without_a_capture_exits_1(tmp_path):
     assert _main("--baseband-report", a, "--archive", _archive(tmp_path / "archive.json"), "--output-dir", out) == 1
     runs = {c["channel"]: c["run"] for c in json.loads((out / "report.json").read_text())["channels"]}
     assert runs[25]["frames"] == 0 and runs[25]["kappa"] is None and runs[25]["paired"]["pairs"] == 0
+
+
+def test_report_records_the_epoch_it_is_given(tmp_path):
+    (tmp_path / "raw").mkdir()
+    raw = _run(tmp_path)
+    subprocess.run([sys.executable, str(ROOT / "tools" / "report_chime_fixed_words.py"), "--chime-dir", str(raw),
+                    "--archive", str(_archive(tmp_path / "archive.json")), "--output-dir", str(tmp_path / "c2"),
+                    "--epoch", "coupling rule, 2026-12-05"], check=True, capture_output=True)
+    assert json.loads((tmp_path / "c2" / "report.json").read_text())["epoch"] == "coupling rule, 2026-12-05"

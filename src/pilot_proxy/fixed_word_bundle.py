@@ -10,9 +10,9 @@ mu_0 and the summed-input count against the bundle, and each channel's archive r
 By default the bound bundle is detect-only: no channel carries the ``mask_qualification`` record that
 Kotekan's DtvRfiMask requires before it masks. ``qualify_report`` (``--qualify``) writes that record with the
 SHA-256 of the report of the channels' detect-only run and the reviewer. The report must be the report.json of
-tools/report_chime_fixed_words.py for the bound table (its ``table_sha256``), with a result for every bound
-channel at its word over tested frames; an empty file, another JSON file or the report of another table is
-refused. The reviewer's sign-off stays in its own field.
+tools/report_chime_fixed_words.py for the bound table (its ``table_sha256``) and epoch (``--epoch``), with a
+result for every bound channel at its word, on its receiver channel and over tested frames; an empty file,
+another JSON file, a report without an epoch or the report of another table or epoch is refused. The reviewer's sign-off stays in its own field.
 
 A channel over budget, without an archive result for its word, or whose word keeps under 1/B of noise-only
 frames is refused unless ``allow_over_budget``; a worst-case table is refused unless ``allow_worst_case``.
@@ -87,9 +87,11 @@ def _check_row(channel: int, row: Any, table: dict[str, Any]) -> int:
     return word
 
 
-def _qualification_report(path: Path, table: dict[str, Any], words: dict[int, int]) -> str:
-    """Return the SHA-256 of a detect-only report after checking that it is the report of the bound table, with
-    a kept fraction over tested frames for every bound channel at the word bound for it."""
+def _qualification_report(path: Path, table: dict[str, Any], words: dict[int, int], receivers: dict[int, int],
+                          epoch: str) -> str:
+    """Return the SHA-256 of a detect-only report after checking that it is the report of the bound table and
+    epoch, with a kept fraction over tested frames for every bound channel at the word and on the receiver
+    channel (freq_id) bound for it."""
     data = path.read_bytes()
     try:
         report = json.loads(data)
@@ -101,6 +103,10 @@ def _qualification_report(path: Path, table: dict[str, Any], words: dict[int, in
     if report.get("table_sha256") != table["table_sha256"]:
         raise ValueError(f"{path} reports the words of table {str(report.get('table_sha256'))[:12]}, not the bound "
                          f"table {table['table_sha256'][:12]}")
+    if "epoch" not in report or report["epoch"] is None:
+        raise ValueError(f"{path} names no epoch; write it with tools/report_chime_fixed_words.py --epoch {epoch!r}")
+    if report["epoch"] != epoch:
+        raise ValueError(f"{path} is the report of epoch {report['epoch']!r}, not {epoch!r}")
     results: dict[Any, Any] = {}
     for entry in report["channels"]:
         channel = entry.get("channel") if isinstance(entry, dict) else None
@@ -113,6 +119,9 @@ def _qualification_report(path: Path, table: dict[str, Any], words: dict[int, in
             raise ValueError(f"{path} has no result for channel {channel}")
         if entry.get("word") != word:
             raise ValueError(f"{path} reports channel {channel} at word {entry.get('word')}, not {word}")
+        if entry.get("freq_id") != receivers[channel]:
+            raise ValueError(f"{path} reports channel {channel} on freq_id {entry.get('freq_id')}, not the bundle's "
+                             f"receiver channel {receivers[channel]}")
         if not isinstance(entry.get("run"), dict) or entry["run"].get("kappa") is None:
             raise ValueError(f"{path} has no tested frame of channel {channel}")
     return hashlib.sha256(data).hexdigest()
@@ -209,7 +218,9 @@ def bind_fixed_words(*, bundle_dir: Path, words: Path, reviewer: str, epoch: str
     if not bound:
         raise ValueError(f"{bundle_dir} has no channel to bind besides the control")
     if qualify_report is not None:
-        report_digest = _qualification_report(Path(qualify_report), table, {c: rows[c]["word_q16"] for c in bound})
+        receivers = {int(row["physical_channel"]): int(row["receiver_channel_id"]) for row in bundle["profiles"]}
+        report_digest = _qualification_report(Path(qualify_report), table, {c: rows[c]["word_q16"] for c in bound},
+                                              receivers, epoch.strip())
         for row in bundle["profiles"]:
             if row["fine_calibration"]["status"] == "calibrated":
                 row["fine_calibration"]["provenance"]["mask_qualification"] = dict(

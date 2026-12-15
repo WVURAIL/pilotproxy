@@ -39,7 +39,8 @@ beside that word's model noise flag rate (noise_flag_rate in words.json).
 
 The pilot of channel c is read from the coarse frequency that holds it (14: 844, 21: 736, 23: 706, 25: 675,
 29: 614, 37: 491). Writes report.json, nights.csv, pairs.csv and control.csv, and exits 1 when a channel has no tested
-frame. report.json names the word table by its table_sha256: bind-fixed-words --qualify takes it only for that table. The words of words.json and archive.json must agree. Needs numpy and pilot-proxy.
+frame. report.json names the word table by its table_sha256, the epoch given with --epoch and each channel's
+freq_id: bind-fixed-words --qualify takes it only for that table, that epoch and the bundle's receiver channels. The words of words.json and archive.json must agree. Needs numpy and pilot-proxy.
 """
 import argparse
 import json
@@ -184,7 +185,7 @@ def baseband_channel(blocks, freq_id):
     return seqs, times, rows, events
 
 
-def report(chime_dir, words, archive, baseband_reports=None):
+def report(chime_dir, words, archive, baseband_reports=None, epoch=None):
     """Return the report of a live run's dtv_stat files under chime_dir, or of chime_baseband_detect reports."""
     inputs, budget = channel_inputs(words, archive)
     blocks = baseband_blocks(baseband_reports) if baseband_reports else None
@@ -216,7 +217,7 @@ def report(chime_dir, words, archive, baseband_reports=None):
                             model_noise_flag_rate=words["channels"][str(c)]["noise_flag_rate"])
                        for c, k in zip(bound, kept)]
     return dict(budget_years=budget, source="baseband" if blocks is not None else "dtv_stat",
-                table_sha256=words.get("table_sha256"), channels=channels, control_at_bound_words=control)
+                table_sha256=words.get("table_sha256"), epoch=epoch, channels=channels, control_at_bound_words=control)
 
 
 def main(argv=None):
@@ -228,10 +229,12 @@ def main(argv=None):
     parser.add_argument("--archive", required=True, help="The dissertation's data/assembly/analytic/archive.json.")
     parser.add_argument("--words", default=str(WORDS), help="Word table (default: the repository's words.json).")
     parser.add_argument("--output-dir", required=True)
+    parser.add_argument("--epoch", help="The epoch label the words are bound with (bind-fixed-words --epoch); "
+                        "bind-fixed-words --qualify refuses a report of another epoch or of none.")
     args = parser.parse_args(argv)
     try:
         result = report(args.chime_dir, json.loads(Path(args.words).read_text()),
-                        json.loads(Path(args.archive).read_text()), args.baseband_report)
+                        json.loads(Path(args.archive).read_text()), args.baseband_report, args.epoch)
     except (OSError, KeyError, ValueError) as exc:
         sys.exit(str(exc))
     os.makedirs(args.output_dir, exist_ok=True)

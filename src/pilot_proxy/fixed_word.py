@@ -30,9 +30,9 @@ the shelf s is kept with probability
 
 at most, for shelves at or above the threshold shelf (argument of Phi <= 0), where widening sigma can only
 raise it. Below the threshold shelf the widened P_keep can understate the keep rate, and some reference shelves
-of the mean-square bound lie there. The bound is also taken on a grid of shelves. `certify_word` bounds the kept
-moments over every shelf, with P_keep = 1 below the threshold shelf, and every stored word passes it
-(tests/core/test_fixed_word.py).
+of the mean-square bound lie there. The grid bound below proposes the word and the certificate decides it:
+`certify_word` bounds the kept moments over every shelf, with P_keep = 1 below the threshold shelf, and
+`fixed_words` refuses a word it rejects (no other word is searched for).
 
 For any reference shelf x_ref, the mean shelf of the kept frames is at most x_ref + (F_a / kappa) L, with
 F_a <= 1 the share of frames at or above x_ref, kappa the kept fraction and the leakage
@@ -314,7 +314,7 @@ def kept_shelf_bound(word: int, tolerated: float, *, null_level: float, budget_y
 def certify_word(word: int, tolerated: float, *, null_level: float, budget_years: float = BUDGET_YEARS,
                  power: int = 1, pilot_passband: float, noise_gain_ratio: float, shelf_scale: float, inputs: int,
                  windows: int = WINDOWS, scallop: float = WORST_SCALLOP, width_factor: float = WIDTH_FACTOR,
-                 candidates: int = 3) -> dict[str, float]:
+                 candidates: int = 3, successor: bool = True) -> dict[str, float | None]:
     """Return a bound on the kept moment of `word`, and of its successor, that holds over every shelf.
 
     kept_shelf_bound samples the inner maximum on its grid, which can understate it between samples. Here, at
@@ -326,8 +326,8 @@ def certify_word(word: int, tolerated: float, *, null_level: float, budget_years
     root tolerance times the largest |derivative| on the grid is added. Every reference shelf is valid, so the
     least of these bounds bounds the kept mean (n = 1) or mean square (n = 2) from above.
 
-    Returns bound and successor_bound (each x_ref^n + B max), allowed = tolerated^n, and the reference shelf.
-    A word is certified when bound <= allowed.
+    Returns bound and successor_bound (each x_ref^n + B max; successor_bound None unless `successor`),
+    allowed = tolerated^n, and the reference shelf. A word is certified when bound <= allowed.
     """
     from scipy.optimize import brentq
     from scipy.special import ndtr
@@ -386,8 +386,25 @@ def certify_word(word: int, tolerated: float, *, null_level: float, budget_years
         return best
 
     bound, reference = bound_of(word)
-    successor, _ = bound_of(word + 1)
-    return dict(bound=bound, successor_bound=successor, allowed=tolerated**power, reference_shelf=reference)
+    after = bound_of(word + 1)[0] if successor else None
+    return dict(bound=bound, successor_bound=after, allowed=tolerated**power, reference_shelf=reference)
+
+
+def check_certified(channel: int, row: Mapping[str, Any], *, shelf_scale: float, inputs: int, windows: int = WINDOWS,
+                    scallop: float = WORST_SCALLOP) -> None:
+    """Refuse a word row whose word the certificate rejects, naming the channel, the test and the ratio of the
+    certified bound to the allowed moment. The grid of kept_shelf_bound proposes the word; this decides it."""
+    given = dict(null_level=row["null_level"], budget_years=row["budget_years"], pilot_passband=row["pilot_passband"],
+                 noise_gain_ratio=row["noise_gain_ratio"], shelf_scale=shelf_scale, inputs=inputs,
+                 width_factor=row["width_factor"], windows=windows, scallop=scallop, successor=False)
+    tests = [("steady (mean)", row["steady_tolerated_shelf"], 1)]
+    if row["second_tolerated_shelf"] is not None:
+        tests.append((f"{row['second_test']} (mean square)", row["second_tolerated_shelf"], 2))
+    for name, shelf, power in tests:
+        result = certify_word(row["word_q16"], shelf, power=power, **given)
+        if result["bound"] > result["allowed"]:
+            raise ValueError(f"channel {channel}: word {row['word_q16']} fails the certificate of the {name} test, "
+                             f"{result['bound'] / result['allowed']:.9f} of the allowed moment")
 
 
 def loosest_word(steady: float, *, second: float | None = None, null_level: float,
@@ -513,7 +530,7 @@ def fixed_words(*, limits: Mapping[int, float], power_scales: Mapping[int, float
                 pilot_passband: Mapping[int, float], null_level: Mapping[int, float],
                 noise_gain_ratio: Mapping[int, float], shelf_scale: float, inputs: int,
                 second_test: Mapping[int, Mapping[str, Any]] | None, **policy: Any) -> dict[str, Any]:
-    """Return the fixed word of every channel that has a checked limit.
+    """Return the fixed word of every channel that has a checked limit, each certified (check_certified).
 
     Every channel needs its own coupling, passband factor, null level, noise-gain ratio and second test. None is defaulted:
     a missing coupling would otherwise fall to a value that nobody measured. `second_test=None` sets every
@@ -535,6 +552,8 @@ def fixed_words(*, limits: Mapping[int, float], power_scales: Mapping[int, float
                 inputs=inputs, second_test=test, **policy)
         except ValueError as error:
             raise ValueError(f"channel {channel}: {error}") from error
+        check_certified(channel, channels[channel], shelf_scale=shelf_scale, inputs=inputs,
+                        **{k: v for k, v in policy.items() if k in ("windows", "scallop")})
     return dict(schema=SCHEMA, inputs=inputs, shelf_scale=float(shelf_scale), channels=channels)
 
 

@@ -683,3 +683,18 @@ def test_certificate_rejects_a_word_the_sampled_grid_passes():
     assert sampled <= tolerated
     assert certify_word(row["word_q16"], tolerated, **given)["bound"] > tolerated
 
+
+
+def test_fixed_words_refuses_a_word_the_certificate_rejects():
+    # the constructed tolerance above as a steady-only channel: the grid proposes word 82685, the certificate
+    # rejects it, and fixed_words raises rather than search for another word
+    table = json.loads((PROJECT_INPUTS / "words.json").read_text())
+    row = table["channels"]["14"]
+    scale = channel_table.power_scale(channel_table.load_table(), 14)
+    limit = 1.893449776500219e-05 ** 2 * scale
+    with pytest.raises(ValueError, match=r"channel 14: word 82685 fails the certificate of the steady \(mean\) "
+                                         r"test, 1\.0000013\d+ of the allowed moment"):
+        fixed_words(limits={14: limit}, power_scales={14: scale}, coupling={14: 1.0},
+                    pilot_passband={14: row["pilot_passband"]}, null_level={14: row["null_level"]},
+                    noise_gain_ratio={14: row["noise_gain_ratio"]}, shelf_scale=table["shelf_scale"], inputs=INPUTS,
+                    second_test=None)

@@ -19,6 +19,7 @@ from pilot_proxy.fixed_word import (
     WIDTH_FACTOR,
     WORST_SCALLOP,
     bin_excess,
+    certify_word,
     COUPLING_LEVEL,
     SURVEY_PHASES,
     coupling_rule,
@@ -471,8 +472,60 @@ def test_builder_names_the_channels_it_cannot_fill(tmp_path):
     with pytest.raises(ValueError, match=r"channels that cannot be filled: \{31: \"not in \['phase_call'"):
         _builder().build(_records(tmp_path / "a"), TEMPLATE, (31, 32))
     edit = {"analytic/inputs/second_test_direct.json": lambda v: v["channels"].clear()}
-    with pytest.raises(ValueError, match="32: 'no direct second test'"):
+    with pytest.raises(ValueError, match="the inputs hold different channels"):
         _builder().build(_records(tmp_path / "b", **edit), TEMPLATE, (32,))
+
+
+@pytest.mark.parametrize("name, edit, message", [
+    # a duplicated row: the join kept the last one
+    ("model_thresholds.json", lambda v: v["channels"].insert(0, dict(channel=32, power_limit=9e-10)), "appears twice"),
+    ("pilot_passband.json", lambda v: v["channels"].append(dict(v["channels"][0])), "appears twice"),
+    ("analytic/archive.json", lambda v: v["channels"].extend([dict(channel=32), dict(channel=32)]), "appears twice"),
+    ("model_thresholds.json", lambda v: v["channels"][0].update(channel="032"), "not a plain integer"),
+    ("model_thresholds.json", lambda v: v["channels"][0].update(channel=32.0), "not a plain integer"),
+    # an extra channel in one input only
+    ("analytic/inputs/bin_null_model.json", lambda v: v["channels"].update({"31": dict(delta_min=0.0)}),
+     "hold different channels"),
+    # a record made from another second test or phase call than the one read
+    ("analytic/inputs/second_test_direct.json",
+     lambda v: v.update(sources={"data/assembly/analytic/inputs/second_test.json": "0" * 64}),
+     "second_test_direct.json was made from another analytic/inputs/second_test.json"),
+    ("analytic/inputs/second_test.json",
+     lambda v: v.update(provenance=dict(sha256={"coupling/phase_call.json": "0" * 64})),
+     "made from another coupling/phase_call.json"),
+])
+def test_builder_refuses_inputs_that_do_not_join_one_to_one(tmp_path, name, edit, message):
+    with pytest.raises(ValueError, match=message):
+        _builder().build(_records(tmp_path, **{name: edit}), TEMPLATE, (32,))
+
+
+def test_builder_refuses_a_duplicate_key_in_a_record(tmp_path):
+    records = _records(tmp_path)
+    path = records / "analytic/inputs/power_limits.json"
+    path.write_text('{"32": 9e-10, "32": 4.1e-10}')
+    with pytest.raises(ValueError, match="duplicate keys"):
+        _builder().build(records, TEMPLATE, (32,))
+
+
+def test_builder_accepts_a_record_that_cites_the_inputs_read(tmp_path):
+    records = _records(tmp_path)
+    digest = __import__("hashlib").sha256((records / "analytic/inputs/second_test.json").read_bytes()).hexdigest()
+    path = records / "analytic/inputs/second_test_direct.json"
+    given = json.loads(path.read_text())
+    given["sources"] = {"data/assembly/analytic/inputs/second_test.json": digest, "data/assembly/other.json": "0" * 64}
+    path.write_text(json.dumps(given))
+    assert sorted(_builder().build(records, TEMPLATE, (32,))) == sorted(INPUT_FILES)
+
+
+@pytest.mark.parametrize("order", [0, 1])
+def test_a_channel_table_with_a_repeated_channel_is_refused_in_either_order(order):
+    table = channel_table.load_table()
+    row = next(r for r in table["channels"] if r["channel"] == 32)
+    other = json.loads(json.dumps(row))
+    other["normalization"]["power_scale"] *= 2
+    rows = [r for r in table["channels"] if r["channel"] != 32] + ([row, other] if order else [other, row])
+    with pytest.raises(ValueError, match="channel 32 appears 2 times"):
+        channel_table.power_scale(dict(table, channels=rows), 32)
 
 
 def test_builder_refuses_a_direct_solve_at_other_inputs(tmp_path):
@@ -546,3 +599,102 @@ def test_simulated_frames_at_the_tolerated_shelf_are_kept_less_than_the_bound_al
     # the bound allows 1/B = 0.1 at the tolerated shelf; noise-only frames are mostly kept
     assert kept["shelf"] / frames <= 1 / BUDGET_YEARS
     assert kept["noise"] / frames > 0.5
+
+
+def _decimal_shelf(test, *, power_scale, power_limit, bias_at_limit, growth_per_power, noise_fraction,
+                   steady_fraction=None):
+    """second_test_shelf at 60 digits, in the direct forms."""
+    from decimal import Decimal, localcontext
+    with localcontext() as ctx:
+        ctx.prec = 60
+        b, g = Decimal(bias_at_limit), Decimal(growth_per_power) * Decimal(noise_fraction)
+        if test == "noise":
+            return float(((((1 + b * b).sqrt() - 1) / (g * Decimal(power_scale)))).sqrt())
+        k = g * g + (b * Decimal(steady_fraction) / Decimal(power_limit)) ** 2
+        return float((((-g + (g * g + k * b * b).sqrt()) / k) / Decimal(power_scale)).sqrt())
+
+
+@pytest.mark.parametrize("bias", [1e-8, 1e-5, 0.009, 0.011, 0.036, 0.797])
+@pytest.mark.parametrize("test", ["noise", "remainder"])
+def test_second_test_shelf_has_no_cancellation_at_a_small_bias(test, bias):
+    # PP-46: at b = 1e-8 the direct form sqrt(1 + b^2) - 1 rounded to zero, and so did the shelf
+    given = dict(power_scale=SCALE_32, power_limit=LIMIT_32, bias_at_limit=bias, growth_per_power=1.0e8,
+                 noise_fraction=1 / 365, **({"steady_fraction": 1 - 1 / 365} if test == "remainder" else {}))
+    shelf = second_test_shelf(test=test, **given)
+    assert shelf > 0
+    assert shelf == pytest.approx(_decimal_shelf(test, **given), rel=1e-11)
+
+
+@pytest.mark.parametrize("edit, message", [
+    # the string "false" approved channel 16 at 24.7 years through bool()
+    (lambda g: _c(16)(g).update(within_budget="false"), "within_budget must be true or false"),
+    (lambda g: _c(14)(g).update(cost_years=float("nan")), "must be finite and positive"),
+    (lambda g: _c(14)(g).update(cost_years=-1.0), "must be finite and positive"),
+    (lambda g: _c(16)(g).update(within_budget=True), "does not follow"),
+    (lambda g: _c(14)(g).update(cost_years=None), "no cost_years at kappa"),
+    (lambda g: _c(15)(g).update(cost_years=3.0), "at a kappa above 0"),
+    (lambda g: _c(14)(g).update(kappa=1.5), "kept fraction"),
+])
+def test_fixed_words_refuses_an_archive_result_that_is_not_strict(tmp_path, edit, message):
+    with pytest.raises(ValueError, match=message):
+        words_from_inputs(_inputs(tmp_path, _json_edit(edit), "budget.json"), inputs=INPUTS)
+
+
+def test_archive_cost_is_dropped_when_the_growth_it_was_computed_at_changed(tmp_path):
+    record = json.loads((PROJECT_INPUTS / "words.json").read_text())["channels"]["21"]
+    # the stored cost is (1 + g)^2 / kappa at the stored inputs, to the last bit
+    assert record["within_budget"] is True and record["cost_years"] is not None
+    doubled = _inputs(tmp_path, _json_edit(lambda g: _c(21)(g).update(
+        growth_per_power=2 * _c(21)(g)["growth_per_power"])), "second_test.json")
+    row = words_from_inputs(doubled, inputs=INPUTS)["channels"][21]
+    assert row["word_q16"] == record["word_q16"]  # the same word: integer equality alone would keep the old cost
+    assert row["within_budget"] is None and row["cost_years"] is None
+
+
+def _row_geometry(table, row):
+    return dict(null_level=row["null_level"], pilot_passband=row["pilot_passband"],
+                noise_gain_ratio=row["noise_gain_ratio"], shelf_scale=table["shelf_scale"], inputs=table["inputs"])
+
+
+@pytest.mark.parametrize("name", ["words.json", "words_worst_case.json"])
+def test_every_stored_word_is_certified_over_every_shelf_and_its_successor_is_not(name):
+    # PP-22: the sampled bound can understate the continuous one; the certificate refines each stationary point,
+    # counts a frame below the threshold shelf as kept, and must still hold at every stored word
+    table = json.loads((PROJECT_INPUTS / name).read_text())
+    for c, row in table["channels"].items():
+        given = _row_geometry(table, row)
+        tests = [certify_word(row["word_q16"], row["steady_tolerated_shelf"], **given)]
+        if row["second_tolerated_shelf"] is not None:
+            tests.append(certify_word(row["word_q16"], row["second_tolerated_shelf"], power=2, **given))
+        assert all(t["bound"] <= t["allowed"] for t in tests), c
+        assert any(t["successor_bound"] > t["allowed"] for t in tests), c
+        # the certificate is never below the sampled bound at the same word
+        assert tests[0]["bound"] >= row["kept_shelf_bound"] * (1 - 1e-12), c
+
+
+def test_certificate_rejects_a_word_the_sampled_grid_passes():
+    # a steady-only tolerance just above the one at which channel 14's word meets the sampled bound: the grid
+    # passes it by 5e-7 and the continuous maximum exceeds it by 1.4e-6 (the review's 82071 case, constructed
+    # again at the current geometry)
+    table = json.loads((PROJECT_INPUTS / "words.json").read_text())
+    row = table["channels"]["14"]
+    given, tolerated = _row_geometry(table, row), 1.893449776500219e-05
+    sampled = kept_shelf_bound(row["word_q16"], tolerated, **given)["bound"]
+    assert sampled <= tolerated
+    assert certify_word(row["word_q16"], tolerated, **given)["bound"] > tolerated
+
+
+
+def test_fixed_words_refuses_a_word_the_certificate_rejects():
+    # the constructed tolerance above as a steady-only channel: the grid proposes word 82685, the certificate
+    # rejects it, and fixed_words raises rather than search for another word
+    table = json.loads((PROJECT_INPUTS / "words.json").read_text())
+    row = table["channels"]["14"]
+    scale = channel_table.power_scale(channel_table.load_table(), 14)
+    limit = 1.893449776500219e-05 ** 2 * scale
+    with pytest.raises(ValueError, match=r"channel 14: word 82685 fails the certificate of the steady \(mean\) "
+                                         r"test, 1\.0000013\d+ of the allowed moment"):
+        fixed_words(limits={14: limit}, power_scales={14: scale}, coupling={14: 1.0},
+                    pilot_passband={14: row["pilot_passband"]}, null_level={14: row["null_level"]},
+                    noise_gain_ratio={14: row["noise_gain_ratio"]}, shelf_scale=table["shelf_scale"], inputs=INPUTS,
+                    second_test=None)

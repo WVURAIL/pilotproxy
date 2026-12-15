@@ -5,6 +5,66 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- `bind-fixed-words --qualify` also checks the report's epoch and receiver channels: `report_chime_fixed_words.py`
+  writes the `--epoch` it is given into `report.json`, and bind refuses a report of another epoch, a report
+  without one (older reports, with the command to write it), and a channel whose `freq_id` is not the bundle's
+  `receiver_channel_id`.
+
+- `fixed_word.certify_word` bounds the kept mean or mean square of a word over every shelf, not only the grid's:
+  it refines each stationary point of the leakage with a bracketed root, adds the root tolerance times the largest
+  slope, and counts a frame below the threshold shelf as kept. The grid proposes the word and the certificate
+  decides it: `fixed_words` (and so `fixed-words` and `words_from_inputs`) refuses a word the certificate rejects,
+  naming the channel, the test and the ratio, and searches for no other word. Every stored word in `words.json` and
+  `words_worst_case.json` is certified (largest ratio 0.99999 of the allowed moment), so both tables regenerate
+  unchanged, and its successor is not; a tolerance constructed at channel 14's word passes the grid and is refused.
+  The docstrings of the module and of `kept_shelf_bound` no longer say every reference shelf lies above the
+  threshold shelf.
+
+- `bind-fixed-words --qualify` checks the report before it writes `mask_qualification`: it must be the
+  `report.json` of `tools/report_chime_fixed_words.py` for the bound table (the report now records the table's
+  `table_sha256`), with each bound channel once, at its bound word and over tested frames. A zero-byte report, an
+  unrelated words file or the report of another table qualified every channel. The reviewer stays a field of its
+  own, and the control is still bound with status `control` and no qualification.
+
+- `analysis.replay_reference` reports `rows_without_statistic`, the count of all-ones pilot rows, in
+  `reference.json` and its output. It keeps deciding such a row as any other: the file-fed replay's
+  `DtvRelaySender` reads the same row and decides it so (kept at a word above 2^16), and the reference must match
+  the replay (Kotekan's `DtvRfiMask` also takes only (0, all ones) as untested). Its gate bytes are unchanged; its
+  totals (`rejected_frames`, `dtv_pairs`, `codes`) leave out the frames of a bin whose relayed pilot has no
+  statistic, and the pairs holding one, with `frames_without_statistic` per bin beside them.
+
+- `analysis.mask_onoff` takes a pilot row of all ones (no statistic, `records.missing`) as a frame without a row, as
+  `analysis.gate_check` does: a mask-on bin whose pairs need it is uncovered, and each channel reports
+  `missing_frames`. It decided such a row at the word (kept above 65536), so a skipped pair it held failed Row 4.
+  A relayed channel whose pilot has no row with a statistic is reported NOT RUN with that reason and no Row 4 pass
+  or fail value.
+
+- `data/provenance/combine_subset_20260714/README.md` states the search domain: 1548 events is the best 16-channel
+  set among those the observed signatures seed; over all 16-channel sets it is 1829. The record is unchanged.
+
+- Documentation: `cuda/pilotproxy_detector.h` allows a split at a ring-buffer wrap only for the row sums and the
+  fine powers (split between streams), and says to stage the frame for `PilotProxy_Compute_FineStatV3_U64` and the
+  fused entries; `PilotProxy_SetStream` is to be called before the first compute call. No code changes.
+
+- `tools/build_fixed_word_inputs.py` refuses a record with a channel twice, a channel id that is not a plain integer
+  or a duplicate JSON key (each collapsed to one row), inputs joined by channel that hold different DTV channels,
+  and a record that cites another input (`sources`, `input_sha256`, `provenance.sha256`) at a SHA-256 other than
+  the file read. `channel_table.power_scale` refuses a channel that appears twice in the table (it took the first,
+  so the answer changed with the order). Rebuilt from the dissertation's records, the committed inputs are
+  unchanged.
+
+- `fixed-words` checks `budget.json` before it attaches an archive result: `within_budget` must be a JSON boolean
+  (the string "false" approved channel 16 through `bool()`), `kappa` a fraction in [0, 1], `cost_years` finite and
+  positive or null exactly at `kappa` 0, and `within_budget` must follow from the cost and the 5-year budget. The
+  cost is attached only while the current inputs still give it, `(1 + g)^2 / kappa` with
+  `g = G f_n P_s max(x_tol^2, M_2)` (the dissertation's `analytic_archive.py`); doubling channel 21's growth left its
+  word and so its old cost. The stored costs agree to the last bit, so `words.json` is unchanged.
+
+- `fixed_word.second_test_shelf` takes the rationalised roots, `b^2 / (sqrt(1 + b^2) + 1)` and
+  `b^2 / (g + sqrt(g^2 + k b^2))`, at a bias at the limit under 0.01: at `b = 1e-8` the direct forms cancelled to a
+  shelf of zero. Every stored bias is above 0.01 (the smallest is 0.036), so the stored words and tables are
+  unchanged.
+
 - `analysis.gate_check` counts a dtv_stat row of all ones (no statistic) as a missing frame: per pilot, `frames`
   and `flagged_frames` count the rows with a statistic and the new `missing_frames` the rows without one, and a
   mask-on bin whose pairs need such a row is uncovered. It counted them as kept frames, so `1 - flagged_frames /

@@ -13,7 +13,12 @@ runs pilot_proxy.relay.receiver on a simulated clock: frame i is written at i T_
 unless the case drops or delays them. The receiver's queue has the depth C of the replay's correlation buffer
 (--depth; default 4 on CHIME and 24 on the Pathfinder), which decides the frames a lost or late packet costs.
 The gate byte of a bin is the local byte, cleared when the receiver rejects the bin (DtvRelayReceiver::emit). A
-frame with no recorded pair for a pilot gets no packet, and its own receiver masks it (gap). With
+frame with no recorded pair for a pilot gets no packet, and its own receiver masks it (gap). A recorded row of all
+ones (no statistic, records.missing) is decided as Kotekan decides that row (DtvRelayMessages decide and
+DtvRfiMask both take it as tested and apply pilotproxy_v3_keep: kept at a word above 2^16, flagged below), so the
+arrays still compare row by row with a replay that reads it. The totals in reference.json leave out the frames of
+a bin whose relayed pilot has no statistic for them (a pair holding one, for the DTV-skipped pairs), and
+rows_without_statistic and each pipeline's frames_without_statistic count them. With
 --sister-freq-ids (relay_sister_freq_ids), only those bins wait for the relay, and every other bin keeps its
 local byte.
 
@@ -155,6 +160,27 @@ def simulate(instrument: int, freqs: list[int], roles: msg.Roles, seqs: np.ndarr
     return gate, codes
 
 
+def without_statistic(instrument: int, freqs: list[int], roles: msg.Roles, seqs: np.ndarray, pairs,
+                      pilots: dict) -> np.ndarray:
+    """[T, F] True where a relayed pilot that a bin lies in has a row of all ones (records.missing) for the frame."""
+    gone = {}
+    for k in pilots:
+        g = np.zeros(seqs.size, bool)
+        if k in pairs:
+            seq, stat = pairs[k]
+            seq = seq[rec.missing(stat)]
+            i = np.searchsorted(seqs, seq)
+            ok = (i < seqs.size) & (seqs[np.minimum(i, seqs.size - 1)] == seq)
+            g[i[ok]] = True
+        gone[k] = g
+    out = np.zeros((seqs.size, len(freqs)), bool)
+    for col, k in enumerate(freqs):
+        for c in msg.bin_channels(instrument, k):
+            if c in roles.words and roles.pilots[c] in gone:
+                out[:, col] |= gone[roles.pilots[c]]
+    return out
+
+
 def dtv_pairs(gate: np.ndarray, bin_frames: int) -> np.ndarray:
     """[B, F] pairs skipped per N2 bin: a pair (2j, 2j + 1) from the first frame with either gate byte 0."""
     b = gate.shape[0] // bin_frames
@@ -184,6 +210,7 @@ def run(instrument: int, bundle: dict, stat_paths, layout: dict[str, list[int]],
                    layout=layout, frames=int(seqs.size), first_seq=first, bin_frames=bin_frames,
                    bins=int(seqs.size // bin_frames), state="on", mask_control=mask_control, depth=depth,
                    sister_freq_ids=sister_freq_ids,
+                   rows_without_statistic={str(k): int(rec.missing(pairs[k][1]).sum()) for k in pilots if k in pairs},
                    dropped_packet_seqs=[int(seqs[i]) for i in sorted(dropped)],
                    delayed_packet_seqs=[int(seqs[i]) for i in sorted(delayed)], pipelines={})
     for name, freqs in layout.items():
@@ -193,12 +220,17 @@ def run(instrument: int, bundle: dict, stat_paths, layout: dict[str, list[int]],
         starts = first + n_f * bin_frames * np.arange(skips.shape[0], dtype=np.int64)
         np.savez(out_dir / f"{name}.npz", seq=seqs, coarse_freq=np.array(freqs), gate=gate, codes=codes,
                  bin_start=starts, dtv_pairs=skips)
-        base = codes & 0x0F
+        # the totals leave out the frames without a statistic, and the pairs that hold one
+        left = without_statistic(instrument, freqs, roles, seqs, pairs, pilots)
+        rejected = (gate == 0) & ~left
+        counted = dtv_pairs((gate | left).astype(np.uint8), bin_frames) if left.any() else skips
+        base = (codes & 0x0F)[~left]
         summary["pipelines"][name] = dict(
             gate_sha256=hashlib.sha256(np.ascontiguousarray(gate).tobytes()).hexdigest(),
-            rejected_frames={str(k): int((gate[:, j] == 0).sum()) for j, k in enumerate(freqs) if (gate[:, j] == 0).any()},
-            dtv_pairs={str(k): int(skips[:, j].sum()) for j, k in enumerate(freqs) if skips[:, j].any()},
-            codes={msg.CODE_NAMES.get(int(b), str(int(b))): int(n) for b, n in zip(*np.unique(base, return_counts=True))})
+            rejected_frames={str(k): int(rejected[:, j].sum()) for j, k in enumerate(freqs) if rejected[:, j].any()},
+            dtv_pairs={str(k): int(counted[:, j].sum()) for j, k in enumerate(freqs) if counted[:, j].any()},
+            codes={msg.CODE_NAMES.get(int(b), str(int(b))): int(n) for b, n in zip(*np.unique(base, return_counts=True))},
+            frames_without_statistic={str(k): int(left[:, j].sum()) for j, k in enumerate(freqs) if left[:, j].any()})
     (out_dir / "reference.json").write_text(json.dumps(summary, indent=1))
     return summary
 
@@ -309,6 +341,8 @@ def main(argv=None) -> int:
                 a.frames, a.sister_freq_ids, a.depth)
         for name, x in s["pipelines"].items():
             print(f"{s['case']} {name}: codes {x['codes']}; DTV-skipped pairs {x['dtv_pairs']}")
+        print(f"pilot rows without a statistic (decided as Kotekan decides them, left out of the totals): "
+              f"{s['rows_without_statistic']}")
     if a.n2:
         c = check_n2(inst, a.out, a.n2)
         print(f"N2 check: {c['compared']} of {c['reference_bins']} reference bins compared, {len(c['failed'])} "

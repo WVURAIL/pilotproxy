@@ -80,18 +80,14 @@ class Receiver:
         self.masked: set[tuple[int, int]] = set()  # (c, f) masked by a rule, kept for 8 frames
 
     # operator
-    def set_mode(self, mode: str, now: float = 0.0):
-        """wait: the release rules. pass: every relayed bin passed through, code OFF with no reject bit."""
+    def set_mode(self, mode: str):
+        """The mode of the frames written from now on. wait: the release rules. pass: every relayed bin passed
+        through, code OFF with no reject bit. A frame already written keeps its own mode and waits for its decision
+        or a rule."""
         if mode not in ("wait", "pass"):
             raise ValueError(f"mode {mode!r}: wait or pass")
         with self.lock:
             self.mode = mode
-            if mode != "wait":
-                for fr in self.queue:
-                    for c, code in fr.state.items():
-                        if code is PENDING:
-                            fr.state[c] = msg.OFF
-                self._release(now)
 
     def set_epoch(self, epoch: int, now: float):
         """An F-engine resync: the queued frames leave, undecided channels masked EPOCH, and the state clears."""
@@ -211,17 +207,15 @@ class Receiver:
             self.refused[reason] += 1
             return None
         c, f = p.channel, p.s // self.n_f
+        oldest = self.queue[0].f if self.queue else self.newest + 1
+        for g, d in ((f, p.this), (f - 1, p.prev)):
+            if d != msg.NONE and g >= oldest:
+                self.arrival.setdefault((c, g), now)  # the first arrival for each frame not yet released
         self.heard.add(c)
         self.silent[c] = 0
         if self.down[c] is not None:
             self.down[c] = None  # any packet ends link-down
             self.alarmed.discard(c)
-        if self.mode != "wait":
-            return p  # decides nothing, so its arrival is not kept for a frame
-        oldest = self.queue[0].f if self.queue else self.newest + 1
-        for g, d in ((f, p.this), (f - 1, p.prev)):
-            if d != msg.NONE and g >= oldest:
-                self.arrival.setdefault((c, g), now)  # the first arrival for each frame not yet released
         self.latest[c] = f if self.latest[c] is None else max(self.latest[c], f)
         self._decide(c, f, p.this)
         self._decide(c, f - 1, p.prev)

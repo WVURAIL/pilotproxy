@@ -18,6 +18,9 @@ All notable changes to PilotProxy are recorded here. The project follows
   switch rule: from the first frame whose start time is at or after `valid_at_time_ns`, every post kept until it
   applies. `tools/pathfinder_mask_schedule.sh` reposts a switch that did not read back with the same
   `valid_at_time_ns` while it is at least 1 s ahead, and otherwise backs it out before posting a new time.
+- `pilot_proxy.relay.receiver` follows Kotekan's operator switch rule: a frame keeps the mode in effect when it is
+  written. A frame written while on waits for its decision or a rule after the switch goes off (it was given `OFF`),
+  and packets accepted while off still decide the frames they name. `set_mode` no longer takes a time.
 
 - The DTV mask relay (WVURAIL/dtv-relay at cd39fce, with its history) is part of the package: the relay reference is
   `pilot_proxy.relay` (`messages`, `receiver`, `node`, `preflight`, `rehearsal`) and the run analysis is

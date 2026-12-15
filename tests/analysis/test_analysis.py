@@ -597,6 +597,41 @@ def test_replay_pilot_node_takes_its_own_decision_not_the_gate_byte(tmp_path):
     assert set(s["pipelines"]["pilots"]["codes"]) == {"kept", "dtv", "no-decision"}
 
 
+@pytest.mark.parametrize("word, decision", [(syn.WORD, msg.KEEP), (64000, msg.FLAG)])
+def test_replay_decides_a_row_without_a_statistic_as_kotekan_s_sender_does(tmp_path, word, decision):
+    """A row of all ones is decided like any row by Kotekan (DtvRelayMessages decide, and DtvRfiMask, which takes
+    only (0, all ones) as untested): kept at a word above 2^16, flagged below. The reference decides it the same
+    way, so the gate compares row by row, but leaves it out of the totals and counts it."""
+    assert msg.decide((2**64 - 1, 2**64 - 1), word) == decision
+    n = 200
+    seq = SEQ0 + N_PF * np.arange(n)
+    stat = np.stack([syn.pairs(n, 4), syn.pairs(n, 5), syn.pairs(n, 6)], axis=1)
+    stat[:7, 0] = stat[50, 1] = np.uint64(2**64 - 1)
+    syn.write_pairs(tmp_path / "stat.npz", seq, [2531, 2869, 3115], stat)
+    bundle = syn.bundle({18: 2531, 29: 2869, 36: 3115}, word=word)
+    s = replay_reference.run(PF, bundle, [str(tmp_path / "stat.npz")], {"pilots": [2531, 2869, 3115]}, "clean", 20,
+                             tmp_path / "ref")
+    assert s["rows_without_statistic"] == {"2531": 7, "2869": 1, "3115": 0}
+    ref = np.load(tmp_path / "ref" / "pilots.npz")
+    gate = ref["gate"]
+    assert gate[:7, 0].tolist() == [decision == msg.KEEP] * 7 and gate[50, 1] == (decision == msg.KEEP)
+    # the totals are those of the frames with a statistic: as if the rows without one were kept, minus those
+    p = s["pipelines"]["pilots"]
+    assert p["frames_without_statistic"] == {"2531": 7, "2869": 1}
+    left = np.zeros(gate.shape, bool)
+    left[:7, 0] = left[50, 1] = True
+    flagged = (gate == 0) & ~left
+    assert p["rejected_frames"] == {str(k): int(flagged[:, j].sum()) for j, k in enumerate([2531, 2869, 3115])
+                                    if flagged[:, j].any()}
+    skips = replay_reference.dtv_pairs((gate | left).astype(np.uint8), 20)
+    assert p["dtv_pairs"] == {str(k): int(skips[:, j].sum()) for j, k in enumerate([2531, 2869, 3115])
+                              if skips[:, j].any()}
+    assert sum(p["codes"].values()) == gate.size - 8
+    if decision == msg.FLAG:
+        # flagged as decided, yet neither a rejected frame nor a DTV-skipped pair in the totals
+        assert p["rejected_frames"]["2531"] == int((gate[:, 0] == 0).sum()) - 7
+
+
 def test_replay_net_outage_masks_the_sisters_and_not_the_pilot_node(tmp_path):
     """No packet of frames 20 s to 22 s reaches a receiver: the sisters mask them, but for the last one, which the
     next packet repeats; the pilot node's own bins keep their local decision through its local feed."""
@@ -1059,13 +1094,14 @@ CH_BUNDLE = syn.bundle({29: 614}, control=491)
 
 
 def c4_run(tmp_path, removed=True, bins=12, per_bin=40, file_state=True, schedule=None, extra_dtv=None, fmt="n2",
-           gated=True, tool=mask_onoff, keep_share=0.6, drop=(), opposite=False, neighbour=False):
+           gated=True, tool=mask_onoff, keep_share=0.6, drop=(), opposite=False, neighbour=False, blank=()):
     """Channel 29 and the control on CHIME; N2 bins alternate mask off and on. schedule: a function of the bin
     starts giving the schedule rows, written to a CSV; file_state False leaves frac_dtv_mask_enabled out. fmt: n2
     (hdf5N2Write), archive or raw (CHIME's VisTranspose and VisWriter files, which keep no DTV counts). gated False
     writes no DTV skips. drop: channel 29 bins left out of the N2 file; opposite: its sister bins in the opposite
     mask state to the pilot bin, their DTV skips following their own state; neighbour: channel 28 (pilot 629) is
-    relayed as well, so the pilot bin 614, on the 28/29 edge, keeps only frames both pilots keep."""
+    relayed as well, so the pilot bin 614, on the 28/29 edge, keeps only frames both pilots keep. blank: frames of
+    channel 29 whose row the file holds as all ones (no statistic); the gate and the power follow the true rows."""
     tmp_path.mkdir(parents=True, exist_ok=True)
     n = bins * per_bin
     seq = SEQ0 // N_PF * N_CH + N_CH * np.arange(n)
@@ -1081,7 +1117,9 @@ def c4_run(tmp_path, removed=True, bins=12, per_bin=40, file_state=True, schedul
         syn.write_pairs(tmp_path / "stat.npz", seq, [614, 629], np.stack([stat, stat28], axis=1))
         skip614 = syn.pair_skips((keep & ~rec.flags(stat28, syn.WORD)).astype(np.uint8))
     else:
-        syn.write_pairs(tmp_path / "stat.npz", seq, [614], stat[:, None])
+        written = stat.copy()
+        written[list(blank)] = np.uint64(2**64 - 1)
+        syn.write_pairs(tmp_path / "stat.npz", seq, [614], written[:, None])
     channel = [k for k in channel if k not in drop]
     on = np.arange(bins) % 2 == 1
     x = rec.ratio(stat) - 1
@@ -1187,6 +1225,33 @@ def test_c4_predicts_the_pilot_bin_from_its_own_gate(tmp_path):
     r = c4_run(tmp_path, neighbour=True)
     x = r["channels"]["29"]
     assert x["row4"]["614"]["on"]["failed"] == 0 and x["row5"]["agrees"] and x["row5"]["far_below"], x["row5"]
+
+
+def test_c4_takes_a_pilot_row_without_a_statistic_as_unknown(tmp_path):
+    """The gate skipped a flagged frame of mask-on bin 1 whose row the file holds as all ones. That row is no
+    decision: the bin is uncovered (left out and counted), not failed as a kept frame that was skipped, and the row
+    is counted in missing_frames. A row of all ones in a mask-off bin changes nothing but the count."""
+    flagged = rec.flags(syn.pairs(12 * 40, 7, keep_share=0.6), syn.WORD)
+    i = int(np.flatnonzero(flagged[40:80])[0]) + 40
+    whole = c4_run(tmp_path / "whole")["channels"]["29"]
+    r = c4_run(tmp_path / "on", blank=[i])
+    ch = r["channels"]["29"]
+    assert ch["missing_frames"] == 1 and whole["missing_frames"] == 0
+    assert ch["row4"]["614"]["uncovered"] == 1 and ch["row4"]["614"]["on"]["failed"] == 0
+    assert ch["row4"]["614"]["on"]["bins"] == whole["row4"]["614"]["on"]["bins"] - 1
+    assert ch["row4_pass"] and r["checks"]["row 4 and row 5 pass on every channel"]
+    off = c4_run(tmp_path / "off", blank=[2])["channels"]["29"]  # frame 2 lies in mask-off bin 0
+    assert off["missing_frames"] == 1 and off["row4"] == whole["row4"]
+
+
+def test_c4_with_no_pilot_row_with_a_statistic_is_not_run_and_says_why(tmp_path):
+    """Every row of channel 29's pilot is all ones: nothing to compare. NOT RUN with that reason, and no pass or
+    fail value for row 4."""
+    r = c4_run(tmp_path, blank=range(12 * 40))
+    ch = r["channels"]["29"]
+    assert ch["missing_frames"] == 480 and ch["row4_pass"] is None
+    assert r["not_run"]["ch29"] == "the pilot 614 has no dtv_stat row with a statistic pair (480 rows without one)"
+    assert r["checks"] == {} and rec.print_checks(r) == 2
 
 
 def test_c4_refuses_a_records_pattern_that_names_no_file(tmp_path):

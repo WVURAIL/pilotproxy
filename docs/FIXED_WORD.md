@@ -154,7 +154,11 @@ with `--qualify` and the report of that run:
 Each bound channel gets its word as `cfar_multiplier_q16` and a `fixed_word` record with the SHA-256 of the
 word file and the table's own digest, and whether a worst-case table or an over-budget channel was allowed.
 Only `--qualify` writes the `mask_qualification` record that Kotekan's DtvRfiMask requires before it masks,
-with the SHA-256 of the report and the reviewer; without it the bundle is detect-only.
+with the SHA-256 of the report and the reviewer; without it the bundle is detect-only. The report is the
+`report.json` of `tools/report_chime_fixed_words.py --epoch <the bind's --epoch>` on the detect-only run: bind
+refuses an empty or other file, the report of another table (its `table_sha256`) or of another epoch or none,
+and a report without a result over tested frames for each bound channel at its word and on its receiver
+channel (`freq_id`, the bundle's `receiver_channel_id`).
 
 Bind refuses:
 
@@ -169,7 +173,10 @@ Bind refuses:
 - a worst-case table, unless `--allow-worst-case`;
 - a channel over budget, without an archive result for its word, or whose word keeps under `1/B` of
   noise-only frames under the noise model, unless `--allow-over-budget`. The table carries the archive result
-  (`within_budget`, `cost_years`), from `budget.json`, and applies it only to the word it was read at.
+  (`within_budget`, `cost_years`), from `budget.json`, and applies it only to the word it was read at and
+  only while the inputs still give its cost, `(1 + g)^2 / kappa` with `g = G f_n P_s max(x_tol^2, M_2)`.
+  `fixed-words` refuses a `budget.json` row whose `within_budget` is not a JSON boolean, whose cost is not
+  finite and positive (or null exactly at `kappa` 0), or whose `within_budget` does not follow from its cost.
 
 A refusal, of `bind-fixed-words` or of `fixed-words`, prints one `FAIL: <reason>` line and exits with status 1,
 as `pathfinder-words` and `bind-pathfinder-words` do.

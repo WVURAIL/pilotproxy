@@ -46,9 +46,12 @@ def load_table(path: str | Path | None = None) -> dict[str, Any]:
 
 def power_scale(table: dict[str, Any], channel: int) -> float:
     """Return the power scale of a channel: residual power in mK^2 per squared shelf."""
-    row = next((row for row in table["channels"] if row["channel"] == channel), None)
-    if row is None:
+    rows = [row for row in table["channels"] if row["channel"] == channel]
+    if not rows:
         raise ValueError(f"channel {channel} is not in the channel table")
+    if len(rows) > 1:
+        raise ValueError(f"channel {channel} appears {len(rows)} times in the channel table")
+    row = rows[0]
     norm = row.get("normalization", {})
     if norm.get("model") != "flat-temperature-variance-v1":
         raise ValueError("table lacks the simple temperature-variance normalization")

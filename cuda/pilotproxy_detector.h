@@ -79,10 +79,16 @@
  *   contiguous_sample_count % detector_window_samples == 0
  *   detector_rows_per_block = contiguous_sample_count / detector_window_samples
  *
- * If the ring buffer wraps, the call must be split at the physical wrap
- * boundary, or the data staged into a contiguous buffer. A K-sample detector
- * row must not cross a physical wrap boundary, since the kernel has no
- * modulo addressing.
+ * If the ring buffer wraps, stage the frame into one contiguous buffer (as
+ * Kotekan does with launch_pilotproxy_pack). A split at the physical wrap
+ * boundary is valid only where the outputs combine: the rows of
+ * PilotProxy_Compute_RowSums_I32 are independent, and the fine powers of
+ * PilotProxy_Compute_FinePowers_U64 add over streams when the split falls
+ * between streams. PilotProxy_Compute_FineStatV3_U64 must not be split: two
+ * partial (n_peak, d_rho) pairs do not determine the whole frame's peak or
+ * rank-63 reference. The fused entries take the frame geometry of their
+ * handle, so stage the frame for them. A K-sample detector row must not cross
+ * a physical wrap boundary, since the kernel has no modulo addressing.
  *
  * @section refbins Reference Bin Contract
  * The locked detector uses two reference bins, one lower and one upper. With
@@ -271,6 +277,11 @@ void PilotProxy_Destroy(void* handle);
  * the caller orders any host or cross-stream consumer with the usual stream
  * and event primitives. The handle-less PilotProxy_Compute_FinePowers_U64
  * entry has no stream and runs on the default stream.
+ *
+ * Call it before the first PilotProxy_Compute_* call on the handle, as
+ * Kotekan does once per channel at setup: a switch with work outstanding on
+ * the previous stream is not ordered against the new stream's work on the
+ * handle's shared device storage.
  *
  * @param handle Handle created by PilotProxy_Create or PilotProxy_Create_Batch
  * @param stream CUDA stream, or 0 for the legacy default stream

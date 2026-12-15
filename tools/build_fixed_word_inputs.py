@@ -30,7 +30,9 @@ profile and weights. All by channel:
                       bind-fixed-words compares with the bundle
   budget.json         the archive result of each word (analytic/archive.json): within budget, cost, kappa
 
-A channel of --channels that cannot be filled is an error, with the reason.
+A channel of --channels that cannot be filled is an error, with the reason. Before the join, every record must
+give each channel once, by a plain integer id and without duplicate keys; the records joined by channel must hold
+the same DTV channels; and a record that cites another of these inputs by SHA-256 must cite the file read here.
 """
 import argparse
 import hashlib
@@ -55,12 +57,45 @@ SOURCES = ("coupling/phase_call.json", "pilot_passband.json", "model_thresholds.
            "analytic/inputs/power_limits.json", "analytic/inputs/bin_null_model.json")
 
 
+def _read(path: Path):
+    """Return a record, refusing a duplicate key, which json.loads would collapse to its last value."""
+    return json.loads(path.read_text(), object_pairs_hook=fixed_word._unique_pairs)
+
+
 def _rows(path: Path) -> dict[int, dict]:
-    rows = json.loads(path.read_text())
+    """Return a record's rows by channel, refusing a channel id that is not a plain integer or appears twice."""
+    rows = _read(path)
     rows = rows["channels"] if isinstance(rows, dict) and "channels" in rows else rows
-    if isinstance(rows, dict):
-        return {int(c): r for c, r in rows.items()}
-    return {int(r["channel"]): r for r in rows}
+    pairs = list(rows.items()) if isinstance(rows, dict) else [(r["channel"], r) for r in rows]
+    out = {}
+    for key, row in pairs:
+        if type(key) is int:
+            channel = key
+        elif isinstance(key, str) and key.isdigit() and key == str(int(key)):
+            channel = int(key)
+        else:
+            raise ValueError(f"{path}: channel id {key!r} is not a plain integer")
+        if channel in out:
+            raise ValueError(f"{path}: channel {channel} appears twice")
+        out[channel] = row
+    return out
+
+
+def check_identities(records: Path) -> None:
+    """Refuse records that cite another input of SOURCES at other contents than the file read here."""
+    actual = {n: hashlib.sha256((records / n).read_bytes()).hexdigest() for n in SOURCES}
+    for name in SOURCES:
+        given = _read(records / name)
+        if not isinstance(given, dict):
+            continue
+        provenance = given.get("provenance")
+        for cited in (given.get("sources"), given.get("input_sha256"),
+                      provenance.get("sha256") if isinstance(provenance, dict) else None):
+            for path, digest in (cited.items() if isinstance(cited, dict) else ()):
+                other = path.removeprefix("dissertation/").removeprefix("data/assembly/")
+                if other in actual and digest != actual[other]:
+                    raise ValueError(f"{name} was made from another {other} (SHA-256 {str(digest)[:12]}, the file "
+                                     f"read is {actual[other][:12]})")
 
 
 def weight_nulls(channels: list[int]) -> tuple[dict[int, float], dict[str, str]]:
@@ -87,9 +122,14 @@ def weight_nulls(channels: list[int]) -> tuple[dict[int, float], dict[str, str]]
 
 def build(records: Path, template: dict, channels: tuple[int, ...] = DTV_CHANNELS) -> dict[str, dict]:
     """Return the input files, refusing any channel of `channels` that cannot be filled."""
-    phase, passband, thresholds, direct, record_second, _, analytic_limits, bin_null = (
-        _rows(records / name) for name in SOURCES)
-    archive = json.loads((records / "analytic/archive.json").read_text())
+    check_identities(records)
+    rows = {name: _rows(records / name) for name in SOURCES}
+    phase, passband, thresholds, direct, record_second, results, analytic_limits, bin_null = rows.values()
+    # every input joined by channel holds the same DTV channels (the control aside, which some hold)
+    held = {name: sorted(set(r) - {CONTROL}) for name, r in rows.items() if name != "analytic/archive.json"}
+    if len({tuple(v) for v in held.values()}) > 1:
+        raise ValueError(f"the inputs hold different channels: {held}")
+    archive = _read(records / "analytic/archive.json")
     second, coupling, dropped = {}, {}, {}
     for c in channels:
         if c == CONTROL:
@@ -139,7 +179,6 @@ def build(records: Path, template: dict, channels: tuple[int, ...] = DTV_CHANNEL
         gains[str(c)] = model["noise_gain_target"] / model["noise_gain_reference"] * (1 + bin_null[c]["delta_min"])
         null[str(c)] = mu0[c] * gains[str(c)]
         limits[str(c)] = thresholds[c]["power_limit"]
-    results = {int(r["channel"]): r for r in archive["channels"]}
     budget = {str(c): dict(word_q16=results[c]["words"]["measured"], within_budget=results[c]["archive"]["within_budget"],
                            cost_years=results[c]["archive"]["cost_years"], kappa=results[c]["archive"]["kappa"])
               for c in built if c in results}

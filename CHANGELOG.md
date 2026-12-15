@@ -34,6 +34,8 @@ All notable changes to PilotProxy are recorded here. The project follows
 - `analysis.mask_onoff` takes a pilot row of all ones (no statistic, `records.missing`) as a frame without a row, as
   `analysis.gate_check` does: a mask-on bin whose pairs need it is uncovered, and each channel reports
   `missing_frames`. It decided such a row at the word (kept above 65536), so a skipped pair it held failed Row 4.
+  A relayed channel whose pilot has no row with a statistic is reported NOT RUN with that reason and no Row 4 pass
+  or fail value.
 
 - `data/provenance/combine_subset_20260714/README.md` states the search domain: 1548 events is the best 16-channel
   set among those the observed signatures seed; over all 16-channel sets it is 1829. The record is unchanged.

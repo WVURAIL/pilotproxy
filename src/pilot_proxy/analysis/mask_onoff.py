@@ -274,7 +274,14 @@ def run(instrument: int, bundle: dict, stat_paths, n2_paths, record_paths=(), ma
         missing = sorted(set(claimed[c]) - set(bins))
         no_on = [k for k in bins if not r["row4"][str(k)]["on_samples_flagged"]]
         no_off = [k for k in bins if not r["row4"][str(k)]["off_samples"]]
-        if c in roles.words and (missing or no_on or no_off):
+        no_rows = pilot not in pairs or bool(gone[pilot].all())
+        if c in roles.words and no_rows:
+            # nothing to compare: neither row ran, so neither has a pass or fail value
+            r["row4_pass"] = None
+            r["not_run"] = (f"the pilot {pilot} has no dtv_stat row with a statistic pair "
+                            f"({r['missing_frames']} rows without one)")
+            not_run[f"ch{c}"] = r["not_run"]
+        elif c in roles.words and (missing or no_on or no_off):
             r["not_run"] = "; ".join(why for why in (
                 missing and f"bins {missing} have no N2 sample",
                 no_on and f"bins {no_on} have no mask-on sample in which the pairs flag a frame",

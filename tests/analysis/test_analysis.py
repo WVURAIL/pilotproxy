@@ -1228,6 +1228,16 @@ def test_c4_takes_a_pilot_row_without_a_statistic_as_unknown(tmp_path):
     assert off["missing_frames"] == 1 and off["row4"] == whole["row4"]
 
 
+def test_c4_with_no_pilot_row_with_a_statistic_is_not_run_and_says_why(tmp_path):
+    """Every row of channel 29's pilot is all ones: nothing to compare. NOT RUN with that reason, and no pass or
+    fail value for row 4."""
+    r = c4_run(tmp_path, blank=range(12 * 40))
+    ch = r["channels"]["29"]
+    assert ch["missing_frames"] == 480 and ch["row4_pass"] is None
+    assert r["not_run"]["ch29"] == "the pilot 614 has no dtv_stat row with a statistic pair (480 rows without one)"
+    assert r["checks"] == {} and rec.print_checks(r) == 2
+
+
 def test_c4_refuses_a_records_pattern_that_names_no_file(tmp_path):
     c4_run(tmp_path)
     with pytest.raises(ValueError, match="names no file"):

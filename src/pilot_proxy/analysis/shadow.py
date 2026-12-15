@@ -6,7 +6,9 @@
 
 The records are the receiver records of records.py. The files of one pipeline, those with its coarse_freq list (and,
 in records that carry them, one run and epoch), are joined in seq order, so every count below runs across file
-boundaries; frames are keyed by (run, epoch, seq), so a restart or a resync starts a new pipeline. --seq-range keeps
+boundaries; frames are keyed by (run, epoch, seq), so a restart or a resync starts a new pipeline. Records of
+several runs or epochs, or records with and without the run fields, of one coarse_freq list are counted as
+separate pipelines, whose counts add; the report lists them under separated_pipelines. --seq-range keeps
 the frames whose seq lies in [FIRST, LAST]: one part of a run, such as the frames between two restarts of a build
 whose records carry no run field. On each pipeline, a relayed channel
 whose pilot bin the pipeline does not hold is a sister channel there; its code is the code of its bins that lie in
@@ -343,7 +345,14 @@ def run(instrument: int, bundle: dict, stat_paths, record_paths, max_rule=1e-5, 
             f"{k}: {v['missing']} frames missing, first at seq {v['gaps'][0][0]}" for k, v in unrecorded.items())
     late_all = [x for c in late for x in late[c]]
     extra = dict(lag_from="t_decision") if any("t_decision" in r for r in pipes) else {}
-    return dict(**extra,channels=channels, relayed_channels=expected, no_sister_record=missing,
+    # the pipelines one name and coarse_freq list split into: several runs or epochs, or old and new records
+    split = defaultdict(list)
+    for r in pipes:
+        split[f"{r['name']} {r['coarse_freq'][0]}"].append(r["label"] if r["suffix"] else f"{r['label']} (no run)")
+    separated = {k: sorted(v) for k, v in split.items() if len(v) > 1}
+    if separated:
+        extra["separated_pipelines"] = separated
+    return dict(**extra, channels=channels, relayed_channels=expected, no_sister_record=missing,
                 edge_bin_mismatches=edges(edge), edge_bin_kept_without_bit=edges(edge_without_bit),
                 edge_bin_no_pilot_row=edges(edge_no_pilot), edge_bin_after_last_pilot_row=edges(edge_after_rows),
                 stat_tail_frames=stat_tail_frames, illegal_codes=illegal, unrecorded=unrecorded,
@@ -399,6 +408,8 @@ def main(argv=None) -> int:
     print(f"all channels: lag {r['lag_ms']}; {r['after_deadline']['n']} bits used after their frame's deadline "
           f"({r['timeout_ms']:.3f} ms after the write unless the record gives it), latest "
           f"{r['after_deadline']['max_ms']} ms; edge-bin mismatches {r['edge_bin_mismatches'] or 'none'}")
+    for k, v in r.get("separated_pipelines", {}).items():
+        print(f"{k}: counted as {len(v)} pipelines, {'; '.join(v)}")
     if a.out:
         with open(a.out, "w") as f:
             json.dump(r, f, indent=1)

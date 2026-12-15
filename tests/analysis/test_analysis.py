@@ -969,10 +969,11 @@ def test_shadow_reports_the_frames_released_off_at_a_switch(tmp_path):
     assert all(r["checks"].values()), r["checks"]
 
 
-@pytest.mark.parametrize("second", ["same", "differs", "other-run", "same-run"])
+@pytest.mark.parametrize("second", ["same", "differs", "other-run", "same-run", "old-and-new"])
 def test_shadow_refuses_rows_two_files_give_differently(tmp_path, second):
     """Two files of one pipeline share frames 300 to 399. Equal rows are one frame; different rows are refused,
-    naming both files and a restart as the likely cause. Files of two runs are two pipelines."""
+    naming both files and a restart as the likely cause. Files of two runs are two pipelines, and so are a file with
+    run fields and one without; the report names them."""
     _, stat, sister, _ = replay(tmp_path)
     n = sister["seq"].size
     t_write = T * np.arange(n)
@@ -986,21 +987,25 @@ def test_shadow_refuses_rows_two_files_give_differently(tmp_path, second):
         codes[350, 1] = msg.KEPT if codes[350, 1] != msg.KEPT else msg.DTV | msg.REJECT_BIT
     rec.save_receiver(tmp_path / "rx_b.npz", "rx", *[part(a, 300, n) for a in
                                                      (args[0], args[1], codes, *args[3:])])
-    if second in ("other-run", "same-run"):
-        for name, run in (("rx_a", 1), ("rx_b", 2 if second == "other-run" else 1)):
+    if second in ("other-run", "same-run", "old-and-new"):
+        for name, run in (("rx_a", 1), ("rx_b", 2 if second == "other-run" else 1))[second == "old-and-new":]:
             z = dict(np.load(tmp_path / f"{name}.npz"))
             np.savez(tmp_path / f"{name}.npz", **z, run=np.array(run))
     go = lambda: shadow.run(PF, PF_BUNDLE, [str(tmp_path / "stat.npz")], [str(tmp_path / "rx_*.npz")])
     if second == "differs":
         with pytest.raises(ValueError, match="rx_a.npz and .*rx_b.npz: a restart that reused sequence numbers"):
             go()
-    elif second == "other-run":  # frames are keyed by (run, epoch, seq): two runs are two pipelines
+    elif second in ("other-run", "old-and-new"):  # frames are keyed by (run, epoch, seq): two pipelines
         r = go()
         assert all(r["checks"].values()) and not r["not_run"] and r["pipelines"] == 2
         assert r["channels"]["29"]["frames"] == n + 100
+        name = f"rx {sister['coarse_freq'][0]}"
+        first = f"{name} run 1 epoch None" if second == "other-run" else f"{name} (no run)"
+        assert r["separated_pipelines"] == {name: sorted([first, f"{name} run {1 + (second == 'other-run')} epoch None"])}
     else:
         r = go()
         assert all(r["checks"].values()) and not r["not_run"] and r["channels"]["29"]["frames"] == n
+        assert "separated_pipelines" not in r
 
 
 B2829 = syn.bundle({28: 2838, 29: 2869}, control=3115)

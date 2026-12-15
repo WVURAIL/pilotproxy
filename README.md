@@ -34,7 +34,7 @@ access and data boundaries are recorded in [CHIME_DERIVED.md](CHIME_DERIVED.md).
 
 ## Installation and checks
 
-Use a virtual environment with Python 3.10 or newer, then run from the checkout:
+Use a virtual environment with Python 3.12 or newer, then run from the checkout:
 
 ```sh
 python -m pip install -e ".[test]"

@@ -619,7 +619,9 @@ def check_archive_result(channel: int, result: Mapping[str, Any]) -> None:
     """Refuse an archive result (budget.json) that is not a strict, self-consistent record.
 
     within_budget is a JSON boolean, kappa a kept fraction in [0, 1], and cost_years null exactly when kappa is
-    0, otherwise finite and positive; within_budget holds exactly when the cost is at most BUDGET_YEARS.
+    0, otherwise finite and positive; within_budget holds exactly when the cost is at most BUDGET_YEARS. The cost
+    (1 + g)^2 / kappa is at least 1 (g >= 0, kappa <= 1), so a zero cost is refused: even a word that keeps every
+    frame costs (1 + g)^2.
     """
     where = f"budget.json channel {channel}"
     flag, cost, kappa = result.get("within_budget"), result.get("cost_years"), result.get("kappa")

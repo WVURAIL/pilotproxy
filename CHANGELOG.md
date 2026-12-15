@@ -5,6 +5,8 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- Python 3.12 is the minimum (was 3.10), the same floor as Kotekan. CI tests 3.12, 3.13 and 3.14.
+
 - `bind-fixed-words --qualify` also checks the report's epoch and receiver channels: `report_chime_fixed_words.py`
   writes the `--epoch` it is given into `report.json`, and bind refuses a report of another epoch, a report
   without one (older reports, with the command to write it), and a channel whose `freq_id` is not the bundle's

@@ -5,6 +5,13 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- `fixed_word.certify_word` refines the reference shelf as well as the inner maximum: every 0.002 widened sigmas
+  within one sigma of each of its best grid candidates, down towards zero, the resolution of the dissertation's
+  continuous check (Appendix C). Any reference shelf gives a valid bound and the grid's own candidates are still
+  evaluated, so the certificate only tightens; with the grid's reference shelves alone it refused grid words by a
+  few parts in a million. The stored words and tables are unchanged. The test of the successor now asks that it
+  fail the grid bound, because the grid picks the word.
+
 - Python 3.12 is the minimum (was 3.10), the same floor as Kotekan. CI tests 3.12, 3.13 and 3.14.
 
 - `bind-fixed-words --qualify` also checks the report's epoch and receiver channels: `report_chime_fixed_words.py`

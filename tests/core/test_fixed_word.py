@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+import pilot_proxy.fixed_word as fixed_word_module
 from pilot_proxy import channel_table
 from pilot_proxy.fine_decision import fine_keep_v3
 from pilot_proxy.fixed_word import (
@@ -657,37 +658,59 @@ def _row_geometry(table, row):
 
 
 @pytest.mark.parametrize("name", ["words.json", "words_worst_case.json"])
-def test_every_stored_word_is_certified_over_every_shelf_and_its_successor_is_not(name):
+def test_every_stored_word_is_certified_over_every_shelf_and_its_successor_fails_the_grid_bound(name):
     # PP-22: the sampled bound can understate the continuous one; the certificate refines each stationary point,
-    # counts a frame below the threshold shelf as kept, and must still hold at every stored word
+    # counts a frame below the threshold shelf as kept, and must still hold at every stored word. The grid picks
+    # the word, so its successor fails the grid bound (the refined certificate may accept it)
     table = json.loads((PROJECT_INPUTS / name).read_text())
     for c, row in table["channels"].items():
         given = _row_geometry(table, row)
-        tests = [certify_word(row["word_q16"], row["steady_tolerated_shelf"], **given)]
+        shelves = [(row["steady_tolerated_shelf"], 1)]
         if row["second_tolerated_shelf"] is not None:
-            tests.append(certify_word(row["word_q16"], row["second_tolerated_shelf"], power=2, **given))
-        assert all(t["bound"] <= t["allowed"] for t in tests), c
-        assert any(t["successor_bound"] > t["allowed"] for t in tests), c
-        # the certificate is never below the sampled bound at the same word
-        assert tests[0]["bound"] >= row["kept_shelf_bound"] * (1 - 1e-12), c
+            shelves.append((row["second_tolerated_shelf"], 2))
+        assert all(certify_word(row["word_q16"], x, power=n, successor=False, **given)["bound"] <= x**n
+                   for x, n in shelves), c
+        assert any(kept_shelf_bound(row["word_q16"] + 1, x, power=n, **given)["bound"] > x**n for x, n in shelves), c
 
 
-def test_certificate_rejects_a_word_the_sampled_grid_passes():
-    # a steady-only tolerance just above the one at which channel 14's word meets the sampled bound: the grid
-    # passes it by 5e-7 and the continuous maximum exceeds it by 1.4e-6 (the review's 82071 case, constructed
-    # again at the current geometry)
+@pytest.mark.parametrize("name", ["words.json", "words_worst_case.json"])
+def test_refined_reference_shelf_never_raises_the_certificate(monkeypatch, name):
+    # any reference shelf gives a valid bound; the grid's own candidates stay among those evaluated, so refining
+    # them can only lower the bound, of the word and of its successor
+    table = json.loads((PROJECT_INPUTS / name).read_text())
+    rows = list(table["channels"].values())
+    pairs = [(row, x, n) for row in rows for x, n in ((row["steady_tolerated_shelf"], 1),
+                                                       (row["second_tolerated_shelf"], 2)) if x is not None]
+    refined = [certify_word(row["word_q16"], x, power=n, **_row_geometry(table, row)) for row, x, n in pairs]
+    monkeypatch.setattr(fixed_word_module, "REF_FINE_REACH", 0.0)
+    coarse = [certify_word(row["word_q16"], x, power=n, **_row_geometry(table, row)) for row, x, n in pairs]
+    assert all(f["bound"] <= g["bound"] and f["successor_bound"] <= g["successor_bound"]
+               for f, g in zip(refined, coarse))
+    # and it does tighten, on most of them
+    assert sum(f["bound"] < g["bound"] for f, g in zip(refined, coarse)) > len(pairs) // 2
+
+
+def test_certificate_holds_over_a_dense_shelf_grid():
+    # at the certificate's reference shelf the leakage on a grid 100 times finer than the word search's stays
+    # within the certified bound: the continuous maximum, not the sampled one, is certified
     table = json.loads((PROJECT_INPUTS / "words.json").read_text())
     row = table["channels"]["14"]
-    given, tolerated = _row_geometry(table, row), 1.893449776500219e-05
-    sampled = kept_shelf_bound(row["word_q16"], tolerated, **given)["bound"]
-    assert sampled <= tolerated
-    assert certify_word(row["word_q16"], tolerated, **given)["bound"] > tolerated
+    given = _row_geometry(table, row)
+    tolerated = row["steady_tolerated_shelf"]
+    cert = certify_word(row["word_q16"], tolerated, successor=False, **given)
+    ref = cert["reference_shelf"]
+    geometry = {k: given[k] for k in ("pilot_passband", "noise_gain_ratio", "shelf_scale", "inputs")}
+    shelves = np.linspace(ref, 1.2 * tolerated, 2_000_001)
+    keep = keep_probability(shelves, eta_over_null=row["word_q16"] / (row["null_level"] * 65536), **geometry)
+    dense = ref + row["budget_years"] * float(np.max((shelves - ref) * keep))
+    assert dense <= cert["bound"] <= tolerated
 
 
-
-def test_fixed_words_refuses_a_word_the_certificate_rejects():
-    # the constructed tolerance above as a steady-only channel: the grid proposes word 82685, the certificate
-    # rejects it, and fixed_words raises rather than search for another word
+def test_fixed_words_refuses_a_word_the_certificate_rejects(monkeypatch):
+    # a steady-only tolerance just above the one at which channel 14's word meets the sampled bound: the grid passes
+    # it by 5e-7, and the certificate on the grid's reference shelves alone (no refinement) rejects it by 1.3e-6, so
+    # fixed_words raises rather than search for another word
+    monkeypatch.setattr(fixed_word_module, "REF_FINE_REACH", 0.0)
     table = json.loads((PROJECT_INPUTS / "words.json").read_text())
     row = table["channels"]["14"]
     scale = channel_table.power_scale(channel_table.load_table(), 14)

@@ -117,6 +117,10 @@ SMALL_BIAS = 0.01
 # shelf grid of the bound, in widened sigmas of the ratio at x_tol: step, reach above and below x_tol, and the
 # stride of the candidate reference shelves
 GRID_SIGMA = 0.01
+# the certificate refines the reference shelf every REF_FINE_SIGMA widened sigmas within REF_FINE_REACH of each of
+# its best grid candidates (the resolution of the dissertation's continuous check, Appendix C)
+REF_FINE_SIGMA = 0.002
+REF_FINE_REACH = 1.0
 REACH_SIGMA = 40.0
 BELOW_SIGMA = 80.0
 REF_STRIDE = 5
@@ -317,14 +321,20 @@ def certify_word(word: int, tolerated: float, *, null_level: float, budget_years
                  candidates: int = 3, successor: bool = True) -> dict[str, float | None]:
     """Return a bound on the kept moment of `word`, and of its successor, that holds over every shelf.
 
-    kept_shelf_bound samples the inner maximum on its grid, which can understate it between samples. Here, at
-    each of the `candidates` reference shelves of the grid with the lowest sampled bound, the inner maximum of
-    (s^n - x_ref^n) P_keep(s; u) over s >= x_ref is found over the continuum. P_keep is set to one below the
-    threshold shelf s_t (argument of Phi above 0), where the model can understate the keep rate, so a reference
-    below s_t is covered too: there the supremum is s_t^n - x_ref^n. Above s_t each stationary point is the
-    bracketed root of the derivative between two grid shelves at which it changes sign, and an allowance of the
-    root tolerance times the largest |derivative| on the grid is added. Every reference shelf is valid, so the
-    least of these bounds bounds the kept mean (n = 1) or mean square (n = 2) from above.
+    kept_shelf_bound samples the inner maximum on its grid, which can understate it between samples, and tries
+    reference shelves only every REF_STRIDE grid points. For every x_ref > 0 the kept mean (square) is at most
+    x_ref^n + B L_n(x_ref; u): frames below x_ref add at most x_ref^n, and those above add at most their leakage.
+    Any x_ref therefore gives a valid bound, and the least over any set of reference shelves is one too; choosing
+    them more finely only tightens it. Here the reference shelf is refined every REF_FINE_SIGMA widened sigmas
+    within REF_FINE_REACH of each of the `candidates` grid references with the lowest sampled bound, down towards
+    zero, and the `candidates` refined shelves with the lowest sampled bound are kept. At each of them the inner
+    maximum of (s^n - x_ref^n) P_keep(s; u) over s >= x_ref is found over the continuum. P_keep is set to one
+    below the threshold shelf s_t (argument of Phi above 0), where the model can understate the keep rate, so a
+    reference below s_t is covered too: there the supremum is s_t^n - x_ref^n. Above s_t each stationary point is
+    the bracketed root of the derivative between two grid shelves at which it changes sign, and an allowance of
+    the root tolerance times the largest |derivative| on the grid is added. The least of these bounds bounds the
+    kept mean (n = 1) or mean square (n = 2) from above, and is never above the same certificate on the grid's
+    reference shelves alone.
 
     Returns bound and successor_bound (each x_ref^n + B max; successor_bound None unless `successor`),
     allowed = tolerated^n, and the reference shelf. A word is certified when bound <= allowed.
@@ -344,6 +354,7 @@ def certify_word(word: int, tolerated: float, *, null_level: float, budget_years
     lo = max(step, tolerated - BELOW_SIGMA * one)
     shelves = np.arange(lo, tolerated + REACH_SIGMA * one, step)
     refs = np.flatnonzero(shelves <= tolerated)[::REF_STRIDE]
+    fine_step = REF_FINE_SIGMA * one
     xtol = 1e-9 * step
 
     def bound_of(u: int) -> tuple[float, float]:
@@ -365,10 +376,20 @@ def certify_word(word: int, tolerated: float, *, null_level: float, budget_years
 
         p_grid = keep(shelves)[0]
         powers = shelves**power
-        sampled = [(powers[i] + budget_years * float(np.max((powers[i:] - powers[i]) * p_grid[i:])), i) for i in refs]
+
+        def sampled(ref: float) -> float:
+            above = shelves >= ref
+            return ref**power + budget_years * float(np.max((powers[above] - ref**power) * p_grid[above]))
+
+        coarse = sorted((sampled(float(shelves[i])), float(shelves[i])) for i in refs)[:candidates]
+        fine = {ref for _, ref in coarse}
+        for _, ref in coarse:
+            lo_ref = max(fine_step, ref - REF_FINE_REACH * one)
+            fine.update(float(x) for x in np.arange(lo_ref, min(ref + REF_FINE_REACH * one, tolerated), fine_step))
         best = (np.inf, None)
-        for _, i in sorted(sampled)[:candidates]:
-            ref = float(shelves[i])
+        # the grid's own candidates are evaluated too, so refining never raises the bound
+        exact = {ref for _, ref in coarse} | {ref for _, ref in sorted((sampled(r), r) for r in fine)[:candidates]}
+        for ref in sorted(exact):
             peak = threshold**power - ref**power if ref < threshold else 0.0
             start = max(ref, threshold)
             s = np.concatenate([[start], shelves[shelves > start]])

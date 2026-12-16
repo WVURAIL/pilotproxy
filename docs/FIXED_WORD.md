@@ -244,8 +244,8 @@ words. The largest factor by which `f_c` can grow with a channel still within bu
 16, 3.78 on 21, 3.25 on 23, 2.90 on 25 and 3.55 on 29. On night frames alone, with paired frames and on the
 last 12 months the same six stay within budget; channel 14 does so on the last 12 months at 4.89 years. A rising
 DTV level lowers `kappa`, so drift costs exposure, not bias. The same rule gives the control, channel 37, the
-word 77024 (`eta` 1.175). Kotekan's CHIME bundle `chime-fixed-word-5a180a8b` binds channels 14, 21, 23, 25 and 29
-and the control at the words of 0017dd7, not at these.
+word 77024 (`eta` 1.175). Kotekan's CHIME bundle `chime-fixed-word-e54db645` (kotekan#1995) binds the six
+channels and the control at these words, detect-only.
 
 ## Open items
 

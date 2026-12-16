@@ -5,6 +5,18 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- The second test holds the distance error at the acceptance criterion `zeta` of the power limits on every
+  channel. The noise test allows `sqrt(1 + zeta^2) - 1` of growth, and the remainder test bounds
+  `(1 + g)^2 + b_s^2` by `1 + zeta^2`, with `b_s` from the channel's bias at the limit as before. `second_test.json`
+  (schema `pilotproxy-second-test-v5`) carries `criterion` on every channel and `bias_at_limit` on remainder
+  channels only; `second_test_shelf` takes `criterion`, and `fixed_word.allowance` gives `A(zeta)` in the
+  rationalised form on every channel (`SMALL_BIAS` is gone). The word table is `pilotproxy-fixed-word-v10`.
+  The steady test and the mean bound set every word. Channel 16 is within budget, and channel 29's word is looser.
+
+- The packaged channel table (`tolerance_table.json`) and the inputs in `projects/chime_atsc/fixed_word` are those
+  of the dissertation on RFIsher 3.0.0, and both word tables are rebuilt from them. Every word of channels 14 to 36,
+  measured and worst case, equals the dissertation's.
+
 - `fixed_word.certify_word` refines the reference shelf as well as the inner maximum: every 0.002 widened sigmas
   within one sigma of each of its best grid candidates, down towards zero, the resolution of the dissertation's
   continuous check (Appendix C). Any reference shelf gives a valid bound and the grid's own candidates are still

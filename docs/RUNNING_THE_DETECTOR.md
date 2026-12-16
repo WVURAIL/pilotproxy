@@ -72,7 +72,7 @@ Whether a channel is useful at its word, how many frames it keeps and at what ob
 
 ## Step 3: Export and bind
 
-Export a bundle with only the channels to mask and the control. On CHIME these are the five channels within the 5-year budget, 14, 21, 23, 25 and 29, and the control 37 ([FIXED_WORD.md](FIXED_WORD.md)):
+Export a bundle with only the channels to mask and the control. Six channels are within the 5-year budget on CHIME: 14, 16, 21, 23, 25 and 29 ([FIXED_WORD.md](FIXED_WORD.md)). This example exports the five that Kotekan's CHIME bundle holds, 14, 21, 23, 25 and 29, and the control 37:
 
 ```bash
 pilot-proxy export-runtime-weight-bundle \

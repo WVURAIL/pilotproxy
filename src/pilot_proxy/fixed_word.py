@@ -63,14 +63,16 @@ on the measured width over the model, 1.145, rounded up (the proposal's noise_wi
 level COUPLING_LEVEL = Phi(3), one-sided 3 sigma.
 
 The steady tolerance above is the bias test alone. A second test bounds the part of the kept power that
-wanders in phase and so enters as noise. With b the bias at the limit in statistical errors (the smallest magnitude over the quadrature orders of the
-finite fit, at full precision),
-the error may grow by A = sqrt(1 + b^2) - 1. The growth g of the error with the wandering power f_n p added to
-the thermal noise, p = power_scale x^2, is solved on the direct forecast by bisection (the dissertation's
-scripts/second_test_direct.py), and G is the growth per unit power at which the closed forms
+wanders in phase and so enters as noise. It holds the distance error at the acceptance criterion zeta of the
+power limits (|b_d|/sigma_d <= zeta, zeta = 1): a bias of zeta errors raises the root-mean-square error by
+sqrt(1 + zeta^2), so the error may grow by A = sqrt(1 + zeta^2) - 1. The steady part of a remainder channel keeps
+its own bias b_s = b f_s p / limit, with b the bias at the limit in statistical errors (the smallest magnitude
+over the quadrature orders of the finite fit, at full precision). The growth g of the error with the wandering
+power f_n p added to the thermal noise, p = power_scale x^2, is solved on the direct forecast by bisection (the
+dissertation's scripts/second_test_direct.py), and G is the growth per unit power at which the closed forms
 
     noise test (passes the phase call):   x_n = sqrt(A / (G f_n power_scale))
-    remainder (fails the phase call):     (1 + G f_n p)^2 + (b f_s p / limit)^2 = 1 + b^2,
+    remainder (fails the phase call):     (1 + G f_n p)^2 + (b f_s p / limit)^2 = 1 + zeta^2,
 
 return that direct solution, so the second shelf here is the direct one. The steady shelf x_s bounds the mean, and the second-test shelf x_2
 the mean square, of the kept shelf; `binding_test` names the smaller shelf and `set_by` the bound that
@@ -111,9 +113,6 @@ WORST_SCALLOP = (math.sin(math.pi / 4) / (math.pi / 4)) ** 2
 # policy values, see the module docstring
 BUDGET_YEARS = 5.0
 WIDTH_FACTOR = 1.15
-# below this bias at the limit the second-test shelf takes the rationalised roots, which do not cancel; above it the
-# direct forms, whose rounding error is then under 1e-11 relative and which set the stored words
-SMALL_BIAS = 0.01
 # shelf grid of the bound, in widened sigmas of the ratio at x_tol: step, reach above and below x_tol, and the
 # stride of the candidate reference shelves
 GRID_SIGMA = 0.01
@@ -135,8 +134,8 @@ COUPLING_LEVEL = NormalDist().cdf(3.0)
 # plausible ranges of the instrument inputs; a value outside is a units or file slip
 PASSBAND_MAX = 1.05
 NULL_RANGE = (0.9, 1.1)
-SCHEMA = "pilotproxy-fixed-word-v9"
-INPUT_SCHEMAS = {"coupling.json": "pilotproxy-coupling-v3", "second_test.json": "pilotproxy-second-test-v4",
+SCHEMA = "pilotproxy-fixed-word-v10"
+INPUT_SCHEMAS = {"coupling.json": "pilotproxy-coupling-v3", "second_test.json": "pilotproxy-second-test-v5",
                  "power_limits.json": "pilotproxy-power-limits-v1", "pilot_passband.json": "pilotproxy-pilot-passband-v1",
                  "null_level.json": "pilotproxy-null-level-v1", "noise_gain_ratio.json": "pilotproxy-noise-gain-ratio-v1",
                  "receiver.json": "pilotproxy-receiver-v1", "budget.json": "pilotproxy-budget-v1"}
@@ -194,28 +193,39 @@ def tolerated_shelf(*, power_limit: float, power_scale: float, coupling: float) 
     return math.sqrt(power_limit / (coupling * power_scale))
 
 
-def second_test_shelf(*, test: str, power_scale: float, power_limit: float, bias_at_limit: float,
-                      growth_per_power: float, noise_fraction: float, steady_fraction: float | None = None) -> float:
-    """Return the shelf that the noise test or the remainder test tolerates, in the units of `tolerated_shelf`."""
-    _positive(power_scale=power_scale, power_limit=power_limit, bias_at_limit=bias_at_limit,
+def allowance(criterion: float) -> float:
+    """Return A = sqrt(1 + zeta^2) - 1, the growth of the error that a bias of zeta errors gives in quadrature, in
+    the rationalised form, which does not cancel at a small zeta."""
+    _positive(criterion=criterion)
+    z2 = criterion**2
+    return z2 / (math.sqrt(1.0 + z2) + 1.0)
+
+
+def second_test_shelf(*, test: str, power_scale: float, power_limit: float, criterion: float,
+                      growth_per_power: float, noise_fraction: float, bias_at_limit: float | None = None,
+                      steady_fraction: float | None = None) -> float:
+    """Return the shelf that the noise test or the remainder test tolerates, in the units of `tolerated_shelf`.
+
+    Noise test: g <= A(zeta). Remainder test: (1 + g)^2 + (b f_s p / limit)^2 <= 1 + zeta^2, which needs the bias
+    at the limit b and the steady fraction f_s; the noise test takes neither."""
+    _positive(power_scale=power_scale, power_limit=power_limit, criterion=criterion,
               growth_per_power=growth_per_power, noise_fraction=noise_fraction)
     if noise_fraction > 1:
         raise ValueError("the noise fraction is at most 1")
-    small = bias_at_limit < SMALL_BIAS
-    b2 = bias_at_limit**2
-    # sqrt(1 + b^2) - 1; at a small b the direct form cancels to zero
-    allowance = b2 / (math.sqrt(1.0 + b2) + 1.0) if small else math.sqrt(1.0 + b2) - 1.0
     growth = growth_per_power * noise_fraction
     if test == "noise":
-        return math.sqrt(allowance / (growth * power_scale))
+        return math.sqrt(allowance(criterion) / (growth * power_scale))
     if test != "remainder":
         raise ValueError(f"test must be noise or remainder, not {test!r}")
     if steady_fraction is None or not math.isfinite(steady_fraction) or steady_fraction < 0 or steady_fraction > 1:
         raise ValueError("the remainder test needs a steady fraction in [0, 1]")
-    # (1 + growth p)^2 + (b steady p / limit)^2 = 1 + b^2 in the power p = power_scale x^2
+    if bias_at_limit is None or not math.isfinite(bias_at_limit) or bias_at_limit < 0:
+        raise ValueError("the remainder test needs a finite nonnegative bias at the limit")
+    # (1 + growth p)^2 + (b steady p / limit)^2 = 1 + zeta^2 in the power p = power_scale x^2:
+    # k p^2 + 2 growth p - zeta^2 = 0, whose positive root in the rationalised form does not cancel
+    z2 = criterion**2
     k = growth**2 + (bias_at_limit * steady_fraction / power_limit) ** 2
-    root = math.sqrt(growth**2 + k * b2)
-    power = b2 / (growth + root) if small else (-growth + root) / k
+    power = z2 / (growth + math.sqrt(growth**2 + k * z2))
     return math.sqrt(power / power_scale)
 
 
@@ -465,8 +475,9 @@ def loosest_word(steady: float, *, second: float | None = None, null_level: floa
     return lo
 
 
-SECOND_TEST_FIELDS = {"noise": {"test", "bias_at_limit", "growth_per_power", "noise_fraction"},
-                      "remainder": {"test", "bias_at_limit", "growth_per_power", "noise_fraction", "steady_fraction"}}
+SECOND_TEST_FIELDS = {"noise": {"test", "criterion", "growth_per_power", "noise_fraction"},
+                      "remainder": {"test", "criterion", "bias_at_limit", "growth_per_power", "noise_fraction",
+                                    "steady_fraction"}}
 
 
 def _second_test(given: Mapping[str, Any] | None, channel: int) -> dict[str, Any]:
@@ -506,7 +517,9 @@ def fixed_word(*, power_limit: float, power_scale: float, coupling: float, pilot
     if not isinstance(width_factor, (int, float)) or not math.isfinite(width_factor) or width_factor < 1:
         raise ValueError("width_factor must be finite and at least 1")
     test = None if second_test is None else _second_test(second_test, -1)
-    if test is not None and not 0 < test["bias_at_limit"] <= 1:
+    if test is not None and not 0 < test["criterion"] <= 1:
+        raise ValueError(f"criterion {test['criterion']} is outside (0, 1]: the bias is held at most at one error")
+    if test is not None and test["test"] == "remainder" and not 0 < test["bias_at_limit"] <= 1:
         raise ValueError(f"bias_at_limit {test['bias_at_limit']} is outside (0, 1]: b is at most one error")
     limit_shelf = tolerated_shelf(power_limit=power_limit, power_scale=power_scale, coupling=1.0)
     steady = tolerated_shelf(power_limit=power_limit, power_scale=power_scale, coupling=coupling)

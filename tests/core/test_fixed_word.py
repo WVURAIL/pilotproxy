@@ -23,6 +23,7 @@ from pilot_proxy.fixed_word import (
     certify_word,
     COUPLING_LEVEL,
     SURVEY_PHASES,
+    allowance,
     coupling_rule,
     fixed_word,
     fixed_words,
@@ -48,8 +49,8 @@ SHELF_SCALE = 10 ** 1.13 * 3051.7578125 / 6.0e6
 LIMIT_32 = 4.124e-10
 R_32 = 0.594
 SCALE_32 = channel_table.power_scale(channel_table.load_table(), 32)
-# a noise test that does not bind on channel 32: b = 0.797 (Table A.6), growth small
-LOOSE = dict(test="noise", bias_at_limit=0.797, growth_per_power=1.0e6, noise_fraction=0.001)
+# a noise test that does not bind on channel 32: the criterion of record zeta = 1, growth small
+LOOSE = dict(test="noise", criterion=1.0, growth_per_power=1.0e6, noise_fraction=0.001)
 
 
 def _word(**changes):
@@ -107,7 +108,7 @@ def test_word_falls_as_coupling_rises():
 def test_noise_test_binds_when_it_tolerates_less():
     steady = _word()
     assert steady["binding_test"] == "steady" and steady["second_test"] == "noise"
-    tight = dict(LOOSE, growth_per_power=1.0e10)
+    tight = dict(LOOSE, growth_per_power=2.0e10)
     capped = _word(second_test=tight)
     assert capped["binding_test"] == "noise" and capped["word_q16"] < steady["word_q16"]
     assert capped["steady_tolerated_shelf"] == pytest.approx(steady["tolerated_shelf"])
@@ -115,28 +116,32 @@ def test_noise_test_binds_when_it_tolerates_less():
 
 
 def test_noise_shelf_meets_its_allowance_exactly():
-    x = second_test_shelf(power_scale=SCALE_32, power_limit=LIMIT_32, **dict(LOOSE, growth_per_power=1.0e10))
-    growth = 1.0e10 * LOOSE["noise_fraction"] * SCALE_32 * x**2
-    assert growth == pytest.approx(math.sqrt(1 + 0.797**2) - 1)
+    x = second_test_shelf(power_scale=SCALE_32, power_limit=LIMIT_32, **dict(LOOSE, growth_per_power=2.0e10))
+    growth = 2.0e10 * LOOSE["noise_fraction"] * SCALE_32 * x**2
+    assert growth == pytest.approx(math.sqrt(2) - 1)
+    # the allowance is that of the criterion, the same on every channel
+    assert allowance(0.5) == pytest.approx(math.sqrt(1.25) - 1)
 
 
 def test_remainder_shelf_meets_its_loss_exactly():
-    given = dict(test="remainder", bias_at_limit=0.639, growth_per_power=3.0e9, noise_fraction=0.002,
+    given = dict(test="remainder", criterion=1.0, bias_at_limit=0.639, growth_per_power=3.0e9, noise_fraction=0.002,
                  steady_fraction=0.003)
     x = second_test_shelf(power_scale=SCALE_32, power_limit=LIMIT_32, **given)
     power = SCALE_32 * x**2
     growth = 3.0e9 * 0.002 * power
     steady_bias = 0.639 * 0.003 * power / LIMIT_32
-    assert (1 + growth) ** 2 + steady_bias**2 == pytest.approx(1 + 0.639**2)
+    assert (1 + growth) ** 2 + steady_bias**2 == pytest.approx(1 + 1.0**2)
     # with no steady part the remainder reduces to the noise test
     alone = second_test_shelf(power_scale=SCALE_32, power_limit=LIMIT_32, **dict(given, steady_fraction=0.0))
     noise = second_test_shelf(power_scale=SCALE_32, power_limit=LIMIT_32,
-                              **{k: v for k, v in given.items() if k != "steady_fraction"} | dict(test="noise"))
+                              **{k: v for k, v in given.items() if k not in ("steady_fraction", "bias_at_limit")}
+                              | dict(test="noise"))
     assert alone == pytest.approx(noise)
 
 
 @pytest.mark.parametrize("change", [dict(test="other"), dict(noise_fraction=2.0), dict(growth_per_power=0.0),
-                                    dict(test="remainder")])
+                                    dict(test="remainder"), dict(test="remainder", steady_fraction=0.5),
+                                    dict(criterion=0.0)])
 def test_invalid_second_tests_are_refused(change):
     with pytest.raises(ValueError):
         second_test_shelf(power_scale=SCALE_32, power_limit=LIMIT_32, **dict(LOOSE, **change))
@@ -245,8 +250,8 @@ def test_noise_widening_lowers_the_word():
     assert word["word_q16"] < _word(width_factor=1.0)["word_q16"]
 
 
-@pytest.mark.parametrize("worst_case, words", [(False, {14: 82685, 16: 69898, 21: 77272, 23: 76063, 25: 75457, 29: 72479, 32: 64165}),
-                                               (True, {14: 66684, 16: 66446, 32: 64165})])
+@pytest.mark.parametrize("worst_case, words", [(False, {14: 83422, 16: 82837, 21: 77581, 23: 76140, 25: 75524, 29: 76029, 32: 64560}),
+                                               (True, {14: 66783, 16: 66543, 32: 64560})])
 def test_regression_pins_of_the_project_words(worst_case, words):
     # a regression pin, not an independent check: the proposal's scripts/analytic_words.py copies this code.
     # Its data/assembly/analytic/words.json ("measured", "worst_case") holds the same words.
@@ -315,7 +320,7 @@ def _c(n):
 @pytest.mark.parametrize("name, edit, message", [
     ("coupling.json", _json_edit(lambda g: _c(32)(g).update(coupling=0.0108)), "the rule gives"),
     ("coupling.json", _json_edit(lambda g: g.update(schema="pilotproxy-coupling-v1")), "is not a pilotproxy-coupling-v3"),
-    ("second_test.json", _json_edit(lambda g: g.update(schema="other")), "is not a pilotproxy-second-test-v4"),
+    ("second_test.json", _json_edit(lambda g: g.update(schema="other")), "is not a pilotproxy-second-test-v5"),
     ("coupling.json", _json_edit(lambda g: _c(14)(g).update({"class": "fail"})), "the rule calls"),
     ("coupling.json", _json_edit(lambda g: _c(32)(g).update(survey_phases=300)), "not the policy values"),
     ("coupling.json", _json_edit(lambda g: _c(14)(g).update(coupling_level=0.99)), "not the policy values"),
@@ -323,13 +328,15 @@ def _c(n):
     ("second_test.json", _json_edit(lambda g: _c(14)(g).update(test="remainder", steady_fraction=0.5)),
      "pass and takes the noise test"),
     ("second_test.json", _json_edit(lambda g: _c(15)(g).update(test="noise")), "fail and takes the remainder test"),
-    ("second_test.json", _json_edit(lambda g: _c(32)(g).update(bias_at_limit=50)), "outside \\(0, 1\\]"),
+    ("second_test.json", _json_edit(lambda g: _c(32)(g).update(criterion=50)), "outside \\(0, 1\\]"),
+    ("second_test.json", _json_edit(lambda g: _c(15)(g).update(bias_at_limit=50)), "outside \\(0, 1\\]"),
+    ("second_test.json", _json_edit(lambda g: _c(32)(g).pop("criterion")), r"has no \['criterion'\]"),
     ("pilot_passband.json", _json_edit(lambda g: g["channels"].update({"32": 3.0})), "not a passband factor"),
     ("null_level.json", _json_edit(lambda g: g["channels"].update({"32": 1.3})), "null_level is not mu_0 times"),
     ("noise_gain_ratio.json", _json_edit(lambda g: g["channels"].update({"32": 1.01})), "null_level is not mu_0 times"),
     ("noise_gain_ratio.json", _json_edit(lambda g: g["channels"].pop("32")), "no noise_gain_ratio"),
-    ("second_test.json", _json_edit(lambda g: g.update(schema="pilotproxy-second-test-v3")),
-     "is not a pilotproxy-second-test-v4"),
+    ("second_test.json", _json_edit(lambda g: g.update(schema="pilotproxy-second-test-v4")),
+     "is not a pilotproxy-second-test-v5"),
     ("coupling.json", lambda text: text.replace('"32": {', '"032": {"coupling": 0.001}, "32": {', 1),
      "plain channel number"),
     ("coupling.json", lambda text: text.replace('"32": {', '"32": {"coupling": 0.001}, "32": {', 1), "duplicate keys"),
@@ -388,7 +395,7 @@ def _square(word, tolerated, budget=BUDGET_YEARS):
 
 
 def test_noise_test_word_bounds_the_mean_square_and_the_next_word_fails():
-    word = _word(second_test=dict(LOOSE, growth_per_power=1.0e10))
+    word = _word(second_test=dict(LOOSE, growth_per_power=2.0e10))
     steady, second = word["steady_tolerated_shelf"], word["second_tolerated_shelf"]
     assert word["binding_test"] == "noise" and second < steady
     u = word["word_q16"]
@@ -412,11 +419,12 @@ def test_kept_shelf_bound_refuses_other_powers():
         kept_shelf_bound(78000, 2.67e-5, null_level=1.0, power=3, **GEOMETRY)
 
 
-def test_mean_square_sets_the_failing_remainder_channels():
-    # dissertation proposal: on 24, 30 and 35 the mean-square bound of the remainder test stops the next word
+def test_the_steady_test_binds_and_the_mean_bound_sets_every_project_word():
+    # with the second test at the criterion zeta = 1 the steady shelf is the smaller on every channel, the remainder
+    # channels 24, 30 and 35 included, and the mean bound stops the next word
     table = words_from_inputs(PROJECT_INPUTS, inputs=INPUTS)["channels"]
-    assert {c: (table[c]["word_q16"], table[c]["set_by"]) for c in (24, 30, 35)} == {
-        24: (65017, "mean square"), 30: (65709, "mean square"), 35: (64014, "mean square")}
+    assert all(r["binding_test"] == "steady" and r["set_by"] == "mean" for r in table.values())
+    assert {c: table[c]["word_q16"] for c in (24, 30, 35)} == {24: 65250, 30: 65755, 35: 64410}
 
 
 def test_phase_call_threshold():
@@ -444,9 +452,9 @@ def _records(tmp_path, **edits):
                                                                          noise_gain_reference=1.0))]),
         "model_thresholds.json": dict(channels=[dict(channel=32, power_limit=4.1e-10)]),
         "analytic/inputs/second_test_direct.json": dict(channels=[dict(
-            channel=32, test="noise", bias_at_limit=0.797, noise_fraction=1 / 365, steady_fraction=None,
+            channel=32, test="noise", criterion=1.0, bias_at_limit=None, noise_fraction=1 / 365, steady_fraction=None,
             growth_per_power=1e9)]),
-        "analytic/inputs/second_test.json": dict(channels={"32": dict(test="noise", bias_at_limit=0.797)}),
+        "analytic/inputs/second_test.json": dict(channels={"32": dict(test="noise", criterion=1.0)}),
         "analytic/archive.json": dict(budget_years=5.0, channels=[]),
         "analytic/inputs/power_limits.json": {"32": 4.1e-10},
         "analytic/inputs/bin_null_model.json": dict(channels={"32": dict(delta_min=-0.004)}),
@@ -531,8 +539,8 @@ def test_a_channel_table_with_a_repeated_channel_is_refused_in_either_order(orde
 
 def test_builder_refuses_a_direct_solve_at_other_inputs(tmp_path):
     builder = _builder()
-    edit = {"analytic/inputs/second_test_direct.json": lambda v: v["channels"][0].update(bias_at_limit=0.8)}
-    with pytest.raises(ValueError, match="second_test_direct.json is for noise with b = 0.8"):
+    edit = {"analytic/inputs/second_test_direct.json": lambda v: v["channels"][0].update(criterion=0.5)}
+    with pytest.raises(ValueError, match="second_test_direct.json is for noise with zeta = 0.5"):
         builder.build(_records(tmp_path / "a", **edit), TEMPLATE, (32,))
     edit = {"analytic/inputs/second_test_direct.json": lambda v: v["channels"][0].update(noise_fraction=1 / 300)}
     with pytest.raises(ValueError, match="not at the fractions of the coupling rule"):
@@ -602,36 +610,37 @@ def test_simulated_frames_at_the_tolerated_shelf_are_kept_less_than_the_bound_al
     assert kept["noise"] / frames > 0.5
 
 
-def _decimal_shelf(test, *, power_scale, power_limit, bias_at_limit, growth_per_power, noise_fraction,
-                   steady_fraction=None):
+def _decimal_shelf(test, *, power_scale, power_limit, criterion, growth_per_power, noise_fraction,
+                   bias_at_limit=None, steady_fraction=None):
     """second_test_shelf at 60 digits, in the direct forms."""
     from decimal import Decimal, localcontext
     with localcontext() as ctx:
         ctx.prec = 60
-        b, g = Decimal(bias_at_limit), Decimal(growth_per_power) * Decimal(noise_fraction)
+        z, g = Decimal(criterion), Decimal(growth_per_power) * Decimal(noise_fraction)
         if test == "noise":
-            return float(((((1 + b * b).sqrt() - 1) / (g * Decimal(power_scale)))).sqrt())
-        k = g * g + (b * Decimal(steady_fraction) / Decimal(power_limit)) ** 2
-        return float((((-g + (g * g + k * b * b).sqrt()) / k) / Decimal(power_scale)).sqrt())
+            return float(((((1 + z * z).sqrt() - 1) / (g * Decimal(power_scale)))).sqrt())
+        k = g * g + (Decimal(bias_at_limit) * Decimal(steady_fraction) / Decimal(power_limit)) ** 2
+        return float((((-g + (g * g + k * z * z).sqrt()) / k) / Decimal(power_scale)).sqrt())
 
 
-@pytest.mark.parametrize("bias", [1e-8, 1e-5, 0.009, 0.011, 0.036, 0.797])
+@pytest.mark.parametrize("criterion", [1e-8, 1e-5, 0.009, 0.011, 0.5, 1.0])
 @pytest.mark.parametrize("test", ["noise", "remainder"])
-def test_second_test_shelf_has_no_cancellation_at_a_small_bias(test, bias):
-    # PP-46: at b = 1e-8 the direct form sqrt(1 + b^2) - 1 rounded to zero, and so did the shelf
-    given = dict(power_scale=SCALE_32, power_limit=LIMIT_32, bias_at_limit=bias, growth_per_power=1.0e8,
-                 noise_fraction=1 / 365, **({"steady_fraction": 1 - 1 / 365} if test == "remainder" else {}))
+def test_second_test_shelf_has_no_cancellation_at_a_small_criterion(test, criterion):
+    # PP-46: at 1e-8 the direct form sqrt(1 + zeta^2) - 1 rounds to zero, and so would the shelf
+    given = dict(power_scale=SCALE_32, power_limit=LIMIT_32, criterion=criterion, growth_per_power=1.0e8,
+                 noise_fraction=1 / 365,
+                 **({"bias_at_limit": 0.639, "steady_fraction": 1 - 1 / 365} if test == "remainder" else {}))
     shelf = second_test_shelf(test=test, **given)
     assert shelf > 0
     assert shelf == pytest.approx(_decimal_shelf(test, **given), rel=1e-11)
 
 
 @pytest.mark.parametrize("edit, message", [
-    # the string "false" approved channel 16 at 24.7 years through bool()
-    (lambda g: _c(16)(g).update(within_budget="false"), "within_budget must be true or false"),
+    # the string "false" approved channel 18 at 12.8 years through bool()
+    (lambda g: _c(18)(g).update(within_budget="false"), "within_budget must be true or false"),
     (lambda g: _c(14)(g).update(cost_years=float("nan")), "must be finite and positive"),
     (lambda g: _c(14)(g).update(cost_years=-1.0), "must be finite and positive"),
-    (lambda g: _c(16)(g).update(within_budget=True), "does not follow"),
+    (lambda g: _c(18)(g).update(within_budget=True), "does not follow"),
     (lambda g: _c(14)(g).update(cost_years=None), "no cost_years at kappa"),
     (lambda g: _c(15)(g).update(cost_years=3.0), "at a kappa above 0"),
     (lambda g: _c(14)(g).update(kappa=1.5), "kept fraction"),

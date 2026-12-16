@@ -600,7 +600,7 @@ pilot-proxy fixed-words --inputs-dir projects/chime_atsc/fixed_word \
 \hline
 \textbf{File} & \textbf{Holds}\\ \hline
 \code{coupling.json} & The coupling \(f_c\), the fraction of the kept shelf power that reaches the map, as \code{coupling}: \(\ln(1000)/365\) for a channel that passes the phase call (called noise-like) and 1 otherwise, with the call, its capture count \(N\), the survey phases \(N_s=365\) and the level 0.999 (\code{docs/FIXED_WORD.md}).\\ \hline
-\code{second_test.json} & The second test of the channel: \code{test} (\code{noise} for a noise-like channel, \code{remainder} for a mixed or coherent one), \code{bias_at_limit}, \code{growth_per_power}, \code{noise_fraction}, and for the remainder test \code{steady_fraction}.\\ \hline
+\code{second_test.json} & The second test of the channel: \code{test} (\code{noise} for a noise-like channel, \code{remainder} for a mixed or coherent one), \code{criterion} (the acceptance criterion \(\zeta\) of the power limits), \code{growth_per_power}, \code{noise_fraction}, and for the remainder test \code{bias_at_limit} and \code{steady_fraction}.\\ \hline
 \code{power_limits.json} & The checked power limit of the channel, in mK\(^2\).\\ \hline
 \code{pilot_passband.json} & The pilot passband factor \(r_c\) of the channelizer model.\\ \hline
 \code{null_level.json} & The null level: \(\mu_0\) of the deployed weights times the model ratio of the target to the reference noise gain.\\ \hline

@@ -8,8 +8,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 WORDS = json.loads((ROOT / "projects" / "chime_atsc" / "fixed_word" / "words.json").read_text())
-BOUND = [14, 21, 23, 25, 29]
-PILOTS = {14: 844, 21: 736, 23: 706, 25: 675, 29: 614, 37: 491}
+BOUND = [14, 16, 21, 23, 25, 29]
+PILOTS = {14: 844, 16: 813, 21: 736, 23: 706, 25: 675, 29: 614, 37: 491}
 GAIN = 1.006561                    # the channel-29 cost numerator (1 + g)^2 of the review's example
 BASE = 6_000_000 * 16384
 
@@ -29,7 +29,7 @@ def _archive(path, duplicate=False):
     if duplicate:
         rows.append(record(29, WORDS["channels"]["29"]["word_q16"], 0.5, 9.0))
     path.write_text(json.dumps(dict(budget_years=5.0, channels=rows,
-                                    control=record(37, 76891, 0.95, 1.07))))
+                                    control=record(37, 77024, 0.95, 1.07))))
     return path
 
 
@@ -56,7 +56,7 @@ def _run29(tmp_path, frames):
 
 
 def test_capture_weighted_kappa_beside_the_pooled_diagnostic(tmp_path):
-    # the review's example at word 72743: captures keep 0 of 4 and 2 of 5 frames
+    # the review's example: captures keep 0 of 4 and 2 of 5 frames
     flag, keep = 3.0, 1.0
     run = _run29(tmp_path, {1: (0, [flag] * 4), 2: (100, [keep, keep, flag, flag, flag])})
     assert run["kappa"] == pytest.approx(2 / 9)

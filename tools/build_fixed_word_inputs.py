@@ -11,8 +11,10 @@ profile and weights. All by channel:
                       rule of pilot_proxy.fixed_word: a channel that passes has f_c = ln(1/(1 - Phi(3)))/N_s and
                       f_n = 1/N_s, N_s = 365 daily phases of the survey; any other f_c = 1, f_n = 1/N_s and a
                       remainder f_s = 1 - 1/N_s.
-  second_test.json    test and bias_at_limit b from analytic/inputs/second_test.json: the smallest magnitude of
-                      the finite bias at the limit over the quadrature orders (4, 8), (8, 16) and (16, 32), at full precision;
+  second_test.json    test, the criterion zeta and, on a remainder channel, bias_at_limit b from
+                      analytic/inputs/second_test.json: zeta is the acceptance criterion of the power limits, at which
+                      the test holds the distance error; b is the smallest magnitude of the finite bias at the limit
+                      over the quadrature orders (4, 8), (8, 16) and (16, 32), at full precision;
                       growth_per_power G from analytic/inputs/second_test_direct.json, the growth per power at
                       which the closed form of the test returns the second shelf solved on the direct forecast;
                       f_n and f_s of the rule, which must be those of the direct solve.
@@ -142,14 +144,17 @@ def build(records: Path, template: dict, channels: tuple[int, ...] = DTV_CHANNEL
             continue
         given, ph = record_second[c], phase[c]
         test = given["test"]
-        row = dict(test=test, bias_at_limit=given["bias_at_limit"])
+        row = dict(test=test, criterion=given["criterion"])
+        if test == "remainder":
+            row["bias_at_limit"] = given["bias_at_limit"]
         if c not in direct:
             dropped[c] = "no direct second test"
             continue
         d = direct[c]
-        if (d["test"], d["bias_at_limit"]) != (test, given["bias_at_limit"]):
-            raise ValueError(f"channel {c}: second_test_direct.json is for {d['test']} with b = {d['bias_at_limit']}, "
-                             f"not {test} with b = {given['bias_at_limit']}")
+        if (d["test"], d.get("criterion"), d.get("bias_at_limit")) != (test, row["criterion"], row.get("bias_at_limit")):
+            raise ValueError(f"channel {c}: second_test_direct.json is for {d['test']} with zeta = {d.get('criterion')} "
+                             f"and b = {d.get('bias_at_limit')}, not {test} with zeta = {row['criterion']} and "
+                             f"b = {row.get('bias_at_limit')}")
         row["growth_per_power"] = d["growth_per_power"]
         call = fixed_word.phase_call(ph["s"], ph["floor"])
         if call != ph["call"]:

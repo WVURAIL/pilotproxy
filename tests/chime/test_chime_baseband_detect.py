@@ -366,7 +366,7 @@ def test_the_capture_report_reads_the_tool_output(tmp_path, tool_run):
     with pytest.raises(SystemExit) as stop:     # the capture holds only 614 and 491: the other channels are untested
         tool.main(["--baseband-report", str(run_dir / "report.json"), "--archive", str(tmp_path / "archive.json"),
                    "--output-dir", str(tmp_path / "c2b")])
-    assert "no tested frame on channel 14, 21, 23, 25" in str(stop.value.code)
+    assert "no tested frame on channel 14, 16, 21, 23, 25" in str(stop.value.code)
     channels = {c["channel"]: c for c in json.loads((tmp_path / "c2b" / "report.json").read_text())["channels"]}
     # blocks 1 and 2 are whole: block 1 (odd) has no partner, and block 2 (even) pairs with block 3, which is partial
     assert (channels[29]["run"]["frames"], channels[29]["run"]["kept"]) == (2, 1)

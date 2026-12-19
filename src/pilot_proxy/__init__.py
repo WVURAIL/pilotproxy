@@ -61,9 +61,11 @@ class _AliasFinder(importlib.abc.MetaPathFinder):
         new_spec = importlib.util.find_spec(new_name)
         if new_spec is None:
             return None
+        # origin is the target's file: runpy sets sys.argv[0] from it
         return importlib.machinery.ModuleSpec(
             fullname,
             _AliasLoader(new_name),
+            origin=new_spec.origin,
             is_package=new_spec.submodule_search_locations is not None,
         )
 

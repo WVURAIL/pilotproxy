@@ -15,8 +15,8 @@ and the exit status is then 1 with a FAIL: line. When no channel has a window, n
 exit status 2. A --vis-dir without vis_*.h5 files is refused (exit status 1).
 With --words, the channels of a pathfinder-words record are decided at its words instead, and their rows of
 check.json name the record (words_sha256) and the SHA-256 of every dtv_stat file read (dtv_stat_sha256). That
-check.json is the --report of pilot-proxy bind-pathfinder-words, which needs those to be the record's files.
-Reads per-window or combined files (combine_pathfinder_dtv_run.py). Needs numpy, h5py, hdf5plugin and pilot-proxy.
+check.json is the --report of pilotproxy bind-pathfinder-words, which needs those to be the record's files.
+Reads per-window or combined files (combine_pathfinder_dtv_run.py). Needs numpy, h5py, hdf5plugin and pilotproxy.
 """
 import argparse
 import glob
@@ -30,8 +30,8 @@ import h5py
 import hdf5plugin  # noqa: F401  (registers the bitshuffle filter)
 import numpy as np
 
-from pilot_proxy.fine_decision import MISSING_ROW, masks_from_stat
-from pilot_proxy.run_files import iter_windows, read_attrs, v3_words, windows
+from pilotproxy.fine_decision import MISSING_ROW, masks_from_stat
+from pilotproxy.run_files import iter_windows, read_attrs, v3_words, windows
 
 SAMPLE_NS = 5120
 BLOCK_SAMPLES = 8192
@@ -164,7 +164,7 @@ def main():
     parser.add_argument("--dtv-dir", required=True, help="Directory of dtv_*.h5 files, searched recursively.")
     parser.add_argument("--channels", type=int, nargs="+", default=list(PILOTS), help="freq_ids to check.")
     parser.add_argument("--bundle-dir", help="Bundle of the run, for its v3 words.")
-    parser.add_argument("--words", help="Words record of pilot-proxy pathfinder-words: its channels are decided at "
+    parser.add_argument("--words", help="Words record of pilotproxy pathfinder-words: its channels are decided at "
                                         "its words, and their rows of check.json carry its SHA-256.")
     parser.add_argument("--vis-dir", help="Visibility acquisition of the run.")
     parser.add_argument("--output-dir")

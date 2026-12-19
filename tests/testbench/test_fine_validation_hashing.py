@@ -26,7 +26,7 @@ def test_sha_matches_standard_digest_without_file_digest(tmp_path, monkeypatch, 
     assert module["sha"](source) == hashlib.sha256(payload).hexdigest()
 
 
-def test_waveform_generator_imports_pilot_proxy(tmp_path, monkeypatch):
+def test_waveform_generator_imports_pilotproxy(tmp_path, monkeypatch):
     import json
     import subprocess
 
@@ -39,7 +39,7 @@ def test_waveform_generator_imports_pilot_proxy(tmp_path, monkeypatch):
     np.savez(old / "planned-frame-seeds.npz", raw_seed=[2], effective_seed63=[2])
     monkeypatch.setitem(run.__globals__, "RAIL", tmp_path)
     monkeypatch.setattr(subprocess, "check_output", lambda *args, **kwargs: "{}")
-    # with no GNU Radio the generator stops at its own runtime probe, after importing pilot_proxy
+    # with no GNU Radio the generator stops at its own runtime probe, after importing pilotproxy
     run(type("Args", (), dict(output=tmp_path / "out", gnuradio_python="/bin/false")))
     log = (tmp_path / "out/payload-00.log").read_text()
     assert "CalledProcessError" in log and "/bin/false" in log, log

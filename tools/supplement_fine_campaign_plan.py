@@ -30,7 +30,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT / "tools")]
 from validate_fine_detector import load_cache, payload_power, seal_marker, sha, verify_marker  # noqa: E402
 from prepare_fine_validation_cache import CASES_PER_CHANNEL, RECORD_CHANNELS, case_index  # noqa: E402
-from pilot_proxy.detector_weights import DetectorWeightBank  # noqa: E402
+from pilotproxy.detector_weights import DetectorWeightBank  # noqa: E402
 
 LEVEL_STEP_DB = 0.75
 LEVEL_RANGE_DB = (-66.0, -21.0)

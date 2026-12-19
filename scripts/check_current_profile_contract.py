@@ -14,8 +14,8 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from pilot_proxy.integration.detector_core import load_detector_core_profile
-from pilot_proxy.integration.receiver_profile import (
+from pilotproxy.integration.detector_core import load_detector_core_profile
+from pilotproxy.integration.receiver_profile import (
     ReceiverProfile,
     load_receiver_profile,
     receiver_profile_hash,
@@ -28,20 +28,20 @@ ACTIVE_WEIGHT_MANIFESTS = (
     ROOT / "weights" / "chord_dtv_weights_k64.bin.manifest.json",
 )
 RETIRED_SOURCE_TERMS = {
-    "src/pilot_proxy/integration/receiver_profile.py": (
+    "src/pilotproxy/integration/receiver_profile.py": (
         "_is_nested_receiver_profile",
         "_from_nested_dict",
         "to_nested_dict",
         "_mapping_or_empty",
         "_mapping_or_none",
     ),
-    "src/pilot_proxy/integration/detector_core.py": (
+    "src/pilotproxy/integration/detector_core.py": (
         "_contract_value",
         "DEPRECATED_DETECTOR_SPACING_FIELDS",
         "DEPRECATED_THRESHOLD_CONTRACT_FIELDS",
         "DERIVED_DETECTOR_SPACING_INPUT_FIELDS",
     ),
-    "src/pilot_proxy/integration/weight_generation.py": (
+    "src/pilotproxy/integration/weight_generation.py": (
         "BASEBAND_FRAME_MODE_LEGACY",
         "BASEBAND_FRAME_LEGACY_WARNING",
         "legacy center-at-Nyquist",

@@ -6,7 +6,7 @@ import math
 import numpy as np
 import pytest
 
-from pilot_proxy.testbench.fine_validation_stats import (
+from pilotproxy.testbench.fine_validation_stats import (
     _higher_index,
     accepted_count_limit,
     binomial_interval,

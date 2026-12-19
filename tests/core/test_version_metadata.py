@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-import pilot_proxy
+import pilotproxy
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -17,9 +17,9 @@ def _match(path: Path, pattern: str) -> str:
 
 
 def test_version_metadata_is_consistent():
-    package_version = pilot_proxy.__version__
+    package_version = pilotproxy.__version__
     source_version = _match(
-        ROOT / "src" / "pilot_proxy" / "_version.py",
+        ROOT / "src" / "pilotproxy" / "_version.py",
         r'^__version__\s*=\s*"([^"]+)"$',
     )
     citation_version = _match(
@@ -32,4 +32,4 @@ def test_version_metadata_is_consistent():
 def test_build_metadata_reads_version_from_package():
     pyproject = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
     assert 'dynamic = ["version"]' in pyproject
-    assert 'version = {attr = "pilot_proxy._version.__version__"}' in pyproject
+    assert 'version = {attr = "pilotproxy._version.__version__"}' in pyproject

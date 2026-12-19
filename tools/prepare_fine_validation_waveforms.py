@@ -133,7 +133,7 @@ def run(args):
     runtime = json.loads(subprocess.check_output([args.gnuradio_python,'-c',probe],env=env,text=True))
     out.mkdir(parents=True)
     # the generator runs from the checkout, whose sources are hashed here and checked again at the end
-    sources = sorted((REPO/'src/pilot_proxy').rglob('*.py')) + [REPO/'tools/generate_settled_atsc.py',Path(__file__).resolve()]
+    sources = sorted((REPO/'src/pilotproxy').rglob('*.py')) + [REPO/'tools/generate_settled_atsc.py',Path(__file__).resolve()]
     hashes = {str(source.relative_to(REPO)):sha(source) for source in sources}
     plan = {'schema':'fine-waveform-preparation-plan-v1','frozen_utc':utc(),
             'generation_runtime':runtime,'qualification_runtime':{'python':sys.version,'executable':sys.executable,'numpy':np.__version__},

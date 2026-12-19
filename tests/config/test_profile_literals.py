@@ -1,17 +1,17 @@
 # coding=utf-8
 """Every literal the project profile replaces, and the loader value that reproduces it.
 
-Each row gives the location of the literal (``file:line`` at pilot-proxy
+Each row gives the location of the literal (``file:line`` at pilotproxy
 bdfcdce or RFIsher 7edf11c), the literal exactly as it was written, so that its
 float arithmetic is repeated here, and the profile value used in its place.
 The profile value must have the same type and compare exactly equal.
 
-``replaced`` rows were removed from pilot-proxy ``src/``, and the code reads the
+``replaced`` rows were removed from pilotproxy ``src/``, and the code reads the
 profile instead. ``REPLACED_NAMES`` below checks that they are no longer
 literals. ``pinned`` rows are copies that stay in place (the detector's own
 constants, RFIsher, tools and frozen records) until a later milestone of the
 refactor moves them to the profile, and each row fixes the value its copy must
-keep. ``deleted`` rows were in pilot-proxy code that has been deleted (moved to
+keep. ``deleted`` rows were in pilotproxy code that has been deleted (moved to
 the science side or retired). They cite the file at the last commit that holds
 it (``path@commit``) and keep the value it must have.
 """
@@ -27,9 +27,9 @@ import pytest
 
 pytest.importorskip("yaml")
 
-from pilot_proxy import paths  # noqa: E402
-from pilot_proxy.config.instrument import nyquist_sign  # noqa: E402
-from pilot_proxy.config.project import default_project  # noqa: E402
+from pilotproxy import paths  # noqa: E402
+from pilotproxy.config.instrument import nyquist_sign  # noqa: E402
+from pilotproxy.config.project import default_project  # noqa: E402
 
 P = default_project()
 DATA = Path(__file__).resolve().parent / "data"
@@ -54,22 +54,22 @@ def _freq_ids(role="screened"):
 LITERALS = {
     # frequency plan and interference template
     "atsc_channel_width": (
-        "pilot-proxy src/pilot_proxy/atsc_channels.py:12 ATSC_CHANNEL_WIDTH_HZ",
+        "pilotproxy src/pilotproxy/atsc_channels.py:12 ATSC_CHANNEL_WIDTH_HZ",
         "replaced", 6.0e6, lambda: P.interference.band_width_hz),
     "atsc_pilot_offset": (
-        "pilot-proxy src/pilot_proxy/atsc_channels.py:13 ATSC_PILOT_OFFSET_HZ",
+        "pilotproxy src/pilotproxy/atsc_channels.py:13 ATSC_PILOT_OFFSET_HZ",
         "replaced", 309_441.0, lambda: P.interference.marker.offset_hz),
     "atsc_ch14_lower_edge": (
-        "pilot-proxy src/pilot_proxy/atsc_channels.py:17 ATSC_UHF_CHANNEL_14_LOWER_EDGE_HZ",
+        "pilotproxy src/pilotproxy/atsc_channels.py:17 ATSC_UHF_CHANNEL_14_LOWER_EDGE_HZ",
         "replaced", 470.0e6, lambda: _screened()[0].low_hz),
     "dtv_bandwidth": (
-        "pilot-proxy src/pilot_proxy/dtv_units.py:27 DTV_BANDWIDTH_HZ",
+        "pilotproxy src/pilotproxy/dtv_units.py:27 DTV_BANDWIDTH_HZ",
         "replaced", 6.0e6, lambda: P.interference.band_width_hz),
     "pilot_below_data_db": (
-        "pilot-proxy src/pilot_proxy/dtv_units.py:39 PILOT_BELOW_DATA_DB",
+        "pilotproxy src/pilotproxy/dtv_units.py:39 PILOT_BELOW_DATA_DB",
         "replaced", 11.3, lambda: P.interference.marker.marker_to_band_db),
     "pilot_capture_efficiency": (
-        "pilot-proxy src/pilot_proxy/dtv_units.py:40 PILOT_CAPTURE_EFFICIENCY",
+        "pilotproxy src/pilotproxy/dtv_units.py:40 PILOT_CAPTURE_EFFICIENCY",
         "replaced", 1.0, lambda: P.interference.marker.capture_efficiency),
     "rfisher_pilot_below_shelf_db": (
         "RFIsher src/rfisher/selection_policy.py transfer.nominal_pilot_below_shelf_db",
@@ -102,23 +102,23 @@ LITERALS = {
         "RFIsher src/rfisher/archive_acceptance.py:31 EXPECTED_PILOT_SPACING_HZ",
         "pinned", 6e6, lambda: P.marker_hz(_screened()[1]) - P.marker_hz(_screened()[0])),
     "audit_pilot_base_mhz": (
-        "pilot-proxy tools/audit_per_pilot.py@9e4fe2e:35 PILOT_BASE_MHZ",
+        "pilotproxy tools/audit_per_pilot.py@9e4fe2e:35 PILOT_BASE_MHZ",
         "deleted", 470.309441, lambda: P.marker_hz(_screened()[0]) / 1e6),
     "quantize_default_pilot_hz": (
-        "pilot-proxy src/pilot_proxy/testbench/quantize.py@63e72e8:40 DEFAULT_DTV_PILOT_HZ",
+        "pilotproxy src/pilot_proxy/testbench/quantize.py@63e72e8:40 DEFAULT_DTV_PILOT_HZ",
         "deleted", 470_309_441.0, lambda: P.marker_hz(_screened()[0])),
     "audit_atsc_channel_width": (
-        "pilot-proxy src/pilot_proxy/testbench/audit_atsc_signal.py:18 ATSC_CHANNEL_WIDTH_HZ",
+        "pilotproxy src/pilotproxy/testbench/audit_atsc_signal.py:18 ATSC_CHANNEL_WIDTH_HZ",
         "pinned", 6.0e6, lambda: P.interference.band_width_hz),
     "audit_atsc_pilot_offset": (
-        "pilot-proxy src/pilot_proxy/testbench/audit_atsc_signal.py:19 ATSC_PILOT_OFFSET_HZ",
+        "pilotproxy src/pilotproxy/testbench/audit_atsc_signal.py:19 ATSC_PILOT_OFFSET_HZ",
         "pinned", 309_441.0, lambda: P.interference.marker.offset_hz),
     "generator_channel_width": (
-        "pilot-proxy src/pilot_proxy/testbench/generate_atsc_signal.py:17 ATSC_CHANNEL_WIDTH_HZ",
+        "pilotproxy src/pilotproxy/testbench/generate_atsc_signal.py:17 ATSC_CHANNEL_WIDTH_HZ",
         "pinned", 6.0e6, lambda: P.interference.band_width_hz),
     # freq_id maps
     "audit_freq_table": (
-        "pilot-proxy tools/audit_per_pilot.py@9e4fe2e:45 FREQ_TABLE",
+        "pilotproxy tools/audit_per_pilot.py@9e4fe2e:45 FREQ_TABLE",
         "deleted",
         {14 + i: fid for i, fid in enumerate(
             [844, 829, 813, 798, 783, 767, 752, 736, 721, 706, 690, 675, 660,
@@ -134,46 +134,46 @@ LITERALS = {
         lambda: P.instrument.freq_id_of_hz(P.marker_hz(P.frequency_plan.band("37")))),
     # instrument
     "chime_band_top": (
-        "pilot-proxy src/pilot_proxy/archive/chime_coarse.py@89577ee:27 CHIME_BAND_TOP_HZ",
+        "pilotproxy src/pilot_proxy/archive/chime_coarse.py@89577ee:27 CHIME_BAND_TOP_HZ",
         "deleted", 800_000_000.0, lambda: P.instrument.f0_hz),
     "chime_n_coarse": (
-        "pilot-proxy src/pilot_proxy/archive/chime_coarse.py@89577ee:28 CHIME_N_COARSE_CHANNELS",
+        "pilotproxy src/pilot_proxy/archive/chime_coarse.py@89577ee:28 CHIME_N_COARSE_CHANNELS",
         "deleted", 1024, lambda: P.instrument.n_channels),
     "chime_coarse_width": (
-        "pilot-proxy src/pilot_proxy/archive/chime_coarse.py@89577ee:29 CHIME_COARSE_WIDTH_HZ",
+        "pilotproxy src/pilot_proxy/archive/chime_coarse.py@89577ee:29 CHIME_COARSE_WIDTH_HZ",
         "deleted", 400_000_000.0 / 1024, lambda: P.instrument.channel_width_hz),
     "chime_products_sample_rate": (
-        "pilot-proxy src/pilot_proxy/chime/products.py@9e4fe2e:59 SAMPLE_RATE_HZ",
+        "pilotproxy src/pilot_proxy/chime/products.py@9e4fe2e:59 SAMPLE_RATE_HZ",
         "deleted", 390_625.0, lambda: P.instrument.sample_rate_hz),
     "drao_longitude": (
-        "pilot-proxy src/pilot_proxy/archive_health.py@89577ee:88 DRAO_LONGITUDE_DEGREES_EAST",
+        "pilotproxy src/pilot_proxy/archive_health.py@89577ee:88 DRAO_LONGITUDE_DEGREES_EAST",
         "deleted", -119.6175, lambda: P.instrument.site_longitude_deg),
     "local_time_zone": (
-        "pilot-proxy src/pilot_proxy/archive_health.py@89577ee:89 LOCAL_CIVIL_TIME_ZONE",
+        "pilotproxy src/pilot_proxy/archive_health.py@89577ee:89 LOCAL_CIVIL_TIME_ZONE",
         "deleted", "America/Vancouver", lambda: P.instrument.local_time_zone),
     "hdf5_coarse_width": (
-        "pilot-proxy src/pilot_proxy/chime/hdf5_input.py:26 CHIME_COARSE_WIDTH_HZ",
+        "pilotproxy src/pilotproxy/chime/hdf5_input.py:26 CHIME_COARSE_WIDTH_HZ",
         "pinned", 400_000_000.0 / 1024.0, lambda: P.instrument.channel_width_hz),
     "hdf5_band_top": (
-        "pilot-proxy src/pilot_proxy/chime/hdf5_input.py:343,350 800_000_000.0",
+        "pilotproxy src/pilotproxy/chime/hdf5_input.py:343,350 800_000_000.0",
         "pinned", 800_000_000.0, lambda: P.instrument.f0_hz),
     "detector_analyzer_default_top": (
-        "pilot-proxy src/pilot_proxy/archive/detector.py@89577ee:716 800_000_000.0 (reset from the "
+        "pilotproxy src/pilot_proxy/archive/detector.py@89577ee:716 800_000_000.0 (reset from the "
         "instrument in begin())", "deleted", 800_000_000.0, lambda: P.instrument.f0_hz),
     "runner_sample_rate": (
-        "pilot-proxy src/pilot_proxy/chime/runner.py@63e72e8:354 390_625.0",
+        "pilotproxy src/pilot_proxy/chime/runner.py@63e72e8:354 390_625.0",
         "deleted", 390_625.0, lambda: P.instrument.sample_rate_hz),
     "reference_bandwidth": (
-        "pilot-proxy src/pilot_proxy/dtv_units.py:24 REFERENCE_BANDWIDTH_HZ (detector)",
+        "pilotproxy src/pilotproxy/dtv_units.py:24 REFERENCE_BANDWIDTH_HZ (detector)",
         "pinned", 400.0e6, lambda: P.instrument.bandwidth_mhz * 1e6),
     "reference_num_channels": (
-        "pilot-proxy src/pilot_proxy/dtv_units.py:25 REFERENCE_NUM_CHANNELS (detector)",
+        "pilotproxy src/pilotproxy/dtv_units.py:25 REFERENCE_NUM_CHANNELS (detector)",
         "pinned", 1024, lambda: P.instrument.n_channels),
     "loader_default_nfft": (
-        "pilot-proxy src/pilot_proxy/config/instrument.py DEFAULT_NFFT (loader fallback)",
+        "pilotproxy src/pilotproxy/config/instrument.py DEFAULT_NFFT (loader fallback)",
         "pinned", 16384, lambda: P.instrument.nfft),
     "audit_hz_per_channel": (
-        "pilot-proxy tools/audit_per_pilot.py@9e4fe2e:34 CHIME_HZ_PER_CHANNEL",
+        "pilotproxy tools/audit_per_pilot.py@9e4fe2e:34 CHIME_HZ_PER_CHANNEL",
         "deleted", 400e6 / 1024.0, lambda: P.instrument.channel_width_hz),
     "rfisher_products_sample_rate": (
         "RFIsher src/rfisher_results/archive/products.py:35 SAMPLE_RATE_HZ",
@@ -195,13 +195,13 @@ LITERALS = {
         "pinned", 800.0, lambda: P.instrument.f0_mhz),
     # detector geometry
     "detector_window": (
-        "pilot-proxy src/pilot_proxy/detector_constants.py:4 DEFAULT_DETECTOR_WINDOW_SAMPLES "
+        "pilotproxy src/pilotproxy/detector_constants.py:4 DEFAULT_DETECTOR_WINDOW_SAMPLES "
         "(detector)", "pinned", 128, lambda: P.detector_config.detector_window),
     "dtv_units_detector_window": (
-        "pilot-proxy src/pilot_proxy/dtv_units.py:28 DETECTOR_WINDOW_SAMPLES (detector)",
+        "pilotproxy src/pilotproxy/dtv_units.py:28 DETECTOR_WINDOW_SAMPLES (detector)",
         "pinned", 128, lambda: P.detector_config.detector_window),
     "fine_bins": (
-        "pilot-proxy src/pilot_proxy/fine_decision.py:78 FINE_BINS (detector)",
+        "pilotproxy src/pilotproxy/fine_decision.py:78 FINE_BINS (detector)",
         "pinned", 256, lambda: P.detector_config.fine_bins),
     "rfisher_products_nfft": (
         "RFIsher src/rfisher_results/archive/products.py:36 NFFT",
@@ -241,7 +241,7 @@ LITERALS = {
         "RFIsher src/rfisher_results/archive/products.py:42 FRAME_SECONDS",
         "pinned", 16384 * 2.56e-6, lambda: P.detector_config.frame_seconds(P.instrument)),
     "ruling_frame_seconds": (
-        "pilot-proxy tools/capture/frame_analysis/ruling_baseline.py@30e50c2:17 TF (record)",
+        "pilotproxy tools/capture/frame_analysis/ruling_baseline.py@30e50c2:17 TF (record)",
         "deleted", 16384 * 2.56e-6, lambda: P.integration_model.frame_seconds),
     # eras
     "rfisher_sign_on_off_through": (
@@ -261,7 +261,7 @@ LITERALS = {
         lambda: P.eras.overrides_sha256()),
     # register
     "min_frames_per_false_alarm": (
-        "pilot-proxy src/pilot_proxy/chime/injection_recovery.py@89577ee:65 MIN_FRAMES_PER_FALSE_ALARM",
+        "pilotproxy src/pilot_proxy/chime/injection_recovery.py@89577ee:65 MIN_FRAMES_PER_FALSE_ALARM",
         "deleted", 10.0, lambda: P.register.value("detection.minimum_frames_per_false_alarm")),
     "rfisher_min_retained_frames": (
         "RFIsher src/rfisher/selection_policy.py selection.minimum_retained_frames",
@@ -342,7 +342,7 @@ def test_replaced_names_read_the_profile(relative):
     path = paths.PACKAGE_ROOT / relative
     assigned = _assigned_literals(path)
     module = importlib.import_module(
-        "pilot_proxy." + relative.removesuffix(".py").replace("/", "."))
+        "pilotproxy." + relative.removesuffix(".py").replace("/", "."))
     for name, key in REPLACED_NAMES[relative].items():
         assert name in assigned, f"{relative}: {name} is no longer defined"
         assert not _is_literal(assigned[name]), f"{relative}: {name} is still a literal"
@@ -404,6 +404,8 @@ def test_register_evidence_names_no_deleted_file():
             if e.startswith(("https://", "RFIsher ", "capture ruling release", "refactor design")) or "@" in e:
                 continue
             local = e[len("pilot-proxy/"):] if e.startswith("pilot-proxy/") else e
+            # the register keeps the names it was written with: src/pilot_proxy is now src/pilotproxy
+            local = local.replace("src/pilot_proxy/", "src/pilotproxy/", 1) if local.startswith("src/pilot_proxy/") else local
             assert (root / local).exists(), (decision_id, e)
 
 
@@ -444,11 +446,11 @@ def test_register_copies_the_detector_entries_value_for_value():
                         "transfer.pilot_capture_efficiency": marker.capture_efficiency}
 
 
-# A pinned pilot-proxy row that names a module-level constant is also checked
+# A pinned pilotproxy row that names a module-level constant is also checked
 # against the code. The name must still be assigned that literal at the location
 # the row gives. Rows that cite an inline literal, RFIsher or a record file are
 # checked by the golden files and the rows above.
-_PINNED_NAME = re.compile(r"^pilot-proxy (\S+?)(?::\d+(?:,\d+)*)? ([A-Z][A-Z0-9_]*)\b")
+_PINNED_NAME = re.compile(r"^pilotproxy (\S+?)(?::\d+(?:,\d+)*)? ([A-Z][A-Z0-9_]*)\b")
 _PURE_BUILTINS = {"dict": dict, "enumerate": enumerate, "range": range, "set": set,
                   "tuple": tuple, "zip": zip}
 

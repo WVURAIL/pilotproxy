@@ -5,7 +5,7 @@ import math
 
 import numpy as np
 
-from pilot_proxy.testbench.audit_atsc_signal import audit_atsc_iq
+from pilotproxy.testbench.audit_atsc_signal import audit_atsc_iq
 
 AUDIT_TEST_SAMPLE_RATE_HZ = 1024.0
 AUDIT_TEST_CHANNEL_WIDTH_HZ = 512.0

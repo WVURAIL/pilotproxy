@@ -2,7 +2,7 @@
 import numpy as np
 import pytest
 
-from pilot_proxy.products.npzio import load_npz
+from pilotproxy.products.npzio import load_npz
 
 
 @pytest.mark.parametrize("compressed", [False, True])

@@ -26,11 +26,11 @@ import pytest
 
 from chime_capture import encode
 from gpu import cupy_or_skip
-from pilot_proxy.chime.baseband_detect import detect
-from pilot_proxy.fine_decision import fine_keep_v3
-from pilot_proxy.kernel import PilotProxyKernel
-from pilot_proxy.paths import DEFAULT_LIB_PATH
-from pilot_proxy.pathfinder_baseband import ZERO_SAMPLE, load_bundle
+from pilotproxy.chime.baseband_detect import detect
+from pilotproxy.fine_decision import fine_keep_v3
+from pilotproxy.kernel import PilotProxyKernel
+from pilotproxy.paths import DEFAULT_LIB_PATH
+from pilotproxy.pathfinder_baseband import ZERO_SAMPLE, load_bundle
 
 ROOT = Path(__file__).resolve().parents[2]
 BUNDLE = ROOT / "tests" / "data" / "chime_fixed_word_5a180a8b"

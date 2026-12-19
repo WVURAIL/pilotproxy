@@ -3,24 +3,24 @@ from __future__ import annotations
 
 import pytest
 
-from pilot_proxy.detector_contract import (
+from pilotproxy.detector_contract import (
     DETECTOR_CONTRACT_SCHEMA_TOKEN,
     CHIME_RUN_CONFIG_SCHEMA_TOKEN,
     CHIME_STATS_SCHEMA_TOKEN,
 )
-from pilot_proxy.detector_geometry import STREAM_LAYOUT_SCHEMA_TOKEN
-from pilot_proxy.detector_weights import WEIGHT_MANIFEST_SCHEMA_TOKEN
-from pilot_proxy.integration.schemas import (
+from pilotproxy.detector_geometry import STREAM_LAYOUT_SCHEMA_TOKEN
+from pilotproxy.detector_weights import WEIGHT_MANIFEST_SCHEMA_TOKEN
+from pilotproxy.integration.schemas import (
     DETECTOR_CORE_PROFILE_SCHEMA_TOKEN,
     RECEIVER_PROFILE_SCHEMA_TOKEN,
     STREAM_MAP_SCHEMA_TOKEN,
 )
-from pilot_proxy.runtime_bundle import (
+from pilotproxy.runtime_bundle import (
     RUNTIME_BUNDLE_VALIDATION_SCHEMA_TOKEN,
     RUNTIME_PILOT_PROFILES_SCHEMA_TOKEN,
     RUNTIME_WEIGHT_MANIFEST_SCHEMA_TOKEN,
 )
-from pilot_proxy.schema_identity import schema_token
+from pilotproxy.schema_identity import schema_token
 
 
 def test_schema_token_is_strict_and_deterministic() -> None:

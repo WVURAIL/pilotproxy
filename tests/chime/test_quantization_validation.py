@@ -5,8 +5,8 @@ import pytest
 
 h5py = pytest.importorskip("h5py")
 
-from pilot_proxy.chime.frame_adapter import pack_chime_block_for_detector
-from pilot_proxy.chime.hdf5_input import (
+from pilotproxy.chime.frame_adapter import pack_chime_block_for_detector
+from pilotproxy.chime.hdf5_input import (
     CHIME_NATIVE_OFFSET_BINARY_COMPLEX_INT4,
     COMPLEX_FLOAT,
     PACKED_TWOS_COMPLEMENT_COMPLEX_INT4,

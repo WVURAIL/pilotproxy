@@ -33,10 +33,10 @@ import time
 import numpy as np
 import pytest
 
-from pilot_proxy.fxfft import fine_power_fx
+from pilotproxy.fxfft import fine_power_fx
 from gpu import cupy_or_skip
-from pilot_proxy.kernel import PilotProxyKernel
-from pilot_proxy.paths import DEFAULT_LIB_PATH
+from pilotproxy.kernel import PilotProxyKernel
+from pilotproxy.paths import DEFAULT_LIB_PATH
 
 TERMS = 3
 WINDOWS = 128

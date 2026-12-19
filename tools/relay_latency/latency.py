@@ -22,7 +22,7 @@ from array import array
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
-from pilot_proxy.relay import node as nd  # noqa: E402
+from pilotproxy.relay import node as nd  # noqa: E402
 
 GROUP = "239.77.0.29"
 PERIOD_NS = 41_943_040

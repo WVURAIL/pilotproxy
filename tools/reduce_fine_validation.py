@@ -32,13 +32,13 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from pilot_proxy.testbench.fine_validation_scores import (
+from pilotproxy.testbench.fine_validation_scores import (
     decode_requirements, fixed_scores, float_scores,
 )
-from pilot_proxy.testbench.fine_validation_stats import (
+from pilotproxy.testbench.fine_validation_stats import (
     empirical_null_threshold, exact_q16_null_threshold, raw_crossing_brackets,
 )
-from pilot_proxy.testbench.sensitivity_study import FLOAT_RESPONSE_STAGES, STAGE_FIXED_Q16_CPU
+from pilotproxy.testbench.sensitivity_study import FLOAT_RESPONSE_STAGES, STAGE_FIXED_Q16_CPU
 
 PLAN_SCHEMA = "literal-fine-validation-campaign-v2"
 SCORE_SCHEMA = "literal-fine-scores-v2"

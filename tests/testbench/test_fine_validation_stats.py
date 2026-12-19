@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 from scipy.stats import binom
 
-from pilot_proxy.testbench.fine_validation_stats import (
+from pilotproxy.testbench.fine_validation_stats import (
     ALWAYS_MASKED_Q16,
     MAX_Q16,
     binomial_interval,

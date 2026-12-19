@@ -8,8 +8,8 @@ import h5py
 import numpy as np
 import pytest
 
-from pilot_proxy.fine_decision import MISSING_ROW, MULTIPLIER_ONE, fine_keep_v3, fine_keep_word_v3, masks_from_stat
-from pilot_proxy.word_sweep import (MISSING, NEVER, NOT_TESTED, HOUR_NS, keep_words, kept_counts,
+from pilotproxy.fine_decision import MISSING_ROW, MULTIPLIER_ONE, fine_keep_v3, fine_keep_word_v3, masks_from_stat
+from pilotproxy.word_sweep import (MISSING, NEVER, NOT_TESTED, HOUR_NS, keep_words, kept_counts,
                                     kept_fraction, nights, utc_hours, word_grid)
 
 ROOT = Path(__file__).resolve().parents[2]

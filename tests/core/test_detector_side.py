@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-SRC = ROOT / "src" / "pilot_proxy"
+SRC = ROOT / "src" / "pilotproxy"
 TOKENS = re.compile(r"redshift|\br_tol\b|fisher|cosmolog|bao|omega", re.IGNORECASE)
 # The name of the sibling repository (in a provenance path, in a command it runs, or the repository itself) is not a
 # cosmology term. An import of it is refused by test_no_rfisher_import.

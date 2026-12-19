@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 import warnings
 
-from pilot_proxy.detector_reference import (
+from pilotproxy.detector_reference import (
     matched_filter_row_projections_cpu_reference_packed,
     packed_dtype_for_component_bits,
     quantize_complex_numpy,

@@ -38,9 +38,13 @@ Use a virtual environment with Python 3.12 or newer, then run from the checkout:
 
 ```sh
 python -m pip install -e ".[test]"
-pilot-proxy --help
+pilotproxy --help
 make test-python
 ```
+
+The package was named `pilot-proxy` (import `pilot_proxy`). Until the 1.0
+release, `import pilot_proxy` and the `pilot-proxy` command still work, with a
+deprecation warning on the import ([CHANGELOG](CHANGELOG.md)).
 
 The Python tests do not require archive access. GPU checks run when their
 prerequisites are present. A CUDA host can build and run the detector with:
@@ -55,7 +59,7 @@ contains 128 windows per detector block. Receiver geometry, packing, and sample
 order are specified by a receiver profile. The library name carries none of them.
 
 ```python
-from pilot_proxy.kernel import PilotProxyKernel
+from pilotproxy.kernel import PilotProxyKernel
 
 kernel = PilotProxyKernel()
 print(kernel.specs.as_descriptive_dict())
@@ -72,8 +76,8 @@ of earlier cores are mapped in
 | Location | Purpose |
 |---|---|
 | `cuda/` | Fixed-point detector, C ABI, CPU reference, native tests |
-| `src/pilot_proxy/` | Supported package, CLI, run-file readers, fixed words and the coupling estimators (`coupling.py`) |
-| `src/pilot_proxy/relay/`, `src/pilot_proxy/analysis/` | Reference of the DTV mask relay, and the analysis of relay and mask runs |
+| `src/pilotproxy/` | Supported package, CLI, run-file readers, fixed words and the coupling estimators (`coupling.py`) |
+| `src/pilotproxy/relay/`, `src/pilotproxy/analysis/` | Reference of the DTV mask relay, and the analysis of relay and mask runs |
 | `configs/`, `weights/` | Receiver profiles, layouts and shipped packed weights |
 | `projects/chime_atsc/` | Frequency plan and dated era definitions |
 | `tests/` | Numerical contracts, product integrity, and runtime interface tests |
@@ -89,7 +93,7 @@ design document into `docs/out`; the committed copies are in `docs/pdf`.
 
 ## DTV mask relay
 
-`pilot_proxy.relay` is the reference of the relay that carries one keep bit per
+`pilotproxy.relay` is the reference of the relay that carries one keep bit per
 frame from the pipeline holding a DTV pilot to every pipeline holding bins of
 the same channel, by UDP multicast or a unicast fan-out list. Kotekan's
 `DtvRelaySender` and `DtvRelayReceiver` stages implement it. `messages` holds
@@ -98,8 +102,8 @@ the 32-byte packet, the pilot's decision and the channel roles from the bundle,
 needs only the standard library.
 
 ```sh
-python -m pilot_proxy.relay.preflight pilot_profiles.json frequency_lists.json   # before a run
-python -m pilot_proxy.relay.rehearsal --list                                      # multi-process rehearsal
+python -m pilotproxy.relay.preflight pilot_profiles.json frequency_lists.json   # before a run
+python -m pilotproxy.relay.rehearsal --list                                      # multi-process rehearsal
 python tools/relay_latency/latency.py OUT_DIR                                     # one-way packet latency
 ```
 
@@ -113,17 +117,17 @@ contract.
 
 ## Run analysis
 
-`pilot_proxy.analysis` checks a relay or mask run from its records: `gate_check`
+`pilotproxy.analysis` checks a relay or mask run from its records: `gate_check`
 (the N2 tick counts against the gate), `shadow` (the receivers' records against
 the pilots' decisions), `replay_reference` (the run replayed through the
 reference receiver) and `mask_onoff` (mask on against mask off). `records`
-documents and reads the inputs: dtv_stat files (through `pilot_proxy.run_files`)
+documents and reads the inputs: dtv_stat files (through `pilotproxy.run_files`)
 or `.npz`, N2 files (hdf5N2Write, and CHIME's archive and raw vis files), the
 receiver records of `DtvRelayReceiver`, the mask schedule and metrics. The
 tools need the `analysis` extra.
 
 ```sh
-python -m pilot_proxy.analysis.gate_check --help
+python -m pilotproxy.analysis.gate_check --help
 ```
 
 A tool exits 0 only when every check was made and passed, 1 when a check fails,
@@ -158,7 +162,7 @@ Dated evidence is never regenerated to make a refactor pass.
 
 ## Citation
 
-Use [CITATION.cff](CITATION.cff), the version from `pilot-proxy --version`, and
+Use [CITATION.cff](CITATION.cff), the version from `pilotproxy --version`, and
 the actual source and build identities of a run. See [CHANGELOG.md](CHANGELOG.md)
 for interface changes.
 
@@ -166,7 +170,7 @@ for interface changes.
 
 Plots and diagrams use the WVU colors from the
 [Beamer template](https://github.com/WVURAIL/wvu_beamer_template), with a standalone
-copy in `src/pilot_proxy/wvu_palette.py`. The copy is updated with the template's
+copy in `src/pilotproxy/wvu_palette.py`. The copy is updated with the template's
 `tools/export_plot_palette.py`. Blue marks measurements, and old gold marks model
 curves and small labels. Further series use the WVU accent colors with distinct
 markers or line styles where needed. Grayscale masks keep their binary meaning.

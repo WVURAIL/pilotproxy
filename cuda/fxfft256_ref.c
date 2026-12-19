@@ -3,7 +3,7 @@
  * This file is the CUDA port template for the deployed fine-reduction FFT.
  * One device thread (or one thread-group stage schedule) must reproduce the
  * per-stream code below bit for bit. The contract is defined by the Python
- * reference (src/pilot_proxy/fxfft.py) and the golden vectors
+ * reference (src/pilotproxy/fxfft.py) and the golden vectors
  * (tests/data/fxfft256_golden_v1.npz), and the test suite compiles this file
  * and compares its output bit for bit with both.
  *

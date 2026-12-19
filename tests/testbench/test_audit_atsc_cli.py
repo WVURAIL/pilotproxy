@@ -5,7 +5,7 @@ import json
 import numpy as np
 import pytest
 
-from pilot_proxy.testbench import audit_atsc_signal as audit
+from pilotproxy.testbench import audit_atsc_signal as audit
 
 
 def _reject_constant(value):

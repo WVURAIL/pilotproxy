@@ -4,14 +4,14 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from pilot_proxy.atsc_channels import (
+from pilotproxy.atsc_channels import (
     parse_physical_channel_range,
     parse_physical_channel_spec,
     physical_channel_to_center_hz,
     physical_channel_to_lower_edge_hz,
     physical_channel_to_pilot_hz,
 )
-from pilot_proxy.integration.weight_generation import (
+from pilotproxy.integration.weight_generation import (
     parse_physical_channel_selection,
 )
 

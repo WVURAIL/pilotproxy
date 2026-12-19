@@ -6,14 +6,14 @@ import pytest
 
 pytest.importorskip("h5py")
 
-from pilot_proxy.chime.frame_adapter import (
+from pilotproxy.chime.frame_adapter import (
     baseband_power_by_frame,
     pack_chime_block_for_detector,
     repack_chime_offset_binary_i4_to_twos_complement,
     unpack_chime_offset_binary_i4_to_complex,
     unpack_twos_complement_i4_to_complex,
 )
-from pilot_proxy.chime.hdf5_input import (
+from pilotproxy.chime.hdf5_input import (
     CHIME_NATIVE_OFFSET_BINARY_COMPLEX_INT4,
     PACKED_TWOS_COMPLEMENT_COMPLEX_INT4,
 )

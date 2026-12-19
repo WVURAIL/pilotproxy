@@ -6,8 +6,8 @@ import numpy as np
 import pytest
 
 from chime_raw import META_SIZE, write_raw
-from pilot_proxy.chime import raw_files
-from pilot_proxy.fine_decision import MISSING_ROW
+from pilotproxy.chime import raw_files
+from pilotproxy.fine_decision import MISSING_ROW
 
 FREQS = list(range(836, 852))
 

@@ -13,7 +13,7 @@ from fractions import Fraction
 import numpy as np
 import pytest
 
-from pilot_proxy.fine_decision import (
+from pilotproxy.fine_decision import (
     ALWAYS_MASKED_Q16,
     FINE_BINS,
     MULTIPLIER_ONE,

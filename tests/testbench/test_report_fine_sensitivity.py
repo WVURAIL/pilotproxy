@@ -10,7 +10,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools"))
 import report_fine_sensitivity as R
-from pilot_proxy.testbench.fine_validation_stats import empirical_null_threshold, exact_q16_null_threshold
+from pilotproxy.testbench.fine_validation_stats import empirical_null_threshold, exact_q16_null_threshold
 
 
 def test_multiplicities_reproduce_the_same_explicit_bootstrap_draws():

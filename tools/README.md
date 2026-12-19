@@ -2,7 +2,7 @@
 
 Run each command with --help. Store new outputs separately from existing data.
 
-- build_fixed_word_inputs.py: the inputs of `pilot-proxy fixed-words` (coupling, second test, power limits,
+- build_fixed_word_inputs.py: the inputs of `pilotproxy fixed-words` (coupling, second test, power limits,
   model pilot passband and null level) from the records of the archive study.
 - Detector validation: prepare_fine_validation_waveforms.py,
   run_fine_validation_campaign.py, reduce_fine_validation.py.
@@ -27,7 +27,7 @@ Run each command with --help. Store new outputs separately from existing data.
   report_chime_fixed_words.py (CHIME: kept fraction, cost and even-odd pairs of each bound word per night, and the
   control's flagged fraction at each word beside its model noise flag rate, from dtv_stat files or from
   chime_baseband_detect.py reports). The CHIME raw files are read by
-  pilot_proxy.chime.raw_files, and baseband captures cut into detector frames by pilot_proxy.chime.baseband.
+  pilotproxy.chime.raw_files, and baseband captures cut into detector frames by pilotproxy.chime.baseband.
   chime_baseband_detect.py (CHIME: each whole detector block of a baseband capture, raw or archived, through
   the stage's packing and the CPU reference, decided at the bundle's fixed words; offline, nothing to compare).
 - Detector validation, further: prepare_fine_validation_cache.py (phase-preserving fixtures through the reference
@@ -36,8 +36,8 @@ Run each command with --help. Store new outputs separately from existing data.
   audit_fine_native_coordinates.py (inverted native coordinates against a frozen plan),
   framing_audit.py (baseband framing of the weight ROM).
 - DTV mask relay: relay_latency/ (one-way latency of the relay packet on one host, in C and in Python;
-  `python tools/relay_latency/latency.py OUT_DIR`). The relay and the run analysis are `pilot_proxy.relay` and
-  `pilot_proxy.analysis` (README.md).
+  `python tools/relay_latency/latency.py OUT_DIR`). The relay and the run analysis are `pilotproxy.relay` and
+  `pilotproxy.analysis` (README.md).
 - Fixed-point FFT: emit_fxfft_tables.py (twiddles as C literals), generate_fxfft_goldens.py (golden vectors),
   fxfft_report.py (quantization error against float64).
 - Repository and examples: generate_doc_specs.py (TeX macros for the formal documents), make_code_only_cut.py (the

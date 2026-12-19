@@ -5,7 +5,7 @@ import signal
 
 import pytest
 
-from pilot_proxy import cli
+from pilotproxy import cli
 
 
 def test_main_takes_sigint_back_from_an_ignoring_parent():

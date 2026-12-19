@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 from scipy.stats import beta, binom
 
-from pilot_proxy.testbench import fine_validation_stats as fa
+from pilotproxy.testbench import fine_validation_stats as fa
 
 
 IID = {"independent_null": True, "independence_source": "fixed iid test generator"}

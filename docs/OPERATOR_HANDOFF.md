@@ -30,7 +30,7 @@ Freeze these bundle fields for every bound detector row of CH14 to CH36. CH37 is
 |---|---|
 | Receiver binding | Physical channel, receiver frequency ID, weights and preprocessing |
 | Fine score | `decision_version` `fine_decision_v3` |
-| Word | Exact integer `cfar_multiplier_q16` of each bound channel, from the word table of `pilot-proxy fixed-words` |
+| Word | Exact integer `cfar_multiplier_q16` of each bound channel, from the word table of `pilotproxy fixed-words` |
 | Control word | Exact integer `cfar_multiplier_q16` of CH37, given with `--control-word-q16` |
 | Provenance | The `fixed_word` record, with the word table's SHA-256 and digest, and, after the detect-only run, the `mask_qualification` record with the SHA-256 of that run's report and the reviewer |
 | Validity | Summed inputs and applicable receiver/input conditions |
@@ -41,7 +41,7 @@ The bundle fixes no search geometry. A pilot anywhere in the channel is searched
 
 Freeze the word table and the channels to bind before the detect-only run. Never change a word on the results of a run. CH37 is a control channel, and a null on CH37 does not show a null on every channel. Synthetic qualification must stay labeled as synthetic. Account for temporal dependence before binomial confidence bounds are used on telescope observations.
 
-`pilot-proxy export-runtime-weight-bundle` exports the channels to mask and the control, and `pilot-proxy bind-fixed-words` binds the words detect-only (Steps 2 and 3 of [RUNNING_THE_DETECTOR.md](RUNNING_THE_DETECTOR.md)). After the detect-only run, the same words are bound again with `--qualify` and that run's report, which writes the `mask_qualification` record Kotekan requires before it masks.
+`pilotproxy export-runtime-weight-bundle` exports the channels to mask and the control, and `pilotproxy bind-fixed-words` binds the words detect-only (Steps 2 and 3 of [RUNNING_THE_DETECTOR.md](RUNNING_THE_DETECTOR.md)). After the detect-only run, the same words are bound again with `--qualify` and that run's report, which writes the `mask_qualification` record Kotekan requires before it masks.
 
 Bind only channels that carry a word. A bound channel whose profile is still `pending_campaign` stops the whole kotekan instance at its first voltage frame on any node where that channel binds, and on the Pathfinder this stops the correlators of that node as well. A channel with no word can be handled in two ways. It can be dropped from the exported bundle, so that it stays unbound and its `dtv_stat` row holds `[0, 2^64 - 1]`, which every word keeps. It can also be listed in the `permanent_mask_freq_ids` of the detector and `DtvRfiMask`, so that the detector does not evaluate it and the applied mask rejects it outright. That list may name only receiver IDs present on the node, and the Pathfinder template does not set it yet.
 
@@ -52,7 +52,7 @@ The word table gives a word for every channel. It does not say whether a channel
 In the matching PilotProxy environment, validate the release bundle:
 
 ```sh
-pilot-proxy validate-runtime-weight-bundle --bundle-dir "$DTV_RELEASE_BUNDLE"
+pilotproxy validate-runtime-weight-bundle --bundle-dir "$DTV_RELEASE_BUNDLE"
 ```
 
 Set `DTV_RELEASE_BUNDLE` to the immutable bundle directory recorded in the manifest. Preserve the result and the hashes of all bundle files. Each requested profile must have `fine_calibration.status: calibrated` with its accepted constants and provenance. Schema validation checks the form of the words and says nothing about their quality. Integration-test bundles marked `calibrated` are synthetic fixtures and must never become release bundles.
@@ -73,7 +73,7 @@ The shipped templates record `dtv_mask` and, with kotekan#1924, `dtv_stat`. On t
 
 Applied release requires a validated way to mark or exclude every invalid detector decision. On the Pathfinder, `DtvRfiMask` masks a frame with `d_rho = 0`. That path must be shown on recorded data. Sampling and logs cannot show that coverage. An unresolved invalid-support path blocks applied release even when sampled replay passes, although shadow commissioning can still measure the gap.
 
-Use `pilot-proxy replay-fine-capture --plan capture_plan.json --output-dir new_replay` and `pilot-proxy validate-fine-capture-replay --replay-dir new_replay` for the capture-specific fine path. The [capture replay guide](CAPTURE_FINE_REPLAY.md) supplies the pinned native format, contracts, failure interpretation, and a reproducible synthetic example. The replay preserves invalid decisions. It checks the masks and every `dtv_stat` row exactly. It cannot yet read a capture recorded by a current Kotekan build (see the guide). Kotekan's `tests/verify_pilotproxy_pipeline.py` checks the fine masks and exact coarse powers of the stage on a small synthetic fixture. Actual telescope replay with a verified receiver state is still a release requirement, since the synthetic examples test only the plumbing of the commands.
+Use `pilotproxy replay-fine-capture --plan capture_plan.json --output-dir new_replay` and `pilotproxy validate-fine-capture-replay --replay-dir new_replay` for the capture-specific fine path. The [capture replay guide](CAPTURE_FINE_REPLAY.md) supplies the pinned native format, contracts, failure interpretation, and a reproducible synthetic example. The replay preserves invalid decisions. It checks the masks and every `dtv_stat` row exactly. It cannot yet read a capture recorded by a current Kotekan build (see the guide). Kotekan's `tests/verify_pilotproxy_pipeline.py` checks the fine masks and exact coarse powers of the stage on a small synthetic fixture. Actual telescope replay with a verified receiver state is still a release requirement, since the synthetic examples test only the plumbing of the commands.
 
 Apply masking only after the shadow acceptance is signed and the site-approved configuration shows that both the correlation and the valid-sample counts consume the same `DtvRfiMask` output. On the Pathfinder, this is `/dtv_mask_enabled`, and its `frac_dtv_mask_enabled` in the visibility files shows when it was on. Validate the block alignment and the resulting masked and unmasked 10-second visibility and count products. Save this acceptance apart from the word table. The acceptance leaves the word of each channel unchanged.
 
@@ -115,4 +115,4 @@ Ship a small human-readable manifest next to the bundle. It contains:
 
 Run results are kept in fields of their own, apart from the word table. Store an example of a successful run and an example of a failed or invalid-frame run, so that the next operator knows what each looks like.
 
-The implementation is in `src/pilot_proxy/runtime_bundle.py`, `src/pilot_proxy/fine_decision.py`, `src/pilot_proxy/fixed_word.py` and `src/pilot_proxy/fixed_word_bundle.py` of this repository, and in `lib/cuda/cudaPilotProxyDetector.cpp`, `lib/stages/DtvRfiMask.cpp`, `config/chord/dtv.j2`, `config/chord/recv.j2`, `config/chime/dtv.j2` and `tests/test_pilotproxy_integration.py` of Kotekan. Record the reviewed revisions and the evidence paths in the release manifest, since a path alone does not pin a version.
+The implementation is in `src/pilotproxy/runtime_bundle.py`, `src/pilotproxy/fine_decision.py`, `src/pilotproxy/fixed_word.py` and `src/pilotproxy/fixed_word_bundle.py` of this repository, and in `lib/cuda/cudaPilotProxyDetector.cpp`, `lib/stages/DtvRfiMask.cpp`, `config/chord/dtv.j2`, `config/chord/recv.j2`, `config/chime/dtv.j2` and `tests/test_pilotproxy_integration.py` of Kotekan. Record the reviewed revisions and the evidence paths in the release manifest, since a path alone does not pin a version.

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from pilot_proxy.reference_channelizer import (
+from pilotproxy.reference_channelizer import (
     REFERENCE_ADC_SAMPLE_RATE_HZ,
     REFERENCE_BAND_LOWER_HZ,
     ReferenceChannelizerSpec,
@@ -13,8 +13,8 @@ from pilot_proxy.reference_channelizer import (
     reference_channel_frequencies_hz,
     sinc_hamming_pfb_response,
 )
-from pilot_proxy.detector_reference import quantize_complex_numpy
-from pilot_proxy.detector_geometry import stream_time_block_to_detector_matrix
+from pilotproxy.detector_reference import quantize_complex_numpy
+from pilotproxy.detector_geometry import stream_time_block_to_detector_matrix
 
 PFB_TEST_TAPS = 4
 PFB_TEST_SAMPLES = 8

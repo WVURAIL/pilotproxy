@@ -22,7 +22,7 @@ import pathlib
 import numpy as np
 import pytest
 
-from pilot_proxy.fxfft import (
+from pilotproxy.fxfft import (
     INPUT_ABS_MAX,
     TWIDDLE_Q15,
     fine_power_fx,

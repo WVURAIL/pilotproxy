@@ -2,7 +2,7 @@ PYTHON ?= python3
 NVCC ?= nvcc
 GNURADIO_PYTHON ?= /usr/bin/python3
 GNURADIO_ENV ?= PYTHONNOUSERSITE=1
-CUDA_CACHE_DIR ?= $(HOME)/.cache/pilot_proxy
+CUDA_CACHE_DIR ?= $(HOME)/.cache/pilotproxy
 CUDA_LIB := cuda/libpilotproxy.so
 CACHED_CUDA_LIB := $(CUDA_CACHE_DIR)/libpilotproxy.so
 PYTHON_TEST_ENV := MPLBACKEND=Agg PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PILOT_PROXY_USE_TEX=0 PYTHONPATH=src
@@ -62,23 +62,23 @@ release-check:
 	$(PYTHON_TEST_ENV) $(PYTHON) -m compileall -q src tests
 	$(PYTHON_TEST_ENV) $(PYTHON) -m pytest tests -q
 	$(MAKE) -C cuda clean test_c_header test_ref
-	PYTHONPATH=src $(PYTHON) -m pilot_proxy.cli check-profile \
+	PYTHONPATH=src $(PYTHON) -m pilotproxy.cli check-profile \
 	    --receiver-profile configs/receiver_profiles/reference_800mhz_pfb.json
-	PYTHONPATH=src $(PYTHON) -m pilot_proxy.cli check-layout \
+	PYTHONPATH=src $(PYTHON) -m pilotproxy.cli check-layout \
 	    --receiver-profile configs/receiver_profiles/reference_800mhz_pfb.json
-	PYTHONPATH=src $(PYTHON) -m pilot_proxy.cli check-layout \
+	PYTHONPATH=src $(PYTHON) -m pilotproxy.cli check-layout \
 	    --receiver-profile configs/receiver_profiles/chime_dtv_fengine.json \
 	    --stream-map configs/stream_maps/chime_feed_pol_example.json
 	tmpdir="$$(mktemp -d)"; \
 	trap 'rm -rf "$$tmpdir"' EXIT; \
-	PYTHONPATH=src $(PYTHON) -m pilot_proxy.cli export-runtime-weight-bundle \
+	PYTHONPATH=src $(PYTHON) -m pilotproxy.cli export-runtime-weight-bundle \
 	    --receiver-profile configs/receiver_profiles/chime_dtv_fengine.json \
 	    --weight-coordinate-system post_nyquist_zone_normalization \
 	    --physical-channel-range 14:36 \
 	    --output-dir "$$tmpdir"; \
-	PYTHONPATH=src $(PYTHON) -m pilot_proxy.cli validate-runtime-weight-bundle \
+	PYTHONPATH=src $(PYTHON) -m pilotproxy.cli validate-runtime-weight-bundle \
 	    --bundle-dir "$$tmpdir"
-	PYTHONPATH=src $(PYTHON) -m pilot_proxy.cli list-channels
+	PYTHONPATH=src $(PYTHON) -m pilotproxy.cli list-channels
 	$(MAKE) -C cuda clean
 
 commit-check:
@@ -91,7 +91,7 @@ code-only-cut:
 
 release-clean:
 	rm -rf .pytest_cache .ruff_cache .idea build dist generated inspection \
-	    __pycache__ src/pilot_proxy.egg-info docs/auxil docs/out docs/generated
+	    __pycache__ src/pilotproxy.egg-info docs/auxil docs/out docs/generated
 	find src tests scripts tools -type d -name __pycache__ -prune \
 	    -exec rm -rf {} +
 	$(MAKE) -C cuda clean
@@ -102,10 +102,10 @@ freeze-check:
 	$(MAKE) commit-check
 
 generate-atsc:
-	$(GNURADIO_ENV) PYTHONPATH=src $(GNURADIO_PYTHON) -m pilot_proxy.testbench.generate_atsc_signal
+	$(GNURADIO_ENV) PYTHONPATH=src $(GNURADIO_PYTHON) -m pilotproxy.testbench.generate_atsc_signal
 
 audit-atsc:
-	PYTHONPATH=src $(PYTHON) -m pilot_proxy.testbench.audit_atsc_signal \
+	PYTHONPATH=src $(PYTHON) -m pilotproxy.testbench.audit_atsc_signal \
 	    --input-iq generated/atsc/atsc_8vsb_complex64.cfile \
 	    --fail-on-quality
 

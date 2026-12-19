@@ -352,7 +352,7 @@ int PilotProxy_Supports_RowSums(void);
  *
  * Determinism and exactness contract:
  *   - the transform is the frozen fxfft256 v1 specification
- *     (src/pilot_proxy/fxfft.py, golden vectors
+ *     (src/pilotproxy/fxfft.py, golden vectors
  *     tests/data/fxfft256_golden_v1.npz), and this implementation must match
  *     the reference bit for bit
  *   - every accumulation is an exact integer addition, so the output is
@@ -362,7 +362,7 @@ int PilotProxy_Supports_RowSums(void);
  *
  * This entry applies no decision policy. The statistic of fine decision v3
  * is formed downstream from these exact sums
- * (PilotProxy_Compute_FineStatV3_U64 and src/pilot_proxy/fine_decision.py).
+ * (PilotProxy_Compute_FineStatV3_U64 and src/pilotproxy/fine_decision.py).
  *
  * windows_per_stream must equal 128, the frozen transform length, and
  * num_weight_terms must equal the compiled weight-term count. The output
@@ -441,7 +441,7 @@ int PilotProxy_Supports_FusedFine(void);
  * The consumer decides with pilotproxy_v3_keep() (pilotproxy_decision.h).
  * d_rho is zero only when at least half of the even bins have den = 0, and the
  * block then has no decision. d_stat_out holds 2 * batch values. The
- * acceptance test is equality with pilot_proxy.fine_decision.fine_stat_v3 over
+ * acceptance test is equality with pilotproxy.fine_decision.fine_stat_v3 over
  * the same exact powers (tests/kernel/test_fine_stat_gpu.py).
  */
 void PilotProxy_Compute_FineStatV3_U64(

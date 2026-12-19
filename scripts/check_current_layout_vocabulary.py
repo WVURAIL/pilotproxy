@@ -8,12 +8,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SURFACES = (
-    ROOT / "src/pilot_proxy/detector_geometry.py",
-    ROOT / "src/pilot_proxy/integration/__init__.py",
-    ROOT / "src/pilot_proxy/integration/schemas.py",
-    ROOT / "src/pilot_proxy/integration/packing.py",
-    ROOT / "src/pilot_proxy/integration/stream_layout.py",
-    ROOT / "src/pilot_proxy/chime/frame_adapter.py",
+    ROOT / "src/pilotproxy/detector_geometry.py",
+    ROOT / "src/pilotproxy/integration/__init__.py",
+    ROOT / "src/pilotproxy/integration/schemas.py",
+    ROOT / "src/pilotproxy/integration/packing.py",
+    ROOT / "src/pilotproxy/integration/stream_layout.py",
+    ROOT / "src/pilotproxy/chime/frame_adapter.py",
     ROOT / "tests/core/test_frame_geometry_adapter.py",
     ROOT / "tests/core/test_chord_profiles.py",
     ROOT / "tests/core/test_integration_contract.py",

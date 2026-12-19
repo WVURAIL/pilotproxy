@@ -1,0 +1,422 @@
+# coding=utf-8
+"""Detector input layout and block-to-kernel geometry helpers."""
+
+from __future__ import annotations
+
+import argparse
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any
+
+import numpy as np
+
+from pilotproxy.schema_identity import schema_token
+
+# A real ADC sampling at f_s puts the RF band [(n - 1) f_s / 2, n f_s / 2] in
+# Nyquist zone n. Even zones fold the band onto baseband mirrored, so the
+# frequency runs backwards in every coarse channel. Odd zones keep it upright.
+# CHIME samples 400-800 MHz at 800 MS/s (zone 2, mirrored), and CHORD samples
+# 300-1500 MHz at 3.2 GS/s (zone 1).
+DEFAULT_NYQUIST_ZONE = 1
+MIRRORED_NYQUIST_ZONE = 2
+# Profiles, manifests, and bundles written before the zone was recorded state
+# only its parity, under this key, as "normal" (odd) or "inverted" (even).
+OLD_FREQUENCY_AXIS_KEY = "spectral_sense"
+OLD_FREQUENCY_AXIS_VALUES = {
+    "normal": DEFAULT_NYQUIST_ZONE,
+    "inverted": MIRRORED_NYQUIST_ZONE,
+}
+STREAM_LAYOUT_SCHEMA_NAME = "pilotproxy_stream_layout"
+STREAM_LAYOUT_SCHEMA_REVISION = 1
+STREAM_LAYOUT_SCHEMA_TOKEN = schema_token(
+    STREAM_LAYOUT_SCHEMA_NAME, STREAM_LAYOUT_SCHEMA_REVISION
+)
+COMBINE_MODE_COMBINED_STREAMS = "incoherent_power_sum_over_streams"
+COMBINE_MODE_PER_STREAM_DIAGNOSTIC = "per_stream_diagnostic"
+SUPPORTED_COMBINE_MODES = frozenset(
+    {
+        COMBINE_MODE_COMBINED_STREAMS,
+        COMBINE_MODE_PER_STREAM_DIAGNOSTIC,
+    }
+)
+
+
+def normalize_nyquist_zone(value: Any | None) -> int:
+    """Return a validated Nyquist zone (a positive integer, with None read as 1).
+
+    The words of the old ``spectral_sense`` key are read as the zone parity
+    they stated: "normal" as zone 1, "inverted" as zone 2.
+    """
+    if value is None:
+        return DEFAULT_NYQUIST_ZONE
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text in OLD_FREQUENCY_AXIS_VALUES:
+            return OLD_FREQUENCY_AXIS_VALUES[text]
+        if not text.isdigit():
+            raise ValueError(
+                f"nyquist_zone must be a positive integer, got {value!r}"
+            )
+        value = int(text)
+    if isinstance(value, bool) or not isinstance(value, (int, np.integer)):
+        raise ValueError(f"nyquist_zone must be a positive integer, got {value!r}")
+    zone = int(value)
+    if zone < 1:
+        raise ValueError(f"nyquist_zone must be a positive integer, got {value!r}")
+    return zone
+
+
+def nyquist_zone_from_old_word(value: str) -> int:
+    """Read an old ``spectral_sense`` word ("normal" or "inverted") as a zone."""
+    text = str(value).strip().lower()
+    if text not in OLD_FREQUENCY_AXIS_VALUES:
+        raise ValueError(
+            f"expected one of {sorted(OLD_FREQUENCY_AXIS_VALUES)}, got {value!r}"
+        )
+    return OLD_FREQUENCY_AXIS_VALUES[text]
+
+
+def add_nyquist_zone_argument(parser: argparse.ArgumentParser, *, help: str) -> None:
+    """Add ``--nyquist-zone`` (default 1) to a command-line parser.
+
+    The old flag ``--spectral-sense normal|inverted`` is accepted as zone 1
+    or 2 and is hidden from the help text.
+    """
+    parser.add_argument(
+        "--nyquist-zone",
+        dest="nyquist_zone",
+        type=normalize_nyquist_zone,
+        default=DEFAULT_NYQUIST_ZONE,
+        help=help,
+    )
+    parser.add_argument(
+        "--spectral-sense",
+        dest="nyquist_zone",
+        type=nyquist_zone_from_old_word,
+        help=argparse.SUPPRESS,
+    )
+
+
+def nyquist_zone_is_mirrored(value: Any | None) -> bool:
+    """Return True when the channel-internal spectrum is mirrored (even zone).
+
+    A mirrored channel needs its detector windows time-reversed before the
+    kernel, and its RF offsets enter the fine grid with the opposite sign.
+    """
+    return normalize_nyquist_zone(value) % 2 == 0
+
+
+def frequency_axis_nyquist_zone(
+    frequency_axis: Mapping[str, Any], *, context: str = "frequency_axis"
+) -> int | None:
+    """Read ``nyquist_zone``, or the old ``spectral_sense`` word, from a mapping.
+
+    Returns None when neither key is present. A mapping that carries both
+    keys must have them agree.
+    """
+    zone = frequency_axis.get("nyquist_zone")
+    old = frequency_axis.get(OLD_FREQUENCY_AXIS_KEY)
+    if zone is None and old is None:
+        return None
+    if old is not None:
+        word = str(old).strip().lower()
+        if word not in OLD_FREQUENCY_AXIS_VALUES:
+            raise ValueError(
+                f"{context}.{OLD_FREQUENCY_AXIS_KEY} must be one of "
+                f"{sorted(OLD_FREQUENCY_AXIS_VALUES)}, got {old!r}"
+            )
+        if zone is None:
+            return OLD_FREQUENCY_AXIS_VALUES[word]
+        if nyquist_zone_is_mirrored(zone) != (word == "inverted"):
+            raise ValueError(
+                f"{context}: nyquist_zone={zone!r} disagrees with "
+                f"{OLD_FREQUENCY_AXIS_KEY}={old!r}"
+            )
+    if isinstance(zone, bool) or not isinstance(zone, int):
+        raise ValueError(f"{context}.nyquist_zone must be an integer, got {zone!r}")
+    return normalize_nyquist_zone(zone)
+
+
+def predicted_pilot_fine_bin(
+    *,
+    pilot_rf_hz: float,
+    coarse_center_hz: float,
+    sample_rate_hz: float,
+    detector_window_samples: int,
+    nfft: int,
+    nyquist_zone: Any | None,
+    pad_factor: int = 2,
+) -> int:
+    """Predict the pilot's fine-bin position from the receiver geometry.
+
+    The weights target the nearest coarse detector bin. Any remaining
+    frequency offset appears in the window-axis spectrum, so the pilot
+    need not lie at fine bin zero.
+
+    The mirrored, even-zone mapping was confirmed on all six strong
+    carriers of 2018 to 2026. Their positions are found to be about 30
+    bins or less from the prediction. The remaining displacement is each
+    station's carrier offset.
+    """
+    windows = int(nfft) // int(detector_window_samples)
+    fine_bins = int(pad_factor) * windows
+    coarse_bin_hz = float(sample_rate_hz) / float(detector_window_samples)
+    fine_bin_hz = coarse_bin_hz / float(fine_bins)
+    zone_sign = -1.0 if nyquist_zone_is_mirrored(nyquist_zone) else 1.0
+    eff_hz = zone_sign * (float(pilot_rf_hz) - float(coarse_center_hz))
+    resid_hz = eff_hz - round(eff_hz / coarse_bin_hz) * coarse_bin_hz
+    return int(round(resid_hz / fine_bin_hz)) % fine_bins
+
+
+@dataclass(frozen=True)
+class DetectorFrameLayout:
+    """Canonical receiver-frame geometry for one detector decision."""
+
+    frame_size_samples: int
+    detector_window_samples: int
+    num_input_streams: int
+    num_selected_channels: int = 1
+    combine_mode: str = COMBINE_MODE_COMBINED_STREAMS
+
+    def __post_init__(self) -> None:
+        frame_size = int(self.frame_size_samples)
+        window = int(self.detector_window_samples)
+        inputs = int(self.num_input_streams)
+        channels = int(self.num_selected_channels)
+        combine_mode = str(self.combine_mode)
+        if frame_size <= 0:
+            raise ValueError("frame_size_samples must be positive.")
+        if window <= 0:
+            raise ValueError("detector_window_samples must be positive.")
+        if inputs <= 0:
+            raise ValueError("num_input_streams must be positive.")
+        if channels <= 0:
+            raise ValueError("num_selected_channels must be positive.")
+        if frame_size % window != 0:
+            raise ValueError(
+                "frame_size_samples must be an integer multiple of "
+                "detector_window_samples: "
+                f"frame_size_samples={frame_size}, "
+                f"detector_window_samples={window}"
+            )
+        if combine_mode not in SUPPORTED_COMBINE_MODES:
+            raise ValueError(f"unsupported combine_mode: {combine_mode!r}")
+        object.__setattr__(self, "frame_size_samples", frame_size)
+        object.__setattr__(self, "detector_window_samples", window)
+        object.__setattr__(self, "num_input_streams", inputs)
+        object.__setattr__(self, "num_selected_channels", channels)
+        object.__setattr__(self, "combine_mode", combine_mode)
+
+    @property
+    def windows_per_stream(self) -> int:
+        return self.frame_size_samples // self.detector_window_samples
+
+    @property
+    def num_streams(self) -> int:
+        return self.num_input_streams * self.num_selected_channels
+
+    @property
+    def detector_rows_per_frame(self) -> int:
+        return self.num_streams * self.windows_per_stream
+
+    @property
+    def samples_per_result(self) -> int:
+        return self.frame_size_samples * self.num_streams
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "schema_version": STREAM_LAYOUT_SCHEMA_TOKEN,
+            "frame_size_samples": self.frame_size_samples,
+            "detector_window_samples": self.detector_window_samples,
+            "windows_per_stream": self.windows_per_stream,
+            "num_input_streams": self.num_input_streams,
+            "num_selected_channels": self.num_selected_channels,
+            "num_streams": self.num_streams,
+            "detector_rows_per_frame": self.detector_rows_per_frame,
+            "samples_per_result": self.samples_per_result,
+            "combine_mode": self.combine_mode,
+        }
+
+
+def flatten_feed_channel_streams(feed_channel_streams: np.ndarray) -> np.ndarray:
+    """Flatten feed/channel/time data into stream/time data.
+
+    The stream order is feed-major, then selected-channel-major.
+    """
+    arr = np.asarray(feed_channel_streams)
+    if arr.ndim != 3:
+        raise ValueError(
+            "feed_channel_streams must have shape (feed, channel, time); "
+            f"got shape={arr.shape}"
+        )
+    num_feeds, num_selected_channels, samples = arr.shape
+    if num_feeds <= 0 or num_selected_channels <= 0 or samples <= 0:
+        raise ValueError(
+            "feed_channel_streams axes must all be non-empty; "
+            f"got shape={arr.shape}"
+        )
+    return np.ascontiguousarray(arr.reshape(num_feeds * num_selected_channels, samples))
+
+
+def build_stream_map(
+    *,
+    num_feeds: int,
+    selected_channel_indices: list[int],
+    physical_channel: int | None = None,
+) -> list[dict[str, int | None]]:
+    """Build metadata for feed/channel streams flattened into kernel rows."""
+    feeds = int(num_feeds)
+    if feeds <= 0:
+        raise ValueError("num_feeds must be positive.")
+    if not selected_channel_indices:
+        raise ValueError("selected_channel_indices must not be empty.")
+
+    stream_map: list[dict[str, int | None]] = []
+    stream_index = 0
+    for feed_index in range(feeds):
+        for channel_index in selected_channel_indices:
+            stream_map.append(
+                {
+                    "stream_index": int(stream_index),
+                    "feed_index": int(feed_index),
+                    "selected_channel_index": int(channel_index),
+                    "physical_channel": (
+                        None if physical_channel is None else int(physical_channel)
+                    ),
+                }
+            )
+            stream_index += 1
+    return stream_map
+
+
+def block_time_stream_to_detector_matrix(
+    block: np.ndarray,
+    *,
+    detector_window_samples: int,
+    time_axis: int = 0,
+    stream_axis: int = 1,
+) -> np.ndarray:
+    """Convert a time-by-stream block into row-major detector windows."""
+    arr = np.asarray(block)
+    if arr.ndim != 2:
+        raise ValueError(
+            f"block must be 2D with axes (time, stream); got shape={arr.shape}"
+        )
+    time_axis = int(time_axis)
+    stream_axis = int(stream_axis)
+    if time_axis < 0:
+        time_axis += arr.ndim
+    if stream_axis < 0:
+        stream_axis += arr.ndim
+    if time_axis == stream_axis:
+        raise ValueError("time_axis and stream_axis must be different.")
+    if time_axis not in (0, 1) or stream_axis not in (0, 1):
+        raise ValueError("time_axis and stream_axis must identify the two axes.")
+
+    time_stream = np.moveaxis(arr, (time_axis, stream_axis), (0, 1))
+    layout = DetectorFrameLayout(
+        frame_size_samples=int(time_stream.shape[0]),
+        detector_window_samples=int(detector_window_samples),
+        num_input_streams=int(time_stream.shape[1]),
+    )
+    windows = time_stream.reshape(
+        layout.windows_per_stream,
+        layout.detector_window_samples,
+        layout.num_streams,
+    )
+    detector_matrix = np.transpose(windows, (2, 0, 1)).reshape(
+        layout.detector_rows_per_frame,
+        layout.detector_window_samples,
+    )
+    return np.ascontiguousarray(detector_matrix)
+
+
+def stream_time_block_to_detector_matrix(
+    streams: np.ndarray,
+    *,
+    detector_window_samples: int,
+) -> np.ndarray:
+    """Convert stream-by-time data into row-major detector windows."""
+    return block_time_stream_to_detector_matrix(
+        streams,
+        detector_window_samples=detector_window_samples,
+        time_axis=1,
+        stream_axis=0,
+    )
+
+
+def stack_stream_time_blocks(
+    streams: np.ndarray,
+    *,
+    detector_window_samples: int,
+    frame_size_samples: int,
+    block_step_samples: int,
+    num_blocks: int,
+) -> np.ndarray:
+    """Build a batch of detector matrices from stream-major time series."""
+    streams = np.asarray(streams)
+    if streams.ndim != 2:
+        raise ValueError(
+            "streams must be 2D with shape (stream, time); "
+            f"got shape={streams.shape}"
+        )
+    if num_blocks < 1:
+        raise ValueError("num_blocks must be >= 1.")
+    if block_step_samples <= 0:
+        raise ValueError("block_step_samples must be positive.")
+
+    blocks = []
+    for block_index in range(int(num_blocks)):
+        start = block_index * int(block_step_samples)
+        stop = start + int(frame_size_samples)
+        if stop > streams.shape[1]:
+            raise ValueError(
+                "not enough time samples to build requested blocks: "
+                f"block_index={block_index}, stop={stop}, available={streams.shape[1]}"
+            )
+        blocks.append(
+            stream_time_block_to_detector_matrix(
+                streams[:, start:stop],
+                detector_window_samples=detector_window_samples,
+            )
+        )
+    return np.ascontiguousarray(np.stack(blocks))
+
+
+def apply_nyquist_zone_to_detector_matrix(
+    detector_matrix: np.ndarray,
+    *,
+    nyquist_zone: Any | None,
+) -> np.ndarray:
+    """Time-reverse each detector window when the Nyquist zone is mirrored."""
+    arr = np.asarray(detector_matrix)
+    if nyquist_zone_is_mirrored(nyquist_zone):
+        return np.ascontiguousarray(np.flip(arr, axis=-1))
+    return np.ascontiguousarray(arr)
+
+
+__all__ = [
+    "COMBINE_MODE_COMBINED_STREAMS",
+    "COMBINE_MODE_PER_STREAM_DIAGNOSTIC",
+    "DEFAULT_NYQUIST_ZONE",
+    "DetectorFrameLayout",
+    "MIRRORED_NYQUIST_ZONE",
+    "OLD_FREQUENCY_AXIS_KEY",
+    "OLD_FREQUENCY_AXIS_VALUES",
+    "STREAM_LAYOUT_SCHEMA_NAME",
+    "STREAM_LAYOUT_SCHEMA_REVISION",
+    "STREAM_LAYOUT_SCHEMA_TOKEN",
+    "SUPPORTED_COMBINE_MODES",
+    "add_nyquist_zone_argument",
+    "apply_nyquist_zone_to_detector_matrix",
+    "block_time_stream_to_detector_matrix",
+    "build_stream_map",
+    "flatten_feed_channel_streams",
+    "frequency_axis_nyquist_zone",
+    "normalize_nyquist_zone",
+    "nyquist_zone_from_old_word",
+    "nyquist_zone_is_mirrored",
+    "predicted_pilot_fine_bin",
+    "stack_stream_time_blocks",
+    "stream_time_block_to_detector_matrix",
+]

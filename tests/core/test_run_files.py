@@ -4,9 +4,9 @@ import h5py
 import numpy as np
 import pytest
 
-from pilot_proxy.run_files import expand_paths as _expand
-from pilot_proxy.run_files import combine, iter_windows, read_attrs, split, windows
-from pilot_proxy.run_files import ordered_run_files, read_rows
+from pilotproxy.run_files import expand_paths as _expand
+from pilotproxy.run_files import combine, iter_windows, read_attrs, split, windows
+from pilotproxy.run_files import ordered_run_files, read_rows
 
 from kotekan_files import write_frames_file
 

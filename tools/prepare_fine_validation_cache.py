@@ -19,10 +19,10 @@ ROOT = Path(__file__).resolve().parents[1]
 RAIL = ROOT.parent
 sys.path.insert(0, str(ROOT/'src'))
 
-from pilot_proxy.detector_weights import DetectorWeightBank
-from pilot_proxy.detector_reference import unpack_packed_complex
-from pilot_proxy.detector_geometry import stream_time_block_to_detector_matrix
-from pilot_proxy.reference_channelizer import (
+from pilotproxy.detector_weights import DetectorWeightBank
+from pilotproxy.detector_reference import unpack_packed_complex
+from pilotproxy.detector_geometry import stream_time_block_to_detector_matrix
+from pilotproxy.reference_channelizer import (
     ReferenceChannelizerSpec, complex_envelope_to_real_adc_blocks,
     complex_envelope_to_real_adc_blocks_gpu,
     channelize_real_blocks_to_reference_channels,
@@ -180,7 +180,7 @@ def freeze(args):
             sources[str(Path(source).resolve())]=sha(source)
     out.mkdir(parents=True)
     for source in sources:
-        target=out/'source_snapshots/pilot-proxy'/Path(source).relative_to(ROOT)
+        target=out/'source_snapshots/pilotproxy'/Path(source).relative_to(ROOT)
         target.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(source,target)
     plan={'schema':'fine-validation-pfb-cache-plan-v1','frozen_utc':utc(),'runtime':runtime(args.backend),
           'source_sha256':sources,'preparation':str(prep),'preparation_plan_sha256':sha(prep/'plan.json'),

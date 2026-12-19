@@ -35,15 +35,15 @@ ROOT = Path(__file__).resolve().parents[1]
 RAIL = ROOT.parent
 sys.path.insert(0, str(ROOT / "src"))
 
-from pilot_proxy.detector_weights import DetectorWeightBank
-from pilot_proxy.kernel import PilotProxyKernel
-from pilot_proxy.testbench.evaluate_snr import _ideal_float_weights_from_layout
-from pilot_proxy.testbench.fine_validation_gpu import (
+from pilotproxy.detector_weights import DetectorWeightBank
+from pilotproxy.kernel import PilotProxyKernel
+from pilotproxy.testbench.evaluate_snr import _ideal_float_weights_from_layout
+from pilotproxy.testbench.fine_validation_gpu import (
     ALL_STAGES,
     FineValidationEngine,
     prepare_null_input,
 )
-from pilot_proxy.testbench.sensitivity_study import (
+from pilotproxy.testbench.sensitivity_study import (
     STAGE_FIXED_FLOAT_DECISION,
     STAGE_FIXED_Q16_CPU,
 )
@@ -841,8 +841,8 @@ def freeze(args):
         ):
             sources[str(Path(source).resolve())] = sha(source)
     for path in [
-        ROOT / "src/pilot_proxy/testbench/fine_validation_stats.py",
-        ROOT / "src/pilot_proxy/testbench/fine_validation_scores.py",
+        ROOT / "src/pilotproxy/testbench/fine_validation_stats.py",
+        ROOT / "src/pilotproxy/testbench/fine_validation_scores.py",
         ROOT / "tools/reduce_fine_validation.py",
     ]:
         if not path.is_file():

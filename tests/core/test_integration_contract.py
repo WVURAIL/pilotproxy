@@ -7,16 +7,16 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from pilot_proxy.atsc_channels import physical_channel_to_pilot_hz
-from pilot_proxy.detector_contract import (
+from pilotproxy.atsc_channels import physical_channel_to_pilot_hz
+from pilotproxy.detector_contract import (
     INPUT_COORDINATE_POST_NYQUIST_ZONE_NORMALIZED,
     WEIGHT_COORDINATE_POST_NYQUIST_ZONE,
     WEIGHT_COORDINATE_RAW_INPUT,
 )
-from pilot_proxy.detector_geometry import MIRRORED_NYQUIST_ZONE
-from pilot_proxy.detector_reference import quantize_complex_numpy
-from pilot_proxy.detector_weights import DetectorWeightBank
-from pilot_proxy.integration import (
+from pilotproxy.detector_geometry import MIRRORED_NYQUIST_ZONE
+from pilotproxy.detector_reference import quantize_complex_numpy
+from pilotproxy.detector_weights import DetectorWeightBank
+from pilotproxy.integration import (
     COMBINE_MODE_COMBINED_STREAMS,
     COMBINE_MODE_PER_STREAM_DIAGNOSTIC,
     DetectorFrameLayout,
@@ -37,13 +37,13 @@ from pilot_proxy.integration import (
     validate_weight_manifest_profile_hash,
     write_weight_bank_from_receiver_profile,
 )
-from pilot_proxy.integration.packing import pack_channelized_streams_for_detector
-from pilot_proxy.integration.receiver_profile import load_receiver_profile
-from pilot_proxy.integration.stream_layout import (
+from pilotproxy.integration.packing import pack_channelized_streams_for_detector
+from pilotproxy.integration.receiver_profile import load_receiver_profile
+from pilotproxy.integration.stream_layout import (
     load_stream_map,
     validate_integration_compatibility,
 )
-from pilot_proxy.paths import DEFAULT_WEIGHTS_PATH
+from pilotproxy.paths import DEFAULT_WEIGHTS_PATH
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CONFIGS_DIR = REPO_ROOT / "configs"

@@ -10,10 +10,10 @@ import subprocess
 import numpy as np
 import pytest
 
-from pilot_proxy.fine_decision import fine_stat_v3
-from pilot_proxy.fxfft import fine_power_fx
+from pilotproxy.fine_decision import fine_stat_v3
+from pilotproxy.fxfft import fine_power_fx
 from gpu import cuda_available
-from pilot_proxy.kernel import PilotProxyKernel
+from pilotproxy.kernel import PilotProxyKernel
 
 pytestmark = pytest.mark.cuda
 ROOT = Path(__file__).resolve().parents[2]

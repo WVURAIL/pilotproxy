@@ -7,7 +7,7 @@ import math
 import numpy as np
 import pytest
 
-from pilot_proxy.json_utils import json_dumps_strict, json_safe, load_json_object
+from pilotproxy.json_utils import json_dumps_strict, json_safe, load_json_object
 
 FINITE_FLOAT32_VALUE = 1.5
 STRICT_JSON_GOOD_VALUE = 2.0

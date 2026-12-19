@@ -6,14 +6,14 @@ from pathlib import Path
 
 import pytest
 
-from pilot_proxy.detector_contract import (
+from pilotproxy.detector_contract import (
     INPUT_COORDINATE_POST_NYQUIST_ZONE_NORMALIZED,
     INPUT_COORDINATE_RAW_INPUT,
     WEIGHT_COORDINATE_POST_NYQUIST_ZONE,
     WEIGHT_COORDINATE_RAW_INPUT,
 )
-from pilot_proxy.provenance import file_sha256
-from pilot_proxy.runtime_bundle import (
+from pilotproxy.provenance import file_sha256
+from pilotproxy.runtime_bundle import (
     export_runtime_weight_bundle,
     validate_runtime_weight_bundle,
 )
@@ -733,7 +733,7 @@ def _as_revision_two_bundle(outputs, *, half_threshold_offset: int = 0) -> None:
     The contract is revision 2 with the coarse-ratio fields, and every profile
     row carries the weight norms again as the half threshold of the coarse mask.
     """
-    from pilot_proxy.detector_contract import REVISION_2_FIELDS, detector_contract_sha256
+    from pilotproxy.detector_contract import REVISION_2_FIELDS, detector_contract_sha256
 
     contract = json.loads(outputs["detector_contract"].read_text("utf-8"))
     contract.update(REVISION_2_FIELDS, schema_version="pilotproxy_detector_contract_v2")

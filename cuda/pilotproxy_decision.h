@@ -9,7 +9,7 @@
  *
  * with both products formed exactly in 128 bits. As in Kotekan's RFI mask,
  * 1 keeps and 0 flags.
- * pilot_proxy.fine_decision.fine_keep_v3 is the Python counterpart.
+ * pilotproxy.fine_decision.fine_keep_v3 is the Python counterpart.
  */
 #ifndef PILOTPROXY_DECISION_H
 #define PILOTPROXY_DECISION_H

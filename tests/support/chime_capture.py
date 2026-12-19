@@ -14,7 +14,7 @@ from pathlib import Path
 import h5py
 import numpy as np
 
-from pilot_proxy.chime.baseband import METADATA, SLOT_SAMPLES
+from pilotproxy.chime.baseband import METADATA, SLOT_SAMPLES
 
 FPGA0_NS = 1_765_000_000_000_000_000
 SEQ_NS = 2560

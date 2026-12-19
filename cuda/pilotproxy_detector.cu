@@ -520,7 +520,7 @@ kernel_accumulate_row_sums_batched(
  * This stage applies the frozen deterministic fixed-point FFT to the
  * row-sum buffer and forms exact uint64 feed-power sums. The specification,
  * the Q15 twiddle table, and the rounding rule are frozen as fxfft256 v1,
- * with the reference in src/pilot_proxy/fxfft.py, the port template in
+ * with the reference in src/pilotproxy/fxfft.py, the port template in
  * cuda/fxfft256_ref.c, and the golden vectors in
  * tests/data/fxfft256_golden_v1.npz. This device implementation must
  * reproduce those outputs bit for bit (tests/kernel/test_fine_powers_gpu.py).
@@ -560,7 +560,7 @@ __device__ __forceinline__ unsigned pilotproxy_fxfft_bitrev(unsigned i)
  * @brief Apply the frozen transform to one stream, from 128 interleaved
  *        (re,im) int32 window sums to the natural-order spectrum x[256][2].
  *
- * The result is bit-identical to fxfft256 in src/pilot_proxy/fxfft.py.
+ * The result is bit-identical to fxfft256 in src/pilotproxy/fxfft.py.
  * Input components with |value| <= 2^20 keep every working value below
  * 2^31, and kernel row sums are bounded at 14336.
  */
@@ -677,7 +677,7 @@ __global__ void kernel_fine_powers(
  * counter of its batch entry (Completion, zeroed by the API entry). The last
  * block to arrive for a batch entry reads the finalized FinePowers sums again
  * and writes the statistic [n_peak, d_rho] of fine decision v3
- * (src/pilot_proxy/fine_decision.py). The epilogue is deterministic because it
+ * (src/pilotproxy/fine_decision.py). The epilogue is deterministic because it
  * reads exact integer sums that do not depend on the order of addition, and
  * the rank is selected by value. With StatOut == NULL the epilogue does not
  * run. The epilogue reads only FinePowers.

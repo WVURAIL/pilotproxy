@@ -48,8 +48,8 @@ import h5py
 import hdf5plugin  # noqa: F401  (registers the bitshuffle filter of the recv files)
 import numpy as np
 
-from pilot_proxy.fine_decision import masks_from_stat
-from pilot_proxy.run_files import iter_windows, v3_words
+from pilotproxy.fine_decision import masks_from_stat
+from pilotproxy.run_files import iter_windows, v3_words
 
 BLOCK_SAMPLES = 8192
 FREQ_WIDTH_MHZ = 0.1953125

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from pilot_proxy import runtime_bundle
+from pilotproxy import runtime_bundle
 
 
 ROOT = Path(__file__).resolve().parents[2]

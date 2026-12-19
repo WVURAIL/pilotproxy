@@ -31,8 +31,8 @@ def test_noninteger_weight_phase_and_mirrored_absolute_powers():
 
 
 def test_native_offset_repack_all_bytes_including_negative_eight():
-    from pilot_proxy.chime.frame_adapter import pack_chime_block_for_detector
-    from pilot_proxy.chime.hdf5_input import CHIME_NATIVE_OFFSET_BINARY_COMPLEX_INT4
+    from pilotproxy.chime.frame_adapter import pack_chime_block_for_detector
+    from pilotproxy.chime.hdf5_input import CHIME_NATIVE_OFFSET_BINARY_COMPLEX_INT4
     offset = np.tile(np.arange(256, dtype=np.uint8), 64).reshape(1, 1, 16384)
     packed = pack_chime_block_for_detector(
         offset, frame_size_samples=16384, detector_window_samples=128,

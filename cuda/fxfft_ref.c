@@ -13,7 +13,7 @@
  *   natural-order output, round15 per butterfly, no scaling.
  *
  * Twiddles come from the single master table in fxfft_master_twiddle.h, which
- * is generated from pilot_proxy.fxfft.MASTER_TWIDDLE_Q15. Because
+ * is generated from pilotproxy.fxfft.MASTER_TWIDDLE_Q15. Because
  * W_n[k] = W_M[k * M / n] holds exactly on the real value before rounding,
  * the entries a length-n transform reads are bit-identical to a table
  * generated at length n. Adding a size therefore adds no new rounding

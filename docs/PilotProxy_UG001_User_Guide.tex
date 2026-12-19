@@ -136,7 +136,7 @@
 \begin{tabularx}{\linewidth}{|>{\bfseries}L{0.25\linewidth}|Y|}
 \hline
 Document scope & Running the DTV detector: build it, make or pick a runtime bundle, configure Kotekan, run it, check the run, and fix common failures.\\ \hline
-Package version & \code{pilot-proxy} v\ppPackageVersion; kernel core \ppKernelCoreVersion.\\ \hline
+Package version & \code{pilotproxy} v\ppPackageVersion; kernel core \ppKernelCoreVersion.\\ \hline
 Runtime input & A runtime bundle: one directory of five files, read once by Kotekan at startup.\\ \hline
 Telescopes & CHORD Pathfinder (\code{config/chord/pathfinder.j2}) and the CHIME upgrade (\code{config/chime/dtv.j2}).\\ \hline
 Status & Every shipped bundle is detect-only. No channel is qualified to mask the visibilities.\\ \hline
@@ -242,7 +242,7 @@ Receiver channel ID & The \code{coarse_freq} ID of the receiver, in the namespac
 Bound channel & A bundle profile whose receiver channel ID is among the node's \code{coarse_freq} values at the first frame.\\ \hline
 Word & A threshold \(W\) on a Q16 grid, \(\eta=W/2^{16}\), stored as \code{cfar_multiplier_q16}. A profile without a fixed word may also carry \code{power_limit_multiplier_q16}, which \code{DtvRfiMask} then applies.\\ \hline
 Fixed word & The word of a DTV channel set from the instrument and the forecast alone: the power limit, the coupling, the second test, the pilot passband and the null level (Section~\ref{sec:word}). No capture or measured frame power enters it.\\ \hline
-Word table & The JSON file that \code{pilot-proxy fixed-words} writes: one fixed word per channel, with every quantity that set it.\\ \hline
+Word table & The JSON file that \code{pilotproxy fixed-words} writes: one fixed word per channel, with every quantity that set it.\\ \hline
 Statistic & The pair \([n_{\mathrm{peak}},d_\rho]\) of each channel and block, recorded as \code{dtv_stat}.\\ \hline
 Keeping word & For one block, the smallest word that keeps it, \code{fine_keep_word_v3}.\\ \hline
 Control channel & Channel 37. Its profile has status \code{control}. It is decided and recorded like a pilot, and its mask stays 0. With kotekan\#1924, \code{dtv_mask_control: true} masks it like a pilot on CHORD.\\ \hline
@@ -260,7 +260,7 @@ git clone https://github.com/WVURAIL/pilotproxy.git
 cd pilotproxy
 python -m pip install -e ".[test]"          # tests, h5py, matplotlib
 python -m pip install -e ".[n2,plot]"       # read run files, plot run checks
-pilot-proxy --help
+pilotproxy --help
 \end{lstlisting}
 The \code{n2} extra installs \code{h5py} and \code{hdf5plugin}, which are needed to read the \code{dtv_mask} and \code{dtv_stat} files of a run. The \code{plot} extra installs Matplotlib for the figures of the run check tools. The \code{cuda} extra installs \code{cupy-cuda12x} for the GPU paths of the standalone testbench.
 
@@ -272,7 +272,7 @@ The CUDA library is needed only for the standalone testbench and the GPU tests. 
 \begin{lstlisting}[style=shell]
 make build-kernel   # SM detected from nvidia-smi; SM=<arch> overrides it
 \end{lstlisting}
-This builds \code{cuda/libpilotproxy.so} and stages a copy at \code{~/.cache/pilot_proxy/libpilotproxy.so}. The CUDA toolchain is described in \code{docs/USAGE.md}.
+This builds \code{cuda/libpilotproxy.so} and stages a copy at \code{~/.cache/pilotproxy/libpilotproxy.so}. The CUDA toolchain is described in \code{docs/USAGE.md}.
 
 \subsection{Tests}
 
@@ -301,7 +301,7 @@ These steps check a shipped bundle and process a recorded Pathfinder run. No GPU
 \begin{lstlisting}[style=shell]
 B=/usr/local/etc/kotekan/chord/dtv_bundles/pathfinder-run1-day1-ef14658c
 (cd "$B" && sha256sum -c sha256sums.txt)
-pilot-proxy validate-runtime-weight-bundle --bundle-dir "$B"
+pilotproxy validate-runtime-weight-bundle --bundle-dir "$B"
 \end{lstlisting}
   \item Record a detect-only run with recording enabled (Section~\ref{sec:pathfinder}).
   \item Check each channel at the bundle's words:
@@ -491,7 +491,7 @@ The contract states the arithmetic the weights were made for. It does not depend
 \code{sha256sums.txt} has one line per file, in the format of \code{sha256sum}: the hex digest, two spaces, and the file name. It lists \code{detector_contract.json}, \code{pilot_profiles.json}, \code{weights.bin} and \code{weights.manifest.json}. A bundle is checked by hand with:
 \begin{lstlisting}[style=shell]
 cd <bundle> && sha256sum -c sha256sums.txt
-pilot-proxy validate-runtime-weight-bundle --bundle-dir <bundle>
+pilotproxy validate-runtime-weight-bundle --bundle-dir <bundle>
 \end{lstlisting}
 
 Three kinds of digest appear in a bundle (Figure~\ref{fig:bundle_digests}).
@@ -572,7 +572,7 @@ No forecast applies to the CHORD Pathfinder, and its channels have no fixed word
 
 The operator chooses the channels to mask. The exported bundle holds exactly those channels and the control, channel 37:
 \begin{lstlisting}[style=shell]
-pilot-proxy export-runtime-weight-bundle \
+pilotproxy export-runtime-weight-bundle \
   --receiver-profile configs/receiver_profiles/chime_dtv_fengine.json \
   --detector-core-profile configs/detector_core/pilotproxy_cuda_local_reference_power_ratio.json \
   --weight-coordinate-system post_nyquist_zone_normalization \
@@ -584,9 +584,9 @@ Every profile of the export is \code{pending_campaign} and \code{fine_decision_v
 \subsection{Step 2: Fixed Words}
 \label{sec:word}
 
-\code{pilot-proxy fixed-words} reads a directory of five inputs and writes the word table:
+\code{pilotproxy fixed-words} reads a directory of five inputs and writes the word table:
 \begin{lstlisting}[style=shell]
-pilot-proxy fixed-words --inputs-dir projects/chime_atsc/fixed_word \
+pilotproxy fixed-words --inputs-dir projects/chime_atsc/fixed_word \
   --summed-inputs 2048 --output words.json
 \end{lstlisting}
 \code{--summed-inputs} is the number of inputs the detector sums, 2048 on CHIME. \code{--worst-case} gives the words of every channel as if it failed the phase call, \(f_c=1\) with the second test kept, never looser than the table of record. The command refuses an existing output file and prints each channel's word, its \(\eta\) and the test that set it. For CHIME, \code{tools/build_fixed_word_inputs.py} writes the inputs (Table~\ref{tab:wordinputs}). The power scale of each channel comes from the channel table packaged with PilotProxy, and the shelf scale \(C_s\) is a constant of the code.
@@ -618,7 +618,7 @@ where \(s_{\mathrm{w}}\) is the worst scallop of a fine bin, \(\sigma(\delta)\) 
 
 \code{bind-fixed-words} copies the exported bundle with the words bound:
 \begin{lstlisting}[style=shell]
-pilot-proxy bind-fixed-words --bundle-dir exported --words words.json \
+pilotproxy bind-fixed-words --bundle-dir exported --words words.json \
   --reviewer "Name" --epoch "2026-12 forecast" --control-word-q16 <word> \
   --output-dir bound
 \end{lstlisting}
@@ -774,7 +774,7 @@ python tools/check_pathfinder_dtv_run.py --dtv-dir /mnt/cs00/data/dtv --bundle-d
   \item \code{combine_pathfinder_dtv_run.py} stacks the per-window files of each closed acquisition into one file per half and product, \code{dtv_<product>.<half>.combined.h5}, and reads every window back against its source. It combines \code{mask} and \code{stat} by default (\code{--products}). \code{check_pathfinder_dtv_run.py} reads either form.
   \item \code{check_pathfinder_dtv_run.py} reads the recv node's files. For each channel it reports windows and gaps, missing blocks, valid tests, the masked percent and the visibilities' \code{frac_dtv_mask_enabled}. It writes \code{check.json}, and the masked percent of each channel by UTC hour to \code{masked_by_hour.csv} and a figure. With \code{--bundle-dir}, a bound channel is decided from its \code{dtv_stat} rows at the word that \code{DtvRfiMask} applies: \code{cfar_multiplier_q16}, or \code{power_limit_multiplier_q16} where the profile carries one. The control is decided at its own word. Its masked percent is its false-alarm rate. A block with \(d_\rho=0\) has no valid test and counts as masked, as in \code{DtvRfiMask}.
   \item \code{compare_pathfinder_dtv_mask.py} compares the visibilities with the mask on against off, in a run that switches it.
-  \item \code{pilot-proxy replay-fine-capture} compares the stage with the reference bit for bit, from a raw capture of the voltages and the stage's \code{dtv_stat} (\code{docs/CAPTURE_FINE_REPLAY.md}). Its reader takes only the metadata layout of an older Kotekan build, so it cannot yet replay a capture from a build that writes \code{dtv_stat}.
+  \item \code{pilotproxy replay-fine-capture} compares the stage with the reference bit for bit, from a raw capture of the voltages and the stage's \code{dtv_stat} (\code{docs/CAPTURE_FINE_REPLAY.md}). Its reader takes only the metadata layout of an older Kotekan build, so it cannot yet replay a capture from a build that writes \code{dtv_stat}.
 \end{itemize}
 
 %======================================================================
@@ -782,15 +782,15 @@ python tools/check_pathfinder_dtv_run.py --dtv-dir /mnt/cs00/data/dtv --bundle-d
 
 A synthetic ATSC signal is generated with GNU Radio and checked by:
 \begin{lstlisting}[style=shell]
-pilot-proxy generate-atsc --gnuradio-python /usr/bin/python3 \
+pilotproxy generate-atsc --gnuradio-python /usr/bin/python3 \
   --output-iq generated/atsc/atsc_8vsb_complex64.cfile --num-iq-samples 600000
-pilot-proxy audit-atsc --input-iq generated/atsc/atsc_8vsb_complex64.cfile
+pilotproxy audit-atsc --input-iq generated/atsc/atsc_8vsb_complex64.cfile
 \end{lstlisting}
 \code{generate-atsc} runs under the GNU Radio interpreter given by \code{--gnuradio-python}, which must be able to import PilotProxy from the checkout. Their options and outputs are described in \code{docs/USAGE.md}.
 
 A development bundle for every channel is exported, with no words, by:
 \begin{lstlisting}[style=shell]
-pilot-proxy export-runtime-weight-bundle \
+pilotproxy export-runtime-weight-bundle \
   --receiver-profile configs/receiver_profiles/chime_dtv_fengine.json \
   --weight-coordinate-system post_nyquist_zone_normalization \
   --physical-channel-range 14:36 --output-dir dev_bundle
@@ -858,7 +858,7 @@ N2 falls behind & The detector holds the voltage ring. & Stop the detector and r
 \code{exists; a word table is never overwritten} & Give \code{fixed-words} a new \code{--output}.\\ \hline
 \code{has no ... entry}, \code{needs a second test}, \code{has no [...] in its second test} & An input file of \code{fixed-words} lacks the channel or a field. Every channel with a power limit needs every input; none is defaulted.\\ \hline
 \code{exists; a bundle is never changed in place} & Give \code{bind-fixed-words} a new \code{--output-dir}.\\ \hline
-\code{is not a fixed-word table} & \code{--words} must be a table written by \code{pilot-proxy fixed-words}.\\ \hline
+\code{is not a fixed-word table} & \code{--words} must be a table written by \code{pilotproxy fixed-words}.\\ \hline
 \code{has status ...; bind into an exported bundle} & Bind into a bundle from \code{export-runtime-weight-bundle}, whose channels are all \code{pending_campaign}.\\ \hline
 \code{a fixed word is a fine_decision_v3 word} & Export the bundle again with \code{export-runtime-weight-bundle}, which writes v3.\\ \hline
 \code{has no word in} & The export holds a channel the word table lacks. Export only the channels to mask and the control.\\ \hline

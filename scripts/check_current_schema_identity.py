@@ -13,7 +13,7 @@ SRC = ROOT / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from pilot_proxy.detector_contract import (
+from pilotproxy.detector_contract import (
     DETECTOR_CONTRACT_SCHEMA_NAME,
     DETECTOR_CONTRACT_SCHEMA_REVISION,
     DETECTOR_CONTRACT_SCHEMA_TOKEN,
@@ -24,20 +24,20 @@ from pilot_proxy.detector_contract import (
     CHIME_STATS_SCHEMA_REVISION,
     CHIME_STATS_SCHEMA_TOKEN,
 )
-from pilot_proxy.detector_geometry import (
+from pilotproxy.detector_geometry import (
     STREAM_LAYOUT_SCHEMA_NAME,
     STREAM_LAYOUT_SCHEMA_REVISION,
     STREAM_LAYOUT_SCHEMA_TOKEN,
 )
-from pilot_proxy.detector_weights import (
+from pilotproxy.detector_weights import (
     WEIGHT_MANIFEST_SCHEMA_NAME,
     WEIGHT_MANIFEST_SCHEMA_REVISION,
     WEIGHT_MANIFEST_SCHEMA_TOKEN,
 )
-from pilot_proxy.integration.defaults import DEFAULT_DETECTOR_CORE_PROFILE
-from pilot_proxy.integration.detector_core import load_detector_core_profile
-from pilot_proxy.integration.receiver_profile import load_receiver_profile
-from pilot_proxy.integration.schemas import (
+from pilotproxy.integration.defaults import DEFAULT_DETECTOR_CORE_PROFILE
+from pilotproxy.integration.detector_core import load_detector_core_profile
+from pilotproxy.integration.receiver_profile import load_receiver_profile
+from pilotproxy.integration.schemas import (
     DETECTOR_CORE_PROFILE_SCHEMA_NAME,
     DETECTOR_CORE_PROFILE_SCHEMA_REVISION,
     DETECTOR_CORE_PROFILE_SCHEMA_TOKEN,
@@ -48,8 +48,8 @@ from pilot_proxy.integration.schemas import (
     STREAM_MAP_SCHEMA_REVISION,
     STREAM_MAP_SCHEMA_TOKEN,
 )
-from pilot_proxy.integration.stream_layout import load_stream_map
-from pilot_proxy.runtime_bundle import (
+from pilotproxy.integration.stream_layout import load_stream_map
+from pilotproxy.runtime_bundle import (
     RUNTIME_BUNDLE_VALIDATION_SCHEMA_NAME,
     RUNTIME_BUNDLE_VALIDATION_SCHEMA_REVISION,
     RUNTIME_BUNDLE_VALIDATION_SCHEMA_TOKEN,
@@ -60,7 +60,7 @@ from pilot_proxy.runtime_bundle import (
     RUNTIME_WEIGHT_MANIFEST_SCHEMA_REVISION,
     RUNTIME_WEIGHT_MANIFEST_SCHEMA_TOKEN,
 )
-from pilot_proxy.schema_identity import schema_token
+from pilotproxy.schema_identity import schema_token
 
 EXPECTED = {
     "detector_core_profile": (DETECTOR_CORE_PROFILE_SCHEMA_NAME, DETECTOR_CORE_PROFILE_SCHEMA_REVISION, DETECTOR_CORE_PROFILE_SCHEMA_TOKEN, "pilotproxy_detector_core_profile"),

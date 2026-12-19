@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-SRC = Path(__file__).resolve().parents[2] / "src" / "pilot_proxy"
+SRC = Path(__file__).resolve().parents[2] / "src" / "pilotproxy"
 GENERAL = sorted([*SRC.joinpath("characterization").rglob("*.py"), *SRC.joinpath("products").rglob("*.py")])
 DOMAIN = re.compile(r"pilot|atsc|dtv|chime|bao|radiofisher", re.IGNORECASE)
 # Names fixed on disk by the product contract (v5 product keys), a frozen table column, or the archive's

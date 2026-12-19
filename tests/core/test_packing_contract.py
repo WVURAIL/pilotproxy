@@ -3,12 +3,12 @@
 import numpy as np
 import pytest
 
-from pilot_proxy.detector_reference import quantize_complex_numpy
-from pilot_proxy.integration.packing import (
+from pilotproxy.detector_reference import quantize_complex_numpy
+from pilotproxy.integration.packing import (
     estimate_complex_scale,
     pack_channelized_streams_for_detector,
 )
-from pilot_proxy.integration.schemas import COMBINE_MODE_PER_STREAM_DIAGNOSTIC
+from pilotproxy.integration.schemas import COMBINE_MODE_PER_STREAM_DIAGNOSTIC
 
 
 @pytest.mark.parametrize("zone", [1, 2])
@@ -188,7 +188,7 @@ def test_automatic_scale_refuses_unsupported_or_inexact_component_bits(bits, ent
 @pytest.mark.parametrize("clip_sigma", [0, -1, np.nan, np.inf, -np.inf, True, np.bool_(True), "3"])
 @pytest.mark.parametrize("mode", ["global", "per_stream"])
 def test_automatic_scale_refuses_invalid_clip_sigma_before_quantizing(monkeypatch, clip_sigma, mode):
-    from pilot_proxy.integration import packing
+    from pilotproxy.integration import packing
 
     def unexpected_quantization(*args, **kwargs):
         pytest.fail("invalid automatic scale parameters reached quantization")
@@ -245,11 +245,11 @@ def test_packing_with_the_pathfinder_flag_keeps_an_upright_pilot_on_the_target(c
     # left the pilot off the target on these channels.
     from pathlib import Path
 
-    from pilot_proxy.atsc_channels import physical_channel_to_pilot_hz
-    from pilot_proxy.detector_reference import unpack_packed_complex
-    from pilot_proxy.integration import load_detector_core_profile, load_receiver_profile
-    from pilot_proxy.integration.receiver_profile import receiver_frequency_to_channel
-    from pilot_proxy.integration.weight_generation import generate_weight_table_from_receiver_profile
+    from pilotproxy.atsc_channels import physical_channel_to_pilot_hz
+    from pilotproxy.detector_reference import unpack_packed_complex
+    from pilotproxy.integration import load_detector_core_profile, load_receiver_profile
+    from pilotproxy.integration.receiver_profile import receiver_frequency_to_channel
+    from pilotproxy.integration.weight_generation import generate_weight_table_from_receiver_profile
 
     configs = Path(__file__).resolve().parents[2] / "configs"
     profile = load_receiver_profile(configs / "receiver_profiles" / "chord_pathfinder_dtv_fengine.json")

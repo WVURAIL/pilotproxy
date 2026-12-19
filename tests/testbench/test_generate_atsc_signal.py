@@ -8,7 +8,7 @@ import subprocess
 import numpy as np
 import pytest
 
-from pilot_proxy.testbench.generate_atsc_signal import make_transport_stream_packets
+from pilotproxy.testbench.generate_atsc_signal import make_transport_stream_packets
 
 
 def test_transport_packets_have_stable_headers_and_seeded_payloads():
@@ -24,9 +24,9 @@ def test_transport_packets_have_stable_headers_and_seeded_payloads():
 
 
 def test_real_transmitter_places_pilot_at_requested_frequency(tmp_path):
-    python = os.environ.get("PILOT_PROXY_GNURADIO_PYTHON")
+    python = os.environ.get("PILOTPROXY_GNURADIO_PYTHON")
     if python is None:
-        pytest.skip("set PILOT_PROXY_GNURADIO_PYTHON to exercise GNU Radio")
+        pytest.skip("set PILOTPROXY_GNURADIO_PYTHON to exercise GNU Radio")
     output = tmp_path / "signal.cfile"
     transport = tmp_path / "signal.ts"
     sample_rate = 4_500_000 / 286 * 684
@@ -37,7 +37,7 @@ def test_real_transmitter_places_pilot_at_requested_frequency(tmp_path):
         [
             python,
             "-m",
-            "pilot_proxy.testbench.generate_atsc_signal",
+            "pilotproxy.testbench.generate_atsc_signal",
             "--output-iq",
             str(output),
             "--output-ts",

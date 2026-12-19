@@ -12,7 +12,7 @@ import struct
 import numpy as np
 import pytest
 
-from pilot_proxy.capture_reference import (
+from pilotproxy.capture_reference import (
     CHORD_COARSE_FREQ_OFFSET,
     CHORD_METADATA_SIZE,
     CHORD_NFREQ_OFFSET,
@@ -23,12 +23,12 @@ from pilot_proxy.capture_reference import (
     read_raw_frames,
     validate_frames,
 )
-from pilot_proxy.fine_decision import (
+from pilotproxy.fine_decision import (
     fine_keep_word_v3,
     fine_required_multiplier_q16,
     fine_stat_v3,
 )
-from pilot_proxy.fxfft import fine_power_fx, fxfft256_scalar
+from pilotproxy.fxfft import fine_power_fx, fxfft256_scalar
 
 
 class BeamCoord(ctypes.LittleEndianStructure):

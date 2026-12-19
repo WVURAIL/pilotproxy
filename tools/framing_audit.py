@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Baseband framing audit of the pilot-proxy weight ROM.
+"""Baseband framing audit of the pilotproxy weight ROM.
 
 The audit determines if the target lobe of the deployed weight ROM lies on
 the pilot of one CHIME baseband file. A frequency-frame mismatch between the
@@ -54,12 +54,12 @@ def main() -> int:
     args = ap.parse_args()
 
     sys.path.insert(0, str(args.repo / "src"))
-    from pilot_proxy.chime.frame_adapter import (
+    from pilotproxy.chime.frame_adapter import (
         unpack_chime_offset_binary_i4_to_complex,
         unpack_twos_complement_i4_to_complex,
     )
-    from pilot_proxy.detector_weights import DetectorWeightBank
-    from pilot_proxy.atsc_channels import physical_channel_to_pilot_hz
+    from pilotproxy.detector_weights import DetectorWeightBank
+    from pilotproxy.atsc_channels import physical_channel_to_pilot_hz
 
     f = h5py.File(args.h5file, "r")
     ds = f["baseband"]
@@ -88,7 +88,7 @@ def main() -> int:
     if not valid or wp is None:
         print("no valid weights for this channel in the ROM")
         return 3
-    from pilot_proxy.detector_geometry import (
+    from pilotproxy.detector_geometry import (
         apply_nyquist_zone_to_detector_matrix,
     )
     Wc = unpack_twos_complement_i4_to_complex(wp).astype(np.complex64)
@@ -183,7 +183,7 @@ def main() -> int:
         rc = 2
 
     if args.png is not None:
-        from pilot_proxy import wvu_palette as wvu
+        from pilotproxy import wvu_palette as wvu
         import matplotlib
         matplotlib.use("Agg")
         import matplotlib.pyplot as plt

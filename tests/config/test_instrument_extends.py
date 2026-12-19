@@ -14,7 +14,7 @@ import tempfile
 
 import pytest
 
-from pilot_proxy.config import instrument as inst_mod
+from pilotproxy.config import instrument as inst_mod
 
 
 # extends: the shipped outriggers inherit the CHIME geometry and override only

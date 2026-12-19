@@ -15,7 +15,7 @@ pinned campaign library, and no library is installed in the user cache.
 GNU Radio uses its own Python environment on some hosts:
 
 ```sh
-PILOT_PROXY_GNURADIO_PYTHON=/usr/bin/python3 \
+PILOTPROXY_GNURADIO_PYTHON=/usr/bin/python3 \
   python3 -m pytest tests/testbench/test_generate_atsc_signal.py -q
 ```
 

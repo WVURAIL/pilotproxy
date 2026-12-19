@@ -10,12 +10,12 @@ The detector tests for a small excess of power at a television pilot over nearby
 | Bundle content | What sets it | How it is obtained |
 |---|---|---|
 | Weights | Receiver geometry and the pilot frequency | Computed, no data needed |
-| Word of each channel | The residual power the BAO forecast tolerates on the channel, the coupling, the channelizer and the detector geometry | `pilot-proxy fixed-words`, no data needed |
+| Word of each channel | The residual power the BAO forecast tolerates on the channel, the coupling, the channelizer and the detector geometry | `pilotproxy fixed-words`, no data needed |
 | Control word | Given by the operator | `--control-word-q16` of `bind-fixed-words` |
 
 The bundle carries no search geometry. The detector takes the largest target over all 256 fine bins against the median reference of the 128 even bins, and publishes the pair `[n_peak, d_rho]`. Each consumer applies its own word to the pair and keeps a frame when `n_peak * 2^16 <= word * d_rho`. Each channel has its own word.
 
-The word of each channel is fixed. It is computed from the instrument and the forecast only, never from measured data or captures. It does not change when the interference level changes. Setting a word from data recorded on the telescope is future work. The word, its inputs and its derivation are in [FIXED_WORD.md](FIXED_WORD.md) and `src/pilot_proxy/fixed_word.py`.
+The word of each channel is fixed. It is computed from the instrument and the forecast only, never from measured data or captures. It does not change when the interference level changes. Setting a word from data recorded on the telescope is future work. The word, its inputs and its derivation are in [FIXED_WORD.md](FIXED_WORD.md) and `src/pilotproxy/fixed_word.py`.
 
 PilotProxy writes and reads only `fine_decision_v3` bundles. `validate-runtime-weight-bundle` refuses a bundle of another decision version.
 
@@ -62,7 +62,7 @@ Every input describes the instrument, the forecast or the coupling. None is meas
 ## Step 2: Write the words
 
 ```bash
-pilot-proxy fixed-words --inputs-dir projects/chime_atsc/fixed_word --summed-inputs 2048 --output words.json
+pilotproxy fixed-words --inputs-dir projects/chime_atsc/fixed_word --summed-inputs 2048 --output words.json
 ```
 
 `--summed-inputs` is the number of inputs the detector sums (2048 on CHIME); the command refuses more than the receiver profile has. `--worst-case` writes the words of every channel as if it failed the phase call (`f_c = 1`, second test kept), a reference never looser than the table of record. The table gives each channel its Q16 word, its eta, both tolerated shelves, the test with the smaller shelf (`binding_test`), the bound that set the word (`set_by`) and the archive result of the word (`within_budget`, `cost_years`).
@@ -75,7 +75,7 @@ Whether a channel is useful at its word, how many frames it keeps and at what ob
 Export a bundle with only the channels to mask and the control. Six channels are within the 5-year budget on CHIME: 14, 16, 21, 23, 25 and 29 ([FIXED_WORD.md](FIXED_WORD.md)). This example exports the five that Kotekan's CHIME bundle holds, 14, 21, 23, 25 and 29, and the control 37:
 
 ```bash
-pilot-proxy export-runtime-weight-bundle \
+pilotproxy export-runtime-weight-bundle \
   --receiver-profile configs/receiver_profiles/chime_dtv_fengine.json \
   --detector-core-profile configs/detector_core/pilotproxy_cuda_local_reference_power_ratio.json \
   --weight-coordinate-system post_nyquist_zone_normalization \
@@ -86,7 +86,7 @@ pilot-proxy export-runtime-weight-bundle \
 Then bind the words:
 
 ```bash
-pilot-proxy bind-fixed-words --bundle-dir exported --words words.json \
+pilotproxy bind-fixed-words --bundle-dir exported --words words.json \
   --reviewer "<name>" --epoch "<label>" --control-word-q16 76891 --output-dir bound
 ```
 
@@ -99,7 +99,7 @@ A channel that is not bound goes on Kotekan's `dtv_permanent_mask_freq_ids`. Kot
 Check the bundle:
 
 ```bash
-pilot-proxy validate-runtime-weight-bundle --bundle-dir bound
+pilotproxy validate-runtime-weight-bundle --bundle-dir bound
 ```
 
 The validator also checks the Pathfinder's bundles, whose words come from a detect-only record (see CHORD Pathfinder below).
@@ -130,13 +130,13 @@ A new bundle runs detect-only first. The run checks the detector live: the bindi
 No forecast applies to the Pathfinder, so its channels have no fixed word. Their words come from a detect-only record instead, with the rule of `pathfinder-run1-day1-ef14658c` and `pathfinder-p1-sweep-75ba842d`. The rule takes the 0.99 quantile (numpy, linear) of the channel-37 control's keep words `ceil(2^16 n_peak / d_rho)` over its tested night frames, pooled over the runs. Night means the Sun's geometric elevation is below 0 at DRAO, 49.3208 N, -119.6236 E. Each channel's word is that quantile times `mu0_c / mu0_37`, rounded up, with `mu0` the `null_power_ratio` of the export. The control's word is the quantile rounded up.
 
 ```bash
-pilot-proxy export-runtime-weight-bundle \
+pilotproxy export-runtime-weight-bundle \
   --receiver-profile configs/receiver_profiles/chord_pathfinder_dtv_fengine.json \
   --weight-coordinate-system post_nyquist_zone_normalization \
   --physical-channel 18 --physical-channel 24 --physical-channel 29 --physical-channel 37 --output-dir exported
-pilot-proxy pathfinder-words --run run1=<dtv dir> --run run2=<dtv dir> --exported exported --output words.json
+pilotproxy pathfinder-words --run run1=<dtv dir> --run run2=<dtv dir> --exported exported --output words.json
 python tools/check_pathfinder_dtv_run.py --dtv-dir <dtv dir of the record> --words words.json --output-dir check
-pilot-proxy bind-pathfinder-words --exported exported --words words.json --report check/check.json \
+pilotproxy bind-pathfinder-words --exported exported --words words.json --report check/check.json \
   --epoch "<label of the record>" --input-counts run1_inputs.npz run2_inputs.npz \
   --purpose pathfinder-sweep --out-parent bundles [--reviewer "<name>"]
 ```
@@ -168,7 +168,7 @@ choco set cx dtv_mask_enabled "{\"enabled\": true, \"valid_at_time_ns\": $at}"
 choco set cx dtv_write_enabled '{"enabled": true}'
 ```
 
-`tools/pathfinder_mask_schedule.sh` switches the mask through choco in this way, on a schedule. `TARGET` names the choco groups or nodes it switches (`"cx/cx51 cx/cx27 cx/cx52"`; the default, `cx`, is every X-engine). With `NODES` (`"cx51 cx27 cx52"`) it reads every switch back from each node's `/config` and posts it again when a node does not hold it: choco can answer "queued" for a switch that never arrives. The repost keeps the switch's `valid_at_time_ns` while it is at least 1 s ahead, so every node switches at the same frame; once it is not, the script posts the same state with a new time. It never posts the opposite state. It exits 1 when a switch did not arrive. It appends to `mask_schedule.csv` (`valid_at_time_ns,enabled,posted_time_ns,status`) a row for every valid time it posted that could have reached a node: `confirmed` when every node of `NODES` read it back (without `NODES`, when choco took it for every target), `unconfirmed` when choco took it for at least one target but the read-back did not succeed before the time came within 1 s or the retries ran out. `pilot_proxy.analysis.mask_onoff` and `gate_check` read it with `--schedule` where the N2 files lack `frac_dtv_mask_enabled`, as CHIME's archived N2 does; they label the samples from an unconfirmed row's time to the next confirmed row's time unresolved, since a node may have switched at either time.
+`tools/pathfinder_mask_schedule.sh` switches the mask through choco in this way, on a schedule. `TARGET` names the choco groups or nodes it switches (`"cx/cx51 cx/cx27 cx/cx52"`; the default, `cx`, is every X-engine). With `NODES` (`"cx51 cx27 cx52"`) it reads every switch back from each node's `/config` and posts it again when a node does not hold it: choco can answer "queued" for a switch that never arrives. The repost keeps the switch's `valid_at_time_ns` while it is at least 1 s ahead, so every node switches at the same frame; once it is not, the script posts the same state with a new time. It never posts the opposite state. It exits 1 when a switch did not arrive. It appends to `mask_schedule.csv` (`valid_at_time_ns,enabled,posted_time_ns,status`) a row for every valid time it posted that could have reached a node: `confirmed` when every node of `NODES` read it back (without `NODES`, when choco took it for every target), `unconfirmed` when choco took it for at least one target but the read-back did not succeed before the time came within 1 s or the retries ran out. `pilotproxy.analysis.mask_onoff` and `gate_check` read it with `--schedule` where the N2 files lack `frac_dtv_mask_enabled`, as CHIME's archived N2 does; they label the samples from an unconfirmed row's time to the next confirmed row's time unresolved, since a node may have switched at either time.
 
 The recv node writes the products under `/mnt/cs00/data/dtv/acq_<start time>/`, with a new directory for each recv start, and one file for each half and window of about 43 s. The `coarse_freq` and `fpga_seq_num` attributes identify the half and the window, and `fpga_seq_time_nsec` gives the window's time. The tools order the files by that time. A recording split by restarts, even one that resets `fpga_seq_num`, keeps its order. A block missing from a window is a row of 0xFF bytes, and the reader skips it. `tools/combine_pathfinder_dtv_run.py` stacks an acquisition's files into one per product and half, and the tools read a window of a combined file as they read a per-window file. They read a file of several frames with per-frame metadata (kotekan#1925) by its frames. Reading these files needs `h5py` and `hdf5plugin`.
 
@@ -216,7 +216,7 @@ For each channel it reports windows and gaps, missing blocks, valid tests, the m
 python tools/sweep_dtv_words.py --dtv-dir /mnt/cs00/data/dtv --bundle-dir bundle --output-dir sweep
 ```
 
-On CHIME, WVURAIL/kotekan `dtv-chime-writer` writes each product with `hdf5FileWrite` and `record_per_frame_metadata` (kotekan#1925): one row per frame of `dtv_mask` [16] int8 or `dtv_stat` [16, 2] uint64, and per-frame `FPGA_SEQ_NUM`, `COARSE_FREQ` and `FIRST_PACKET_RECV_TIME` in the group `frame_metadata`, 16384 frames per file. That is about 1.6 kB per frame for the two products, or about 3.2 GB per GPU per day. Earlier builds wrote `rawFileWrite` files, with the full `chordMetadata` (148,888 bytes) before every frame: about 298 kB per frame, or 614 GB per GPU per day. `pilot_proxy.chime.raw_files` reads both formats. `tools/report_chime_fixed_words.py` reports each bound channel and the control per night: the kept fraction `kappa` of the tested frames at the channel's word and the cost `(1 + g)^2 / kappa`, with `(1 + g)^2` the archive cost times the archive `kappa` from the dissertation's `analytic/archive.json`. Rows the detector did not test and frames with `d_rho = 0` are counted apart (`not_tested`, `no_decision`), and the tool exits 1 when a channel has no tested frame. It also gives the control's flagged fraction at each bound word, beside that word's `noise_flag_rate`:
+On CHIME, WVURAIL/kotekan `dtv-chime-writer` writes each product with `hdf5FileWrite` and `record_per_frame_metadata` (kotekan#1925): one row per frame of `dtv_mask` [16] int8 or `dtv_stat` [16, 2] uint64, and per-frame `FPGA_SEQ_NUM`, `COARSE_FREQ` and `FIRST_PACKET_RECV_TIME` in the group `frame_metadata`, 16384 frames per file. That is about 1.6 kB per frame for the two products, or about 3.2 GB per GPU per day. Earlier builds wrote `rawFileWrite` files, with the full `chordMetadata` (148,888 bytes) before every frame: about 298 kB per frame, or 614 GB per GPU per day. `pilotproxy.chime.raw_files` reads both formats. `tools/report_chime_fixed_words.py` reports each bound channel and the control per night: the kept fraction `kappa` of the tested frames at the channel's word and the cost `(1 + g)^2 / kappa`, with `(1 + g)^2` the archive cost times the archive `kappa` from the dissertation's `analytic/archive.json`. Rows the detector did not test and frames with `d_rho = 0` are counted apart (`not_tested`, `no_decision`), and the tool exits 1 when a channel has no tested frame. It also gives the control's flagged fraction at each bound word, beside that word's `noise_flag_rate`:
 
 ```bash
 python tools/report_chime_fixed_words.py --chime-dir <copy of dtv_output_dir> \
@@ -225,13 +225,13 @@ python tools/report_chime_fixed_words.py --chime-dir <copy of dtv_output_dir> \
 
 It also gives the even-odd pairs of each channel (`pairs.csv`): N2Accumulate pairs a frame whose `fpga_seq_num` is a multiple of 32768 with the next one, and a pair is kept when both frames are. `kappa_pair` is the kept share of the tested pairs and the pair cost `(1 + g)^2 / kappa_pair`; `unpaired_frames` counts the tested frames without a tested partner, such as the edges of a capture.
 
-`pilot_proxy.chime.baseband` reads CHIME baseband captures and cuts them into detector frames of 16384 samples. It reads the raw files of Kotekan's `BasebandWriter` and the HDF5 archives of `baseband_archiver.py`, and reads an archive's zero-filled samples as missing. A bit-exact replay of these frames against a recorded `dtv_stat` also needs facts that no source in this repository or Kotekan pins:
+`pilotproxy.chime.baseband` reads CHIME baseband captures and cuts them into detector frames of 16384 samples. It reads the raw files of Kotekan's `BasebandWriter` and the HDF5 archives of `baseband_archiver.py`, and reads an archive's zero-filled samples as missing. A bit-exact replay of these frames against a recorded `dtv_stat` also needs facts that no source in this repository or Kotekan pins:
 
 - whether the raw files are kept (`convert_baseband.py` deletes each raw file once archived);
 - the map from the F-engine input order of a capture to the detector's stream order after the transpose, and the inputs that `bufferBadInputs` flagged in each frame, which the detector zeroes;
 - whether CHIME baseband works after the upgrade.
 
-To compare the stage with the reference bit for bit, a baseband dump taken during the run is passed through `pilot-proxy replay-fine-capture`. That command reads only CHORD `rawFileWrite` captures in the layout of Kotekan `c81def55`. It cannot yet replay a CHIME run or a run of a current build ([capture replay guide](CAPTURE_FINE_REPLAY.md#supported-capture-format)). On the Pathfinder, use the baseband check below.
+To compare the stage with the reference bit for bit, a baseband dump taken during the run is passed through `pilotproxy replay-fine-capture`. That command reads only CHORD `rawFileWrite` captures in the layout of Kotekan `c81def55`. It cannot yet replay a CHIME run or a run of a current build ([capture replay guide](CAPTURE_FINE_REPLAY.md#supported-capture-format)). On the Pathfinder, use the baseband check below.
 
 ### Baseband check on the Pathfinder
 

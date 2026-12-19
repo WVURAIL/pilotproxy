@@ -17,16 +17,16 @@ from pathlib import Path
 
 import numpy as np
 
-from pilot_proxy.capture_reference import (
+from pilotproxy.capture_reference import (
     CHORD_METADATA_LIMITS,
     CHORD_METADATA_SIZE,
     REFERENCE_KOTEKAN_COMMIT,
     CaptureGeometry,
     expected_products,
 )
-from pilot_proxy.detector_contract import WEIGHT_COORDINATE_POST_NYQUIST_ZONE
-from pilot_proxy.fine_decision import FINE_DECISION_VERSION
-from pilot_proxy.runtime_bundle import (
+from pilotproxy.detector_contract import WEIGHT_COORDINATE_POST_NYQUIST_ZONE
+from pilotproxy.fine_decision import FINE_DECISION_VERSION
+from pilotproxy.runtime_bundle import (
     DEFAULT_SHA256SUMS_FILENAME,
     FIXED_WORD_RECORD_SCHEMA,
     REQUIRED_RUNTIME_BUNDLE_FILES,

@@ -19,7 +19,7 @@ import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-from pilot_proxy.testbench.audit_atsc_signal import audit_atsc_iq
+from pilotproxy.testbench.audit_atsc_signal import audit_atsc_iq
 
 
 def sha(path):
@@ -47,7 +47,7 @@ def main():
     if out.exists() and any(out.iterdir()):
         raise FileExistsError("new waveform generation requires an empty directory")
     out.mkdir(parents=True, exist_ok=True)
-    generator = ROOT / "src/pilot_proxy/testbench/generate_atsc_signal.py"
+    generator = ROOT / "src/pilotproxy/testbench/generate_atsc_signal.py"
     raw, settled, ts = out/"as-generated.cfile", out/"settled.cfile", out/"transport-stream.ts"
     env = os.environ.copy()
     env.update(PYTHONNOUSERSITE="1", PYTHONPATH=str(ROOT/"src"), OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1")

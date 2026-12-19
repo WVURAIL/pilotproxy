@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from chime_raw import write_raw
-from pilot_proxy.fine_decision import MISSING_ROW
+from pilotproxy.fine_decision import MISSING_ROW
 
 ROOT = Path(__file__).resolve().parents[2]
 WORDS = json.loads((ROOT / "projects" / "chime_atsc" / "fixed_word" / "words.json").read_text())

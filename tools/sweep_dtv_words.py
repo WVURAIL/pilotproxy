@@ -4,7 +4,7 @@
     sweep_dtv_words.py --dtv-dir /mnt/cs00/data/dtv --bundle-dir <bundle> --output-dir sweep
     sweep_dtv_words.py --chime-dir <copy of dtv_output_dir> --channels 844 736 706 675 614 491 --output-dir sweep
 
-Each frame's keep word is ceil(2^16 n_peak / d_rho), the smallest word that keeps it (pilot_proxy.word_sweep).
+Each frame's keep word is ceil(2^16 n_peak / d_rho), the smallest word that keeps it (pilotproxy.word_sweep).
 A frame is kept at word u when n_peak 2^16 <= u d_rho, so the kept fraction at u is the fraction of keep words
 at or below u. A row the detector did not test is kept at every word, a frame with d_rho = 0 at none, and a
 missing block is not counted. The flagged fraction is one minus the kept fraction.
@@ -15,7 +15,7 @@ the HDF5 or raw files of the CHIME upgrade (--chime-dir). Writes sweep.csv (ever
 the stepped grid, and keep-word quantiles by numpy's "higher" method, not the linear quantile of the Pathfinder word
 rule) and sweep.png. Hours are UTC hours of day, from the window times recv writes (Pathfinder) or each
 frame's first_packet_recv_time (CHIME). A channel with no frame (a pilot missing from the run) is reported, and
-the exit status is then 1. Needs numpy, h5py, hdf5plugin (except for CHIME raw files) and pilot-proxy.
+the exit status is then 1. Needs numpy, h5py, hdf5plugin (except for CHIME raw files) and pilotproxy.
 """
 import argparse
 import json
@@ -24,10 +24,10 @@ import sys
 
 import numpy as np
 
-from pilot_proxy.chime import raw_files
-from pilot_proxy.run_files import pathfinder_pairs as _pathfinder_pairs
-from pilot_proxy.run_files import v3_words
-from pilot_proxy.word_sweep import (MISSING, NEVER, NOT_TESTED, keep_words, kept_counts, utc_hours,
+from pilotproxy.chime import raw_files
+from pilotproxy.run_files import pathfinder_pairs as _pathfinder_pairs
+from pilotproxy.run_files import v3_words
+from pilotproxy.word_sweep import (MISSING, NEVER, NOT_TESTED, keep_words, kept_counts, utc_hours,
                                     word_grid)
 
 # freq_id: ATSC channel

@@ -8,7 +8,7 @@ A capture is one file per event and frequency: the raw file of BasebandWriter (b
 slots of 512 samples x 2048 inputs) or its baseband_archiver archive (baseband_<event>_<freq_id>.h5). Each whole
 16384-sample block from a multiple of 16384 goes through the stage's packing and the CPU reference of the
 statistic, and its [n_peak, d_rho] is decided at the channel's word (1 keeps). Blocks the capture cuts are listed
-as partial. pilot_proxy.chime.baseband_detect gives the sources of each fact.
+as partial. pilotproxy.chime.baseband_detect gives the sources of each fact.
 
 Without --bad-inputs every input is summed, and each capture's problems say that the live detector, which zeroes
 the inputs bufferBadInputs flags, can decide otherwise. --bad-inputs lists the inputs to zero in the capture's input
@@ -27,9 +27,9 @@ import argparse
 import json
 import sys
 
-from pilot_proxy.chime.baseband import FILE_NAME, SLOT_SAMPLES, capture_files, freq_mhz, prefer_raw, read_capture
-from pilot_proxy.chime.baseband_detect import detect, summarize
-from pilot_proxy.pathfinder_baseband import load_bundle
+from pilotproxy.chime.baseband import FILE_NAME, SLOT_SAMPLES, capture_files, freq_mhz, prefer_raw, read_capture
+from pilotproxy.chime.baseband_detect import detect, summarize
+from pilotproxy.pathfinder_baseband import load_bundle
 
 
 def parse_args(argv=None):

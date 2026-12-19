@@ -19,7 +19,7 @@ import argparse
 import json
 import sys
 
-from pilot_proxy.pathfinder_baseband import (
+from pilotproxy.pathfinder_baseband import (
     BLOCK_SAMPLES,
     constant_mask,
     dump_files,

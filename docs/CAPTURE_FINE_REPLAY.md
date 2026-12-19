@@ -24,8 +24,8 @@ Install this branch in its own environment and run:
 
 ```sh
 python -m pip install -e .
-pilot-proxy replay-fine-capture --plan capture_plan.json --output-dir replay
-pilot-proxy validate-fine-capture-replay --replay-dir replay
+pilotproxy replay-fine-capture --plan capture_plan.json --output-dir replay
+pilotproxy validate-fine-capture-replay --replay-dir replay
 ```
 
 For validation, the capture files and the contracts must both stay available.
@@ -42,10 +42,10 @@ From this checkout, choose new directories:
 
 ```sh
 python tools/make_capture_replay_example.py --output-dir /tmp/fine-capture-example
-pilot-proxy replay-fine-capture \
+pilotproxy replay-fine-capture \
   --plan /tmp/fine-capture-example/plan.json \
   --output-dir /tmp/fine-capture-replay
-pilot-proxy validate-fine-capture-replay --replay-dir /tmp/fine-capture-replay
+pilotproxy validate-fine-capture-replay --replay-dir /tmp/fine-capture-replay
 ```
 
 The example has two detector blocks, one bound pilot frequency, and one

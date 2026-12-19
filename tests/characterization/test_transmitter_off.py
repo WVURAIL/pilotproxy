@@ -5,9 +5,9 @@ import json
 
 import pytest
 
-from pilot_proxy.config._files import ProfileError
-from pilot_proxy.config.eras import EXTERNAL_RECORD_CLASSES, load_era_list
-from pilot_proxy.config.project import default_project
+from pilotproxy.config._files import ProfileError
+from pilotproxy.config.eras import EXTERNAL_RECORD_CLASSES, load_era_list
+from pilotproxy.config.project import default_project
 
 pytestmark = pytest.mark.skipif(default_project().eras.version.startswith("withheld"), reason="withheld from the code-only cut (CHIME_DERIVED.md)")
 

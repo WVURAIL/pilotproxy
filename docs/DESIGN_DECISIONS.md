@@ -162,7 +162,7 @@ word with `pilotproxy_v3_keep` in `cuda/pilotproxy_decision.h`: it keeps when
 `n_peak * 2^16 <= word * d_rho`, formed exactly in 128 bits, and returns 1 to
 keep and 0 to flag, as Kotekan's RFI mask does. A frame with `d_rho = 0` (lost
 packets or every input flagged) has no decision. `fine_keep_v3` in
-`src/pilot_proxy/fine_decision.py` is the Python counterpart, checked against a
+`src/pilotproxy/fine_decision.py` is the Python counterpart, checked against a
 `fractions.Fraction` oracle (`tests/core/test_fine_decision_even_median.py`).
 The GPU pair agrees with the Python reference at every keep boundary
 (`tests/kernel/test_fine_stat_gpu.py`).
@@ -205,7 +205,7 @@ frames. A guard against that drift is future work.
 
 ## The source stamp is memoized per process
 
-`detector_version` embeds a hash of every `*.py` under `src/pilot_proxy`. The
+`detector_version` embeds a hash of every `*.py` under `src/pilotproxy`. The
 imported code cannot change during a process, so the hash is computed once per
 process, at first observation, and reused instead of being reread from disk at
 the `begin()` of each channel. A stamp that differs only in the source is

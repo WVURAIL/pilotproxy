@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import hashlib
 
-from pilot_proxy.provenance import (
+from pilotproxy.provenance import (
     detector_version_build_id,
     detector_version_geometry,
     file_sha256,
@@ -37,7 +37,7 @@ def test_sidecar_manifest_path_uses_weight_manifest_convention(tmp_path) -> None
 
 
 def test_package_source_sha256_is_memoized_per_process(tmp_path) -> None:
-    from pilot_proxy.provenance import package_source_sha256
+    from pilotproxy.provenance import package_source_sha256
 
     pkg = tmp_path / "pkg"
     pkg.mkdir()

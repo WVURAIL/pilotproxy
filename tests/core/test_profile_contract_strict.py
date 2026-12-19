@@ -11,11 +11,11 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from pilot_proxy.integration.detector_core import (
+from pilotproxy.integration.detector_core import (
     DetectorCoreProfile,
     load_detector_core_profile,
 )
-from pilot_proxy.integration.receiver_profile import (
+from pilotproxy.integration.receiver_profile import (
     ReceiverProfile,
     load_receiver_profile,
     receiver_profile_hash,
@@ -219,7 +219,7 @@ def test_active_weight_manifests_embed_exact_profiles(manifest_path: Path) -> No
 
 
 def test_weight_norms_are_the_same_from_signed_and_unsigned_bytes():
-    from pilot_proxy.detector_contract import weight_term_norms_sq
+    from pilotproxy.detector_contract import weight_term_norms_sq
 
     bank = Path(__file__).resolve().parents[2] / "tests" / "data" / "chime_fixed_word_5a180a8b" / "weights.bin"
     rows = np.frombuffer(bank.read_bytes(), dtype=np.int8).reshape(-1, 3, 128)

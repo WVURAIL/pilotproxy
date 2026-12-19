@@ -3,7 +3,7 @@
 
 The fused datapath is the one of PilotProxy_Compute_FusedFine_U64, so the fine
 powers must be those of that call. The pair ``[n_peak, d_rho]`` must equal
-``pilot_proxy.fine_decision.fine_stat_v3`` over the same exact powers: the largest
+``pilotproxy.fine_decision.fine_stat_v3`` over the same exact powers: the largest
 target of all 256 bins and the median reference of the 128 even bins.
 """
 from __future__ import annotations
@@ -11,14 +11,14 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from pilot_proxy.fine_decision import (
+from pilotproxy.fine_decision import (
     fine_keep_word_v3,
     fine_keep_v3,
     fine_stat_v3,
 )
 from gpu import cupy_or_skip
-from pilot_proxy.kernel import PilotProxyKernel
-from pilot_proxy.paths import DEFAULT_LIB_PATH
+from pilotproxy.kernel import PilotProxyKernel
+from pilotproxy.paths import DEFAULT_LIB_PATH
 
 TERMS, WINDOWS, FINE_BINS = 3, 128, 256
 

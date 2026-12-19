@@ -9,8 +9,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from pilot_proxy.fine_decision import MISSING_ROW
-from pilot_proxy.pathfinder_words import (
+from pilotproxy.fine_decision import MISSING_ROW
+from pilotproxy.pathfinder_words import (
     CONTROL,
     DRAO,
     PILOTS,
@@ -20,10 +20,10 @@ from pilot_proxy.pathfinder_words import (
     pathfinder_words,
     scaled_word,
 )
-from pilot_proxy.pathfinder_words import tested_mask as frames_tested
-from pilot_proxy.runtime_bundle import export_runtime_weight_bundle, validate_runtime_weight_bundle
-from pilot_proxy.sun import elevation_deg, is_night
-from pilot_proxy.word_sweep import MISSING, NEVER, NOT_TESTED, keep_words
+from pilotproxy.pathfinder_words import tested_mask as frames_tested
+from pilotproxy.runtime_bundle import export_runtime_weight_bundle, validate_runtime_weight_bundle
+from pilotproxy.sun import elevation_deg, is_night
+from pilotproxy.word_sweep import MISSING, NEVER, NOT_TESTED, keep_words
 
 ROOT = Path(__file__).resolve().parents[2]
 CONFIGS = ROOT / "configs"
@@ -307,7 +307,7 @@ def test_bind_refuses_an_unrelated_or_undecided_check_a_changed_word_and_a_quali
 
 def test_bind_cites_each_channels_own_count_files(tmp_path, exported):
     pytest.importorskip("h5py")
-    from pilot_proxy.input_counts import save_good_inputs
+    from pilotproxy.input_counts import save_good_inputs
 
     run, _ = _record(tmp_path)
     words = tmp_path / "words.json"
@@ -327,7 +327,7 @@ def test_bind_cites_each_channels_own_count_files(tmp_path, exported):
 # ---- the two commands through cli.main, as an operator runs them
 
 def _cli(*argv):
-    from pilot_proxy import cli
+    from pilotproxy import cli
 
     assert cli.main([str(a) for a in argv]) == 0
 
@@ -402,7 +402,7 @@ def test_cli_bind_pathfinder_words_binds_the_words_and_passes_every_option(tmp_p
     rehearsal, _ = bound("--summed-inputs", 110, "--rehearsal")
     assert "REHEARSAL, NOT FOR USE" in (rehearsal / "README.md").read_text()
 
-    from pilot_proxy.input_counts import save_good_inputs
+    from pilotproxy.input_counts import save_good_inputs
 
     counts = tmp_path / "counts.npz"
     save_good_inputs({c: (np.arange(5, dtype=np.int64), np.array([100, 104, 107, 108, 120])) for c in PILOTS},

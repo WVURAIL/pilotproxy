@@ -5,6 +5,12 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- `pilot_proxy.coupling` holds the estimators behind the coupling rule, on plain arrays: the temporal factor
+  (mean resultant length of the group phasors) and its floor, the phase test, day blocks, the pair coherence,
+  the effective number of survey phases `N_eff` with its bootstrap range, the simulated quantile of the stacked
+  power of random phases, and the redundant coupling `gamma_b`. They give the dissertation's records of these
+  quantities to rounding. The tests use synthetic phases only.
+
 - The second test holds the distance error at the acceptance criterion `zeta` of the power limits on every
   channel. The noise test allows `sqrt(1 + zeta^2) - 1` of growth, and the remainder test bounds
   `(1 + g)^2 + b_s^2` by `1 + zeta^2`, with `b_s` from the channel's bias at the limit as before. `second_test.json`

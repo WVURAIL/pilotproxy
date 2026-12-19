@@ -72,7 +72,7 @@ of earlier cores are mapped in
 | Location | Purpose |
 |---|---|
 | `cuda/` | Fixed-point detector, C ABI, CPU reference, native tests |
-| `src/pilot_proxy/` | Supported package, CLI, run-file readers and fixed words |
+| `src/pilot_proxy/` | Supported package, CLI, run-file readers, fixed words and the coupling estimators (`coupling.py`) |
 | `src/pilot_proxy/relay/`, `src/pilot_proxy/analysis/` | Reference of the DTV mask relay, and the analysis of relay and mask runs |
 | `configs/`, `weights/` | Receiver profiles, layouts and shipped packed weights |
 | `projects/chime_atsc/` | Frequency plan and dated era definitions |

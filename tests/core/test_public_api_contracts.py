@@ -6,25 +6,25 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from pilot_proxy.config.frequency_plan import frequency_plan_from_mapping
-from pilot_proxy.config.instrument import instrument_readiness
-from pilot_proxy.detector_weights import DetectorWeightBank
-from pilot_proxy.fine_reduction import fine_reduce
-from pilot_proxy.integration.detector_core import DetectorCoreProfile
-from pilot_proxy.integration.receiver_profile import (
+from pilotproxy.config.frequency_plan import frequency_plan_from_mapping
+from pilotproxy.config.instrument import instrument_readiness
+from pilotproxy.detector_weights import DetectorWeightBank
+from pilotproxy.fine_reduction import fine_reduce
+from pilotproxy.integration.detector_core import DetectorCoreProfile
+from pilotproxy.integration.receiver_profile import (
     ReceiverProfile,
     default_reference_receiver_profile,
     receiver_frequency_to_channel,
     receiver_profile_hash,
 )
-from pilot_proxy.integration.stream_layout import (
+from pilotproxy.integration.stream_layout import (
     InputStreamMap,
     build_stream_map_for_channel,
     validate_integration_compatibility,
 )
-from pilot_proxy.kernel import KernelFeatures, KernelSpecs
-from pilot_proxy.paths import DEFAULT_WEIGHTS_PATH
-from pilot_proxy.reference_channelizer import (
+from pilotproxy.kernel import KernelFeatures, KernelSpecs
+from pilotproxy.paths import DEFAULT_WEIGHTS_PATH
+from pilotproxy.reference_channelizer import (
     ReferenceChannelizerSpec,
     channelize_real_blocks_to_reference_channels,
 )

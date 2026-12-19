@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from fractions import Fraction
 
-from pilot_proxy.testbench import fine_validation_stats as fa
+from pilotproxy.testbench import fine_validation_stats as fa
 
 
 def test_the_higher_index_is_the_exact_ceiling():

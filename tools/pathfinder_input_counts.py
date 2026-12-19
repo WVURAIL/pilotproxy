@@ -14,7 +14,7 @@ import argparse
 from datetime import datetime, timezone
 from pathlib import Path
 
-from pilot_proxy.input_counts import changes, read_good_inputs, save_good_inputs
+from pilotproxy.input_counts import changes, read_good_inputs, save_good_inputs
 
 
 def utc(time_ns):

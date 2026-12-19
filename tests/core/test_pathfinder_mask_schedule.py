@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from pilot_proxy.analysis import records as rec
+from pilotproxy.analysis import records as rec
 
 SCRIPT = Path(__file__).resolve().parents[2] / "tools" / "pathfinder_mask_schedule.sh"
 NODES = ("127.0.0.1", "127.0.0.2")

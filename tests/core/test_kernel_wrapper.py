@@ -6,8 +6,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from pilot_proxy import kernel as kernel_module
-from pilot_proxy.kernel import PilotProxyKernel, KernelFeatures
+from pilotproxy import kernel as kernel_module
+from pilotproxy.kernel import PilotProxyKernel, KernelFeatures
 
 
 class _Function:

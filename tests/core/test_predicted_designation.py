@@ -13,8 +13,8 @@ from __future__ import annotations
 
 import pytest
 
-from pilot_proxy.atsc_channels import physical_channel_to_pilot_hz
-from pilot_proxy.detector_geometry import (
+from pilotproxy.atsc_channels import physical_channel_to_pilot_hz
+from pilotproxy.detector_geometry import (
     DEFAULT_NYQUIST_ZONE,
     MIRRORED_NYQUIST_ZONE,
     predicted_pilot_fine_bin,

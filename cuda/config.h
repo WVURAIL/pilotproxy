@@ -64,7 +64,7 @@
 /**
  * fxfft256 v1 fine-reduction geometry (frozen). The transform length along
  * the window axis and the padding are part of the frozen FFT specification
- * (src/pilot_proxy/fxfft.py) and are not tunable.
+ * (src/pilotproxy/fxfft.py) and are not tunable.
  */
 #define PILOTPROXY_FINE_WINDOWS_PER_STREAM 128
 #define PILOTPROXY_FINE_PAD_FACTOR 2

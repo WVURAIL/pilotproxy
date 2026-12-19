@@ -258,7 +258,7 @@ the forecast alone (Section~\ref{ssec:fixed_word}).
 CUDA core & \code{cuda/} in PilotProxy, vendored to \code{external/pilotproxy/} in Kotekan & Fixed-point matched filter, fine transform, and the fine statistic. Compiled for one \(K\) per build. \\ \hline
 C API & \code{cuda/pilotproxy_detector.h}, \code{cuda/pilotproxy_decision.h} & The only interface to the core. Entry points are listed in Section~\ref{ssec:capi}. The header-only \code{pilotproxy_decision.h} holds the v3 keep test that consumers apply. \\ \hline
 CPU reference & \code{cuda/pilotproxy_reference.cpp}, \code{cuda/fxfft256_ref.c} & Integer CPU model of the kernel, used by the C tests. \\ \hline
-Python package & \code{src/pilot_proxy/} & Weight generation, bundle export and validation, the fixed words and their binding, the Python reference of the decision, archive processing, the synthetic testbench and the CLI \code{pilot-proxy}. \\ \hline
+Python package & \code{src/pilotproxy/} & Weight generation, bundle export and validation, the fixed words and their binding, the Python reference of the decision, archive processing, the synthetic testbench and the CLI \code{pilotproxy}. \\ \hline
 Kotekan detector & \pathcode{lib/cuda/cudaPilotProxyDetector.cpp}, \pathcode{lib/cuda/cudaPilotProxyPacker.cu} & Loads the bundle, binds channels at the first frame, packs each block and calls the core. \\ \hline
 Kotekan mask stage & \code{lib/stages/DtvRfiMask.cpp} & Applies each channel's word to the pair \([n_\text{peak},d_\rho]\) (kotekan\#1924), and folds the result and the permanent mask into the RFImask frame. \\ \hline
 Kotekan configs & \code{config/chord/dtv.j2}, \code{config/chime/dtv.j2} & Buffers, stages and output writers for each telescope. \\ \hline
@@ -527,7 +527,7 @@ only words.
 
 The GPU entry is \code{PilotProxy_Compute_FineStatV3_U64}. The Python
 reference is \code{fine_stat_v3}, with \code{fine_keep_v3} for the test, in
-\code{src/pilot_proxy/fine_decision.py}. The acceptance test is equality of
+\code{src/pilotproxy/fine_decision.py}. The acceptance test is equality of
 the GPU pair with \code{fine_stat_v3} (\code{tests/kernel/test_fine_stat_gpu.py}).
 
 In estimation-theory terms, the rule is an order-statistic CFAR detector: the
@@ -554,8 +554,8 @@ channel shows the real null.
 \subsection{The fixed word}
 \label{ssec:fixed_word}
 
-Each DTV channel's word is fixed. \code{pilot-proxy fixed-words}
-(\code{src/pilot_proxy/fixed_word.py}, \code{words_from_inputs}) computes it
+Each DTV channel's word is fixed. \code{pilotproxy fixed-words}
+(\code{src/pilotproxy/fixed_word.py}, \code{words_from_inputs}) computes it
 from the instrument and the forecast. It reads no capture, no control and no
 measured power. It does not change when the interference level
 changes. Its inputs, each by channel, are the checked power limit \(L\), the
@@ -599,7 +599,7 @@ Gaussian estimate of the share of noise-only frames above the word, which
 tells a word inside the noise from one clear of it. It is a model, not a
 measured false-alarm rate.
 
-\code{pilot-proxy bind-fixed-words} (\code{src/pilot_proxy/fixed_word_bundle.py})
+\code{pilotproxy bind-fixed-words} (\code{src/pilotproxy/fixed_word_bundle.py})
 writes the words into a copy of an exported bundle. Each bound channel gets
 its word as \code{cfar_multiplier_q16}, status \code{calibrated},
 \code{null_quantile} \code{null}, a \code{fixed_word} record
@@ -732,7 +732,7 @@ and makes no decision. Each consumer applies its own Q16 word with
 (kotekan\#1924). A bundle may also carry
 \code{power_limit_multiplier_q16}, which \code{DtvRfiMask} then applies in its
 place. The DTV relay
-(\code{pilot_proxy.relay}) carries the pair to other backends, and its
+(\code{pilotproxy.relay}) carries the pair to other backends, and its
 receivers apply the same rule, counting an untested row as missing.}
 {The threshold belongs to the consumer because the backends tolerate
 different residuals. N2 needs a strict word set from the power spectrum
@@ -881,7 +881,7 @@ be applied to a recorded run.}
 
 \subsection{Source stamp memoized per process}
 \choice{\code{detector_version} embeds a hash of every \code{*.py} under
-\code{src/pilot_proxy}, computed once per process.}
+\code{src/pilotproxy}, computed once per process.}
 {The imported code cannot change during a process. The archive scan's resume
 compared the full stamp and aborted on any change, and its combine compared
 only the geometry tokens (the scan is at the tag \code{pre-purge-2026-11-23}).}
@@ -961,7 +961,7 @@ and a \code{fine_calibration} block:
 \end{longtable}
 
 The validator (\code{validate_runtime_weight_bundle} in
-\code{src/pilot_proxy/runtime_bundle.py}) checks the digests, the bindings and
+\code{src/pilotproxy/runtime_bundle.py}) checks the digests, the bindings and
 the ranges. It checks the words and refuses a block of another decision
 version and any search-geometry field. The Kotekan command repeats the digest, range and status checks
 at startup.
@@ -1112,14 +1112,14 @@ must match exactly.
 \hline
 \textbf{Layer} & \textbf{Check}\\ \hline
 \endhead
-Fine transform & \code{src/pilot_proxy/fxfft.py} and golden vectors; C, Python and device parity (\code{tests/core/test_fxfft*.py}, \code{tests/kernel/test_fxfft256_gpu.py}).\\ \hline
+Fine transform & \code{src/pilotproxy/fxfft.py} and golden vectors; C, Python and device parity (\code{tests/core/test_fxfft*.py}, \code{tests/kernel/test_fxfft256_gpu.py}).\\ \hline
 Decision arithmetic & \code{tests/core/test_fine_decision_even_median.py} against a \code{fractions.Fraction} oracle. Equality of the GPU pair with \code{fine_stat_v3} and agreement of \code{pilotproxy_v3_keep} with \code{fine_keep_v3} at every keep boundary (\code{tests/kernel/test_fine_stat_gpu.py}).\\ \hline
 Fused kernel & Bit identity of the fused fine powers and the pair with the CPU reference (\code{make -C cuda test}). On the GPU: \code{tests/kernel/test_fused_fine_gpu.py} and \code{tests/kernel/test_fine_stat_gpu.py}.\\ \hline
 Kernel matrix & \(K\) = 64 and 128, scalar and DP4A, weight placements, 32/64/128 threads, restricted grids (\code{tests/kernel/test_kernel_matrix_gpu.py}).\\ \hline
 C ABI & \code{cuda/tests/} with the CPU reference (\code{make -C cuda test}).\\ \hline
 Bundles & \code{tests/core/test_runtime_bundle.py}, \code{tests/core/test_runtime_cli_workflows.py}; \code{validate-runtime-weight-bundle}.\\ \hline
 Fixed words & \code{tests/core/test_fixed_word.py}, \code{tests/core/test_fixed_word_bundle.py}: the word arithmetic and the binding.\\ \hline
-Synthetic validation & \code{tools/validate_fine_detector.py} on the testbench (\code{src/pilot_proxy/testbench/}). The response is \(n_\text{peak}/d_\rho\), and the fixed stage keeps a frame by the exact Q16 word of \code{fine_keep_word_v3}. The null is calibrated separately for each channel, stage and \(P_\text{fa}\). The primary point is the IEEE 802.22 sensing point for television signals, \(P_d=0.9\) at \(P_\text{fa}=0.1\), with detection targets 0.5 and 0.9 and diagnostics at \(P_\text{fa}\) 0.01 and 0.05. Each curve is compared with the coarse power ratio of the same frames, an energy detector over the frame. The false-alarm gate is one family of 46 tests (23 fine Q16, 23 coarse) with an upper cap at twice nominal.\\ \hline
+Synthetic validation & \code{tools/validate_fine_detector.py} on the testbench (\code{src/pilotproxy/testbench/}). The response is \(n_\text{peak}/d_\rho\), and the fixed stage keeps a frame by the exact Q16 word of \code{fine_keep_word_v3}. The null is calibrated separately for each channel, stage and \(P_\text{fa}\). The primary point is the IEEE 802.22 sensing point for television signals, \(P_d=0.9\) at \(P_\text{fa}=0.1\), with detection targets 0.5 and 0.9 and diagnostics at \(P_\text{fa}\) 0.01 and 0.05. Each curve is compared with the coarse power ratio of the same frames, an energy detector over the frame. The false-alarm gate is one family of 46 tests (23 fine Q16, 23 coarse) with an upper cap at twice nominal.\\ \hline
 Placement & Synthesized pilot and reference tones over channels 14--36, Nyquist zone, edge and DC (\code{tests/core/test_chord_tone_injection.py}, \code{tests/core/test_atsc_channels.py}).\\ \hline
 Kotekan & \code{tests/test_pilotproxy_integration.py} against integer CPU references; \code{tests/test_dtv_rfi_mask.py} for visibilities and counts across ring wrap; \code{tests/boost/test_DtvRfiMask.cpp}; \code{tests/ci-scripts/pilotproxy/run_pilotproxy_tests.sh}; the production-geometry soak with 2048 inputs (\code{docs/sphinx/dev/dev_pilotproxy_chime.rst}).\\ \hline
 \end{longtable}
@@ -1187,21 +1187,21 @@ them (\code{CHIME_DERIVED.md}).
 \code{cuda/pilotproxy_detector.{h,cu}}, \code{cuda/config.h} & C API, kernels, compile-time geometry and bounds.\\ \hline
 \code{cuda/pilotproxy_decision.h} & Header-only v3 keep test \code{pilotproxy_v3_keep}, shared with Kotekan's CPU stages.\\ \hline
 \code{cuda/pilotproxy_reference.*}, \code{cuda/fxfft256_ref.c} & CPU reference.\\ \hline
-\code{src/pilot_proxy/kernel.py} & ctypes wrapper \code{PilotProxyKernel}.\\ \hline
-\code{src/pilot_proxy/fxfft.py} & Frozen fixed-point transform.\\ \hline
-\code{src/pilot_proxy/fine_decision.py} & Python reference of fine decision v3.\\ \hline
-\code{src/pilot_proxy/fine_reduction.py} & Float prototype of the fine reduction and the fine-bin geometry.\\ \hline
-\code{src/pilot_proxy/detector_weights.py}, \code{integration/weight_generation.py} & Weight banks and reference placement.\\ \hline
-\code{src/pilot_proxy/detector_contract.py} & Detector contract, \(\mu_0\), contract digest.\\ \hline
-\code{src/pilot_proxy/runtime_bundle.py} & Bundle export and validation.\\ \hline
-\code{src/pilot_proxy/fixed_word.py} & \code{fixed-words}: the fixed word of each channel.\\ \hline
-\code{src/pilot_proxy/fixed_word_bundle.py} & \code{bind-fixed-words}.\\ \hline
-\code{src/pilot_proxy/run_files.py} & Readers of recorded run files, and their combination.\\ \hline
-\code{src/pilot_proxy/capture_replay.py} & \code{replay-fine-capture}.\\ \hline
-\code{src/pilot_proxy/characterization/data/} & The packaged channel table that gives each channel's power scale.\\ \hline
-\code{src/pilot_proxy/chime/} & Readers of the CHIME \code{dtv_mask} and \code{dtv_stat} files and of CHIME baseband captures; the archive scan of record is at the tag \code{pre-purge-2026-11-23}.\\ \hline
-\code{src/pilot_proxy/testbench/} & GNU Radio ATSC bench and synthetic validation.\\ \hline
-\code{src/pilot_proxy/cli.py} & The \code{pilot-proxy} command.\\ \hline
+\code{src/pilotproxy/kernel.py} & ctypes wrapper \code{PilotProxyKernel}.\\ \hline
+\code{src/pilotproxy/fxfft.py} & Frozen fixed-point transform.\\ \hline
+\code{src/pilotproxy/fine_decision.py} & Python reference of fine decision v3.\\ \hline
+\code{src/pilotproxy/fine_reduction.py} & Float prototype of the fine reduction and the fine-bin geometry.\\ \hline
+\code{src/pilotproxy/detector_weights.py}, \code{integration/weight_generation.py} & Weight banks and reference placement.\\ \hline
+\code{src/pilotproxy/detector_contract.py} & Detector contract, \(\mu_0\), contract digest.\\ \hline
+\code{src/pilotproxy/runtime_bundle.py} & Bundle export and validation.\\ \hline
+\code{src/pilotproxy/fixed_word.py} & \code{fixed-words}: the fixed word of each channel.\\ \hline
+\code{src/pilotproxy/fixed_word_bundle.py} & \code{bind-fixed-words}.\\ \hline
+\code{src/pilotproxy/run_files.py} & Readers of recorded run files, and their combination.\\ \hline
+\code{src/pilotproxy/capture_replay.py} & \code{replay-fine-capture}.\\ \hline
+\code{src/pilotproxy/characterization/data/} & The packaged channel table that gives each channel's power scale.\\ \hline
+\code{src/pilotproxy/chime/} & Readers of the CHIME \code{dtv_mask} and \code{dtv_stat} files and of CHIME baseband captures; the archive scan of record is at the tag \code{pre-purge-2026-11-23}.\\ \hline
+\code{src/pilotproxy/testbench/} & GNU Radio ATSC bench and synthetic validation.\\ \hline
+\code{src/pilotproxy/cli.py} & The \code{pilotproxy} command.\\ \hline
 \code{configs/} & Receiver profiles, core profile, stream maps.\\ \hline
 \code{tools/} & Audits, extraction, the fixed-word inputs, doc specs.\\ \hline
 \code{tests/} & Python and kernel tests.\\ \hline

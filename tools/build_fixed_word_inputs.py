@@ -1,4 +1,4 @@
-"""Write the inputs of ``pilot-proxy fixed-words`` for CHIME.
+"""Write the inputs of ``pilotproxy fixed-words`` for CHIME.
 
     python tools/build_fixed_word_inputs.py --records <dissertation-proposal>/data/assembly \
         --out projects/chime_atsc/fixed_word
@@ -8,7 +8,7 @@ profile and weights. All by channel:
 
   coupling.json       the phase call of coupling/phase_call.json (recomputed here: pass if s <= floor / 0.886
                       = 1/sqrt(N) for unit phasors, fail otherwise) with its capture count N, and the coupling
-                      rule of pilot_proxy.fixed_word: a channel that passes has f_c = ln(1/(1 - Phi(3)))/N_s and
+                      rule of pilotproxy.fixed_word: a channel that passes has f_c = ln(1/(1 - Phi(3)))/N_s and
                       f_n = 1/N_s, N_s = 365 daily phases of the survey; any other f_c = 1, f_n = 1/N_s and a
                       remainder f_s = 1 - 1/N_s.
   second_test.json    test, the criterion zeta and, on a remainder channel, bias_at_limit b from
@@ -44,10 +44,10 @@ from pathlib import Path
 
 import numpy as np
 
-from pilot_proxy import fixed_word
-from pilot_proxy.detector_contract import null_power_ratio_from_weight_norms, weight_term_norms_sq
-from pilot_proxy.paths import CONFIGS_DIR
-from pilot_proxy.runtime_bundle import export_runtime_weight_bundle
+from pilotproxy import fixed_word
+from pilotproxy.detector_contract import null_power_ratio_from_weight_norms, weight_term_norms_sq
+from pilotproxy.paths import CONFIGS_DIR
+from pilotproxy.runtime_bundle import export_runtime_weight_bundle
 
 CONTROL = 37
 DTV_CHANNELS = tuple(range(14, 37))

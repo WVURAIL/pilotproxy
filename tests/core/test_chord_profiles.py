@@ -30,25 +30,25 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from pilot_proxy.atsc_channels import physical_channel_to_pilot_hz
-from pilot_proxy.integration import (
+from pilotproxy.atsc_channels import physical_channel_to_pilot_hz
+from pilotproxy.integration import (
     DetectorFrameLayout,
     load_detector_core_profile,
     load_receiver_profile,
 )
-from pilot_proxy.integration.receiver_profile import (
+from pilotproxy.integration.receiver_profile import (
     FREQUENCY_ORDER_ASCENDING_RF,
     receiver_frequency_to_channel,
 )
-from pilot_proxy.integration.stream_layout import InputStreamMap
-from pilot_proxy.detector_reference import quantize_complex_numpy, unpack_packed_complex
-from pilot_proxy.integration.weight_generation import (
+from pilotproxy.integration.stream_layout import InputStreamMap
+from pilotproxy.detector_reference import quantize_complex_numpy, unpack_packed_complex
+from pilotproxy.integration.weight_generation import (
     generate_weight_table_from_receiver_profile,
     profile_requires_window_time_reversal,
     target_layout,
 )
-from pilot_proxy.provenance import file_sha256
-from pilot_proxy.runtime_bundle import (
+from pilotproxy.provenance import file_sha256
+from pilotproxy.runtime_bundle import (
     export_runtime_weight_bundle,
     validate_runtime_weight_bundle,
 )

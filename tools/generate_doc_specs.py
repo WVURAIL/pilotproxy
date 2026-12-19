@@ -43,8 +43,8 @@ WEIGHT_MANIFEST_PATH = (
     ROOT / "weights" / "chime_dtv_weights_k128.bin.manifest.json"
 )
 WEIGHT_BANK_PATH = ROOT / "weights" / "chime_dtv_weights_k128.bin"
-VERSION_SOURCE_PATH = ROOT / "src" / "pilot_proxy" / "_version.py"
-FINE_REDUCTION_PATH = ROOT / "src" / "pilot_proxy" / "fine_reduction.py"
+VERSION_SOURCE_PATH = ROOT / "src" / "pilotproxy" / "_version.py"
+FINE_REDUCTION_PATH = ROOT / "src" / "pilotproxy" / "fine_reduction.py"
 
 SHORT_DIGEST_HEX_CHARS = 16
 CAPTURE_LOSS_EXAMPLE_OFFSETS_HZ = (300.0, 500.0)
@@ -92,7 +92,7 @@ def _source_constant(path: Path, name: str) -> Any:
 def package_version() -> str:
     value = _source_constant(VERSION_SOURCE_PATH, "__version__")
     if not isinstance(value, str) or not value:
-        _die("src/pilot_proxy/_version.py must define a non-empty __version__")
+        _die("src/pilotproxy/_version.py must define a non-empty __version__")
     return value
 
 

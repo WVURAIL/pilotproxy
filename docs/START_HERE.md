@@ -8,7 +8,7 @@ rule of the DTV and the detector geometry, and it is never calibrated on capture
 1. Write the inputs with `tools/build_fixed_word_inputs.py`: the coupling rule (`f_c` from the phase call and
    `N`), the second test, the checked power limits, and the pilot passband factor and null level of the channelizer model and
    the deployed weights.
-2. Write the word table with `pilot-proxy fixed-words`.
+2. Write the word table with `pilotproxy fixed-words`.
 3. Export a bundle of the channels to mask and the channel-37 control with `export-runtime-weight-bundle`, and
    bind the words with `bind-fixed-words`, detect-only. List the other DTV channels as permanently masked.
 4. Run detect-only to check the detector on the telescope, bind again with `--qualify` and the run's report,

@@ -9,10 +9,10 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-import pilot_proxy.fixed_word as fixed_word_module
-from pilot_proxy import channel_table
-from pilot_proxy.fine_decision import fine_keep_v3
-from pilot_proxy.fixed_word import (
+import pilotproxy.fixed_word as fixed_word_module
+from pilotproxy import channel_table
+from pilotproxy.fine_decision import fine_keep_v3
+from pilotproxy.fixed_word import (
     BUDGET_YEARS,
     INPUT_FILES,
     Q16,
@@ -163,7 +163,7 @@ def test_the_pilot_excess_is_relative_to_the_null():
 
 
 def test_the_reference_term_scales_with_the_square_of_the_mean():
-    from pilot_proxy.fixed_word import ratio_sigma
+    from pilotproxy.fixed_word import ratio_sigma
     for r in (0.0, 0.133, 0.5):
         assert ratio_sigma(r, inputs=INPUTS) ** 2 == pytest.approx(
             (1 + 2 * r) / INPUTS + math.pi * (1 + r) ** 2 / (4 * 128 * INPUTS), rel=1e-14)

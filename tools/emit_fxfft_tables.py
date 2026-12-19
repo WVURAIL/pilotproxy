@@ -4,7 +4,7 @@
 
 The device and reference transforms need identical coefficients. Reading a
 single table avoids platform-dependent runtime trigonometry. The table
-``pilot_proxy.fxfft.MASTER_TWIDDLE_Q15`` and its hash are written into C
+``pilotproxy.fxfft.MASTER_TWIDDLE_Q15`` and its hash are written into C
 source by this generator.
 
 A length-n transform takes every M/n-th entry of the length-M master, because
@@ -29,7 +29,7 @@ import sys
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO_ROOT / "src"))
 
-from pilot_proxy.fxfft import (  # noqa: E402
+from pilotproxy.fxfft import (  # noqa: E402
     MASTER_N,
     MASTER_TWIDDLE_Q15,
     MASTER_TWIDDLE_SHA256,
@@ -48,7 +48,7 @@ def render() -> str:
         "/* GENERATED FILE -- do not edit by hand.",
         " *",
         " * Emitted by tools/emit_fxfft_tables.py from",
-        " * pilot_proxy.fxfft.MASTER_TWIDDLE_Q15. Regenerate with:",
+        " * pilotproxy.fxfft.MASTER_TWIDDLE_Q15. Regenerate with:",
         " *",
         " *   python3 tools/emit_fxfft_tables.py",
         " *",

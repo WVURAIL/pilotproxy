@@ -4,7 +4,7 @@ from matplotlib.colors import to_rgb
 import numpy as np
 import pytest
 
-from pilot_proxy import wvu_palette as wvu
+from pilotproxy import wvu_palette as wvu
 
 
 def luminance(rgb):

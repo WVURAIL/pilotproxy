@@ -9,7 +9,7 @@ blocked_paths=(
   ".ruff_cache"
   ".idea"
   "inspection"
-  "src/pilot_proxy.egg-info"
+  "src/pilotproxy.egg-info"
   "cuda/libpilotproxy.so"
   "cuda/test_pilotproxy_reference"
   "cuda/test_c_header.o"

@@ -6,9 +6,9 @@ import json
 
 import pytest
 
-from pilot_proxy.relay import messages as msg
-from pilot_proxy.relay import node as nd
-from pilot_proxy.relay import preflight
+from pilotproxy.relay import messages as msg
+from pilotproxy.relay import node as nd
+from pilotproxy.relay import preflight
 from test_receiver import BUNDLE, EPOCH, HASH, N_F, PILOT_BINS, ROLES, WORDS, profile
 
 START, PIPELINES = 1000, 4

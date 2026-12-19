@@ -6,8 +6,8 @@ import numpy as np
 import pytest
 from gpu import cupy_or_skip
 
-from pilot_proxy.detector_reference import quantize_complex_numpy
-from pilot_proxy.testbench.fine_validation_gpu import (
+from pilotproxy.detector_reference import quantize_complex_numpy
+from pilotproxy.testbench.fine_validation_gpu import (
     ALL_STAGES,
     FineValidationEngine,
     arrays_sha256,
@@ -67,8 +67,8 @@ def test_output_digest_binds_name_shape_dtype_and_bytes():
 @pytest.fixture
 def engine():
     cp = cupy_or_skip()
-    from pilot_proxy.kernel import PilotProxyKernel
-    from pilot_proxy.paths import DEFAULT_LIB_PATH
+    from pilotproxy.kernel import PilotProxyKernel
+    from pilotproxy.paths import DEFAULT_LIB_PATH
 
     rng = np.random.default_rng(20260909001)
     signal = (rng.normal(size=(128, 128)) + 1j * rng.normal(size=(128, 128))).astype(
@@ -104,7 +104,7 @@ def test_seed_replay_and_paired_null_stages(engine):
         np.testing.assert_array_equal(
             first["powers_by_stage"][stage], second["powers_by_stage"][stage]
         )
-    from pilot_proxy.testbench.sensitivity_study import (
+    from pilotproxy.testbench.sensitivity_study import (
         STAGE_ATSC_FLOAT,
         STAGE_IDEAL_TONE_FLOAT,
     )
@@ -140,7 +140,7 @@ def test_invalid_frame_arguments(engine, seed, amplitude, audit):
 
 @pytest.mark.cuda
 def test_shared_noise_reuse_is_exact_and_inputs_are_not_changed(engine):
-    from pilot_proxy.testbench.fine_validation_gpu import draw_noise
+    from pilotproxy.testbench.fine_validation_gpu import draw_noise
 
     draw = draw_noise(20260909005, num_streams=engine.streams, cp=engine.cp)
     before = engine.cp.asnumpy(draw.samples)
@@ -167,8 +167,8 @@ def test_shared_noise_reuse_is_exact_and_inputs_are_not_changed(engine):
 
 @pytest.mark.cuda
 def test_optional_device_v3_stat_matches_host_and_preserves_powers(engine):
-    from pilot_proxy.fine_decision import fine_stat_v3
-    from pilot_proxy.testbench.sensitivity_study import STAGE_FIXED_FLOAT_DECISION
+    from pilotproxy.fine_decision import fine_stat_v3
+    from pilotproxy.testbench.sensitivity_study import STAGE_FIXED_FLOAT_DECISION
 
     for amplitude in (0, 0.1):
         base = engine.evaluate(20260909006, amplitude)
@@ -184,7 +184,7 @@ def test_optional_device_v3_stat_matches_host_and_preserves_powers(engine):
 
 @pytest.mark.cuda
 def test_prepared_null_input_matches_fresh_and_refuses_h1(engine):
-    from pilot_proxy.testbench.fine_validation_gpu import prepare_null_input
+    from pilotproxy.testbench.fine_validation_gpu import prepare_null_input
 
     prepared = prepare_null_input(
         20260909007,
@@ -225,7 +225,7 @@ def test_kernel_packing_width_is_part_of_geometry():
 
 @pytest.mark.cuda
 def test_packing_half_ties_clipping_and_nibbles_match_cpu(engine):
-    from pilot_proxy.testbench.fine_validation_gpu import _quantized_inputs
+    from pilotproxy.testbench.fine_validation_gpu import _quantized_inputs
 
     values = np.array(
         [-7.5, -7.0, -6.5, -0.5, 0.0, 0.5, 6.5, 7.0, 7.5], dtype=np.float32
@@ -236,7 +236,7 @@ def test_packing_half_ties_clipping_and_nibbles_match_cpu(engine):
     )
     expected = quantize_complex_numpy(rows, 4, 1.0)
     np.testing.assert_array_equal(engine.cp.asnumpy(packed), expected)
-    from pilot_proxy.detector_reference import unpack_packed_complex
+    from pilotproxy.detector_reference import unpack_packed_complex
 
     np.testing.assert_array_equal(
         engine.cp.asnumpy(dequantized), unpack_packed_complex(expected, 4)

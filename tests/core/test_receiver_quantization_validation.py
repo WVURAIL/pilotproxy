@@ -4,7 +4,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from pilot_proxy.integration.receiver_profile import (
+from pilotproxy.integration.receiver_profile import (
     ReceiverProfile,
     default_reference_receiver_profile,
     receiver_profile_hash,

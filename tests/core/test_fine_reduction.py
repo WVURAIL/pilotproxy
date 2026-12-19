@@ -4,8 +4,8 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-import pilot_proxy.fine_reduction as fine_reduction_module
-from pilot_proxy.fine_reduction import (
+import pilotproxy.fine_reduction as fine_reduction_module
+from pilotproxy.fine_reduction import (
     FINE_PAD_FACTOR,
     fine_bin_count,
     fine_bin_frequencies_hz,
@@ -30,7 +30,7 @@ def test_fixed_point_fine_powers_depart_from_parseval_only_by_rounding() -> None
     # The fixed-point transform does not conserve energy exactly, so the
     # all-bin sum differs from 256 times the row-domain energy by less than 1
     # part in 10^4. fxfft256 is frozen at 128 windows per stream.
-    from pilot_proxy.fxfft import fine_power_fx
+    from pilotproxy.fxfft import fine_power_fx
 
     rng = np.random.default_rng(RNG_SEED)
     rows = rng.integers(-MAX_COMPONENT, MAX_COMPONENT + 1, size=(TERMS, 4 * 128, 2), dtype=np.int32)

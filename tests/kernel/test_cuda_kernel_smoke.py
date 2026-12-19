@@ -19,17 +19,17 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from pilot_proxy.detector_reference import (
+from pilotproxy.detector_reference import (
     fine_powers_cpu_reference_packed,
     matched_filter_row_projections_cpu_reference_packed,
     quantize_complex_numpy,
     unpack_packed_complex,
 )
-from pilot_proxy.detector_weights import DetectorWeightBank
-from pilot_proxy.fxfft import fine_power_fx
+from pilotproxy.detector_weights import DetectorWeightBank
+from pilotproxy.fxfft import fine_power_fx
 from gpu import cuda_available
-from pilot_proxy.kernel import REQUIRED_CORE_MAJOR, PilotProxyKernel
-from pilot_proxy.paths import DEFAULT_LIB_PATH, DEFAULT_WEIGHTS_PATH
+from pilotproxy.kernel import REQUIRED_CORE_MAJOR, PilotProxyKernel
+from pilotproxy.paths import DEFAULT_LIB_PATH, DEFAULT_WEIGHTS_PATH
 
 TARGET_FREQ_MHZ = 470.309441
 REFERENCE_BANDWIDTH_MHZ = 400.0

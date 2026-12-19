@@ -3,8 +3,8 @@
 import numpy as np
 import pytest
 
-from pilot_proxy import score_profile as rc
-from pilot_proxy.fine_decision import fine_keep_v3, fine_required_multiplier_q16, fine_stat_v3
+from pilotproxy import score_profile as rc
+from pilotproxy.fine_decision import fine_keep_v3, fine_required_multiplier_q16, fine_stat_v3
 
 
 def profile(name="CH29"):

@@ -4,8 +4,8 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from pilot_proxy.detector_reference import fine_powers_cpu_reference_packed
-from pilot_proxy.detector_geometry import (
+from pilotproxy.detector_reference import fine_powers_cpu_reference_packed
+from pilotproxy.detector_geometry import (
     DetectorFrameLayout,
     STREAM_LAYOUT_SCHEMA_TOKEN,
     apply_nyquist_zone_to_detector_matrix,

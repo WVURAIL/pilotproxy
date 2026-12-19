@@ -3,8 +3,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from pilot_proxy.integration import DetectorFrameLayout
-from pilot_proxy.integration.stream_layout import layout_from_receiver_profile
+from pilotproxy.integration import DetectorFrameLayout
+from pilotproxy.integration.stream_layout import layout_from_receiver_profile
 
 
 def test_layout_uses_receiver_profile_detector_window() -> None:

@@ -6,9 +6,9 @@ from pathlib import Path
 
 import pytest
 
-from pilot_proxy.fixed_word import table_digest
-from pilot_proxy.fixed_word_bundle import bind_fixed_words
-from pilot_proxy.runtime_bundle import (
+from pilotproxy.fixed_word import table_digest
+from pilotproxy.fixed_word_bundle import bind_fixed_words
+from pilotproxy.runtime_bundle import (
     FIXED_WORD_RECORD_SCHEMA,
     _write_sha256sums,
     export_runtime_weight_bundle,
@@ -269,7 +269,7 @@ def test_validator_still_reads_a_binding_v2_record(exported, tmp_path):
 # ---- the two commands through cli.main, as an operator runs them
 
 def _cli(*argv):
-    from pilot_proxy import cli
+    from pilotproxy import cli
 
     assert cli.main([str(a) for a in argv]) == 0
 

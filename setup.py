@@ -36,14 +36,14 @@ def _runtime_resource_files() -> list[str]:
 
 
 class PackageLocalResourcesBuildPy(_build_py):
-    """Copy runtime data under ``pilot_proxy/_resources`` in built wheels."""
+    """Copy runtime data under ``pilotproxy/_resources`` in built wheels."""
 
     def _get_data_files(self):  # type: ignore[no-untyped-def]
         data_files = super()._get_data_files()
-        build_dir = Path(self.build_lib) / "pilot_proxy" / "_resources"
+        build_dir = Path(self.build_lib) / "pilotproxy" / "_resources"
         data_files.append(
             (
-                "pilot_proxy",
+                "pilotproxy",
                 str(PROJECT_ROOT),
                 str(build_dir),
                 _runtime_resource_files(),

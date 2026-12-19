@@ -24,21 +24,21 @@ import numpy as np
 
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO / "src"))
-from pilot_proxy.chime.frame_adapter import pack_chime_block_for_detector
-from pilot_proxy.chime.hdf5_input import CHIME_NATIVE_OFFSET_BINARY_COMPLEX_INT4
-from pilot_proxy.detector_geometry import (
+from pilotproxy.chime.frame_adapter import pack_chime_block_for_detector
+from pilotproxy.chime.hdf5_input import CHIME_NATIVE_OFFSET_BINARY_COMPLEX_INT4
+from pilotproxy.detector_geometry import (
     MIRRORED_NYQUIST_ZONE,
     apply_nyquist_zone_to_detector_matrix,
 )
-from pilot_proxy.detector_reference import (
+from pilotproxy.detector_reference import (
     matched_filter_row_projections_cpu_reference_packed,
     quantize_complex_numpy,
 )
-from pilot_proxy.detector_weights import DetectorWeightBank
-from pilot_proxy.fxfft import fine_power_fx
-from pilot_proxy.kernel import PilotProxyKernel
-from pilot_proxy.testbench.evaluate_snr import _ideal_float_weights_from_layout
-from pilot_proxy.testbench.fine_validation_gpu import (
+from pilotproxy.detector_weights import DetectorWeightBank
+from pilotproxy.fxfft import fine_power_fx
+from pilotproxy.kernel import PilotProxyKernel
+from pilotproxy.testbench.evaluate_snr import _ideal_float_weights_from_layout
+from pilotproxy.testbench.fine_validation_gpu import (
     DEFAULT_INPUT_SCALE,
     _quantized_inputs,
     arrays_sha256,
@@ -256,7 +256,7 @@ def main():
             path = args.cache / f"cases/{index:04d}_ch{ch}_nominal_p00.{suffix}"
             inputs[str(path)] = sha(path)
     sources = [Path(__file__).resolve(), REPO / "tests/testbench/test_fine_native_coordinates.py"]
-    sources.extend(sorted((REPO / "src/pilot_proxy").rglob("*.py")))
+    sources.extend(sorted((REPO / "src/pilotproxy").rglob("*.py")))
     sources.extend(sorted((REPO / "weights").glob("chime_dtv_weights_k128.*")))
     source_hashes = {str(path): sha(path) for path in sources}
     plan = {

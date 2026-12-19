@@ -20,27 +20,27 @@ from pathlib import Path
 
 import pytest
 
-from pilot_proxy.detector_contract import (
+from pilotproxy.detector_contract import (
     INPUT_COORDINATE_POST_NYQUIST_ZONE_NORMALIZED,
     WEIGHT_COORDINATE_POST_NYQUIST_ZONE,
     detector_contract_sha256,
     normalize_input_coordinate_system,
     normalize_weight_coordinate_system,
 )
-from pilot_proxy.detector_geometry import (
+from pilotproxy.detector_geometry import (
     frequency_axis_nyquist_zone,
     normalize_nyquist_zone,
     nyquist_zone_is_mirrored,
 )
-from pilot_proxy.integration.receiver_profile import (
+from pilotproxy.integration.receiver_profile import (
     ReceiverProfile,
     load_receiver_profile,
     receiver_profile_hash,
     receiver_profile_hash_matches,
     validate_weight_manifest_profile_hash,
 )
-from pilot_proxy.provenance import file_sha256
-from pilot_proxy.runtime_bundle import (
+from pilotproxy.provenance import file_sha256
+from pilotproxy.runtime_bundle import (
     export_runtime_weight_bundle,
     validate_runtime_weight_bundle,
 )
@@ -204,7 +204,7 @@ def test_cli_accepts_the_old_coordinate_name_and_writes_the_new(tmp_path: Path) 
         sys.executable,
         "-B",
         "-m",
-        "pilot_proxy.cli",
+        "pilotproxy.cli",
         "export-runtime-weight-bundle",
         "--receiver-profile",
         str(PROFILE_DIR / "chime_dtv_fengine.json"),

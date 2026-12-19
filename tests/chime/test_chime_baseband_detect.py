@@ -18,10 +18,10 @@ import numpy as np
 import pytest
 
 from chime_capture import STALE, ctime, encode, write_archive, write_raw
-from pilot_proxy.capture_reference import CaptureGeometry, expected_products
-from pilot_proxy.chime.baseband import METADATA, capture_files, prefer_raw, read_capture, read_raw
-from pilot_proxy.chime.baseband_detect import ALL_INPUTS_SUMMED, detect
-from pilot_proxy.pathfinder_baseband import load_bundle
+from pilotproxy.capture_reference import CaptureGeometry, expected_products
+from pilotproxy.chime.baseband import METADATA, capture_files, prefer_raw, read_capture, read_raw
+from pilotproxy.chime.baseband_detect import ALL_INPUTS_SUMMED, detect
+from pilotproxy.pathfinder_baseband import load_bundle
 
 ROOT = Path(__file__).resolve().parents[2]
 BUNDLE = ROOT / "tests" / "data" / "chime_fixed_word_5a180a8b"

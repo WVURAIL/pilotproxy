@@ -20,8 +20,8 @@ import subprocess
 import numpy as np
 import pytest
 
-from pilot_proxy import fine_reduction
-from pilot_proxy.fxfft import (
+from pilotproxy import fine_reduction
+from pilotproxy.fxfft import (
     FXFFT256_SPEC_VERSION,
     INPUT_ABS_MAX,
     TWIDDLE_Q15,

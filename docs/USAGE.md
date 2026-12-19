@@ -15,7 +15,7 @@ Ubuntu installation, these come from `python3-venv`, or `PYTHON_BIN` can be set
 to a Miniconda or session Python that already provides them.
 
 ```bash
-export VENV_DIR="${VENV_DIR:-$HOME/.venvs/pilot-proxy}"
+export VENV_DIR="${VENV_DIR:-$HOME/.venvs/pilotproxy}"
 export PYTHON_BIN="${PYTHON_BIN:-python3}"
 mkdir -p "$(dirname "$VENV_DIR")"
 "$PYTHON_BIN" -m venv "$VENV_DIR"
@@ -46,11 +46,11 @@ cd "$REPO_DIR"
 python -m pip install -U pip setuptools wheel
 python -m pip install -e ".[test]"
 
-pilot-proxy --help
+pilotproxy --help
 python -m pytest tests/test_cli.py -q
-pilot-proxy check-profile \
+pilotproxy check-profile \
     --receiver-profile configs/receiver_profiles/reference_800mhz_pfb.json
-pilot-proxy check-layout \
+pilotproxy check-layout \
     --receiver-profile configs/receiver_profiles/reference_800mhz_pfb.json
 ```
 
@@ -98,10 +98,10 @@ The repository keeps the detector, the integration code, the configuration, and
 the operating documentation in these paths:
 
 - `cuda/` - CUDA kernel, public C header, CPU C++ reference, and C++ tests.
-- `src/pilot_proxy/` - Python package for kernel loading, detector geometry,
+- `src/pilotproxy/` - Python package for kernel loading, detector geometry,
   reference channelization, DTV unit conversion, CHIME adapters, and testbench
   workflows.
-- `src/pilot_proxy/testbench/` - GNU Radio ATSC generation, waveform audit,
+- `src/pilotproxy/testbench/` - GNU Radio ATSC generation, waveform audit,
   and the fine-detector validation campaign.
 - `weights/` - prebuilt ATSC reference detector weights for
   `detector_window_samples=128`, `num_weight_terms=3`,
@@ -126,7 +126,7 @@ libraries are ignored build artifacts. The shipped weight banks are described in
 Built wheels contain the shipped receiver profiles, stream map, weight bank, and
 weight manifest. The CUDA shared library is architecture-specific and is not
 packaged. Before the GPU detector runs, the library is built from a source
-checkout and staged under `~/.cache/pilot_proxy/libpilotproxy.so`.
+checkout and staged under `~/.cache/pilotproxy/libpilotproxy.so`.
 
 ---
 
@@ -163,9 +163,9 @@ positive-excess strings, and is read.
 The integration metadata is validated with:
 
 ```bash
-pilot-proxy check-profile   --receiver-profile configs/receiver_profiles/chime_dtv_fengine.json
+pilotproxy check-profile   --receiver-profile configs/receiver_profiles/chime_dtv_fengine.json
 
-pilot-proxy check-layout   --receiver-profile configs/receiver_profiles/chime_dtv_fengine.json   --stream-map configs/stream_maps/chime_feed_pol_example.json
+pilotproxy check-layout   --receiver-profile configs/receiver_profiles/chime_dtv_fengine.json   --stream-map configs/stream_maps/chime_feed_pol_example.json
 ```
 
 Each shipped receiver profile has its own role and evidential status:
@@ -208,7 +208,7 @@ We generate the default CHIME DTV weight bank from the receiver and detector
 profiles:
 
 ```bash
-pilot-proxy make-weights   --receiver-profile configs/receiver_profiles/chime_dtv_fengine.json   --detector-core-profile configs/detector_core/pilotproxy_cuda_local_reference_power_ratio.json   --physical-channel-range 14:36   --weight-coordinate-system post_nyquist_zone_normalization   --output weights/chime_dtv_weights_k128.bin
+pilotproxy make-weights   --receiver-profile configs/receiver_profiles/chime_dtv_fengine.json   --detector-core-profile configs/detector_core/pilotproxy_cuda_local_reference_power_ratio.json   --physical-channel-range 14:36   --weight-coordinate-system post_nyquist_zone_normalization   --output weights/chime_dtv_weights_k128.bin
 ```
 
 By default, the detector looks for:
@@ -221,7 +221,7 @@ The weights file stays at the default path, or its path is passed explicitly to
 each command that consumes it:
 
 ```bash
-pilot-proxy list-channels --weights-path weights/chime_dtv_weights_k128.bin
+pilotproxy list-channels --weights-path weights/chime_dtv_weights_k128.bin
 ```
 
 `list-channels` reports the reference placement for each physical channel.
@@ -259,9 +259,9 @@ For deployment, the profiles and weights are exported as a compact runtime
 bundle, and the bundle is then validated:
 
 ```bash
-pilot-proxy export-runtime-weight-bundle   --receiver-profile configs/receiver_profiles/chime_dtv_fengine.json   --detector-core-profile configs/detector_core/pilotproxy_cuda_local_reference_power_ratio.json   --weight-coordinate-system post_nyquist_zone_normalization   --physical-channel-range 14:36   --output-dir generated/deploy/chime_dtv_k128
+pilotproxy export-runtime-weight-bundle   --receiver-profile configs/receiver_profiles/chime_dtv_fengine.json   --detector-core-profile configs/detector_core/pilotproxy_cuda_local_reference_power_ratio.json   --weight-coordinate-system post_nyquist_zone_normalization   --physical-channel-range 14:36   --output-dir generated/deploy/chime_dtv_k128
 
-pilot-proxy validate-runtime-weight-bundle   --bundle-dir generated/deploy/chime_dtv_k128
+pilotproxy validate-runtime-weight-bundle   --bundle-dir generated/deploy/chime_dtv_k128
 ```
 
 ---
@@ -340,7 +340,7 @@ make build-kernel
 This builds `cuda/libpilotproxy.so` and stages a copy to:
 
 ```text
-~/.cache/pilot_proxy/libpilotproxy.so
+~/.cache/pilotproxy/libpilotproxy.so
 ```
 
 After the build, the library is loaded through Python, and its compile-time
@@ -348,7 +348,7 @@ contract is printed with:
 
 ```bash
 PYTHONPATH=src python - <<'PY'
-from pilot_proxy.kernel import PilotProxyKernel
+from pilotproxy.kernel import PilotProxyKernel
 kernel = PilotProxyKernel()
 print(kernel.specs.as_descriptive_dict())
 print(kernel.features.as_dict())
@@ -385,7 +385,7 @@ for the frame or block. This geometry holds for the 16384-sample frame of the pr
 `check-layout` prints and validates the geometry derived from the profile:
 
 ```bash
-pilot-proxy check-layout \
+pilotproxy check-layout \
     --receiver-profile configs/receiver_profiles/chime_dtv_fengine.json \
     --stream-map configs/stream_maps/chime_feed_pol_example.json
 ```
@@ -427,13 +427,13 @@ detector environment.
 An ATSC waveform without injected noise is generated with:
 
 ```bash
-PYTHONNOUSERSITE=1 PYTHONPATH=src /usr/bin/python3   -m pilot_proxy.testbench.generate_atsc_signal   --output-iq generated/atsc/atsc_8vsb_complex64.cfile   --num-iq-samples 600000
+PYTHONNOUSERSITE=1 PYTHONPATH=src /usr/bin/python3   -m pilotproxy.testbench.generate_atsc_signal   --output-iq generated/atsc/atsc_8vsb_complex64.cfile   --num-iq-samples 600000
 ```
 
 The generated waveform is audited with:
 
 ```bash
-PYTHONPATH=src python   -m pilot_proxy.testbench.audit_atsc_signal   --input-iq generated/atsc/atsc_8vsb_complex64.cfile   --fail-on-quality
+PYTHONPATH=src python   -m pilotproxy.testbench.audit_atsc_signal   --input-iq generated/atsc/atsc_8vsb_complex64.cfile   --fail-on-quality
 ```
 
 The audit writes `generated/atsc/atsc_waveform_audit.json` and reports five

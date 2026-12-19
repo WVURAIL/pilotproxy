@@ -24,7 +24,7 @@ import sys
 import time
 from pathlib import Path
 
-from pilot_proxy.run_files import COMBINED, combine
+from pilotproxy.run_files import COMBINED, combine
 
 # stat is the [n_peak, d_rho] pair of fine decision v3 (dtv_stat), which a v3 run sends in place of the decision
 PRODUCTS = ["mask", "stat"]

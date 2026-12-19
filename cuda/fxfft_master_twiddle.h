@@ -1,7 +1,7 @@
 /* GENERATED FILE -- do not edit by hand.
  *
  * Emitted by tools/emit_fxfft_tables.py from
- * pilot_proxy.fxfft.MASTER_TWIDDLE_Q15. Regenerate with:
+ * pilotproxy.fxfft.MASTER_TWIDDLE_Q15. Regenerate with:
  *
  *   python3 tools/emit_fxfft_tables.py
  *

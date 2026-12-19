@@ -3,7 +3,7 @@ import numpy as np
 
 import pytest
 
-from pilot_proxy.input_counts import (
+from pilotproxy.input_counts import (
     changes,
     load_good_inputs,
     read_bad_feed_masks,

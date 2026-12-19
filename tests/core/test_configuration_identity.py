@@ -6,21 +6,21 @@ from pathlib import Path
 
 import pytest
 
-from pilot_proxy.detector_contract import (
+from pilotproxy.detector_contract import (
     REVISION_2_FIELDS,
     WEIGHT_COORDINATE_POST_NYQUIST_ZONE,
     WEIGHT_COORDINATE_RAW_INPUT,
     build_detector_contract,
     validate_detector_contract,
 )
-from pilot_proxy.detector_weights import DetectorWeightBank
-from pilot_proxy.integration.defaults import DEFAULT_DETECTOR_CORE_PROFILE
-from pilot_proxy.integration.detector_core import load_detector_core_profile
-from pilot_proxy.integration.receiver_profile import load_receiver_profile
-from pilot_proxy.integration.schemas import (
+from pilotproxy.detector_weights import DetectorWeightBank
+from pilotproxy.integration.defaults import DEFAULT_DETECTOR_CORE_PROFILE
+from pilotproxy.integration.detector_core import load_detector_core_profile
+from pilotproxy.integration.receiver_profile import load_receiver_profile
+from pilotproxy.integration.schemas import (
     DETECTOR_CORE_ID_PILOT_PROXY_CUDA_LOCAL_REFERENCE_POWER_RATIO,
 )
-from pilot_proxy.integration.stream_layout import load_stream_map
+from pilotproxy.integration.stream_layout import load_stream_map
 
 ROOT = Path(__file__).resolve().parents[2]
 CONFIGS = ROOT / "configs"

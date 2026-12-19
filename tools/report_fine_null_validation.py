@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
 sys.path.insert(0, str(ROOT / 'tools'))
 
-from pilot_proxy.testbench.fine_validation_stats import false_alarm_validation
+from pilotproxy.testbench.fine_validation_stats import false_alarm_validation
 from reduce_fine_validation import (
     CAL_SCHEMA, FLOAT_STAGES, Q16_STAGE, SEED_NAMESPACE, load_contract, load_score_manifest,
     phase_ids, read_json, read_raw,

@@ -6,7 +6,7 @@ import stat
 
 import pytest
 
-from pilot_proxy.atomic_io import atomic_write_json
+from pilotproxy.atomic_io import atomic_write_json
 
 
 def test_atomic_json_new_file_honours_process_umask(tmp_path) -> None:

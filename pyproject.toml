@@ -3,9 +3,9 @@ requires = ["setuptools>=77", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "pilot-proxy"
+name = "pilotproxy"
 dynamic = ["version"]
-description = "PilotProxy pilot-informed CUDA local-reference power-ratio detector with GNU Radio ATSC 1.0 testbench"
+description = "PilotProxy: frame-by-frame masking of a broadband interferer through its narrowband marker (detector, thresholds, relay and analysis)"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
@@ -59,8 +59,8 @@ n2 = [
   "h5py",
   "hdf5plugin",
 ]
-# pilot_proxy.analysis: N2 and dtv_stat files, CHIME's raw vis files (msgpack) and figures.
-# pilot_proxy.relay needs only the standard library.
+# pilotproxy.analysis: N2 and dtv_stat files, CHIME's raw vis files (msgpack) and figures.
+# pilotproxy.relay needs only the standard library.
 analysis = [
   "h5py",
   "hdf5plugin",
@@ -69,21 +69,24 @@ analysis = [
 ]
 
 [project.scripts]
-pilot-proxy = "pilot_proxy.cli:main"
+pilotproxy = "pilotproxy.cli:main"
+# The old command name, kept until the 1.0 release (see CHANGELOG).
+pilot-proxy = "pilotproxy.cli:main"
 
 [tool.setuptools]
 package-dir = {"" = "src"}
 
 [tool.setuptools.package-data]
-"pilot_proxy.instruments" = ["*.yaml"]
-"pilot_proxy.characterization" = ["data/*.json"]
+"pilotproxy.instruments" = ["*.yaml"]
+"pilotproxy.characterization" = ["data/*.json"]
 
 [tool.setuptools.dynamic]
-version = {attr = "pilot_proxy._version.__version__"}
+version = {attr = "pilotproxy._version.__version__"}
 
 [tool.setuptools.packages.find]
 where = ["src"]
-include = ["pilot_proxy*"]
+# pilot_proxy is the deprecated alias of pilotproxy, kept until the 1.0 release.
+include = ["pilotproxy*", "pilot_proxy"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src", "tests/products", "tests/support"]

@@ -7,16 +7,16 @@ import shutil
 import numpy as np
 import pytest
 
-from pilot_proxy.detector_weights import DetectorWeightBank
-from pilot_proxy.integration.receiver_profile import load_receiver_profile
-from pilot_proxy.integration.detector_core import (
+from pilotproxy.detector_weights import DetectorWeightBank
+from pilotproxy.integration.receiver_profile import load_receiver_profile
+from pilotproxy.integration.detector_core import (
     DetectorCoreProfile,
     load_detector_core_profile,
 )
-from pilot_proxy.integration.weight_generation import DetectorCoreLayout, target_layout
-from pilot_proxy.paths import CONFIGS_DIR
-from pilot_proxy.paths import DEFAULT_CHORD_WEIGHTS_PATH
-from pilot_proxy.paths import DEFAULT_WEIGHTS_PATH
+from pilotproxy.integration.weight_generation import DetectorCoreLayout, target_layout
+from pilotproxy.paths import CONFIGS_DIR
+from pilotproxy.paths import DEFAULT_CHORD_WEIGHTS_PATH
+from pilotproxy.paths import DEFAULT_WEIGHTS_PATH
 
 FIRST_SHIPPED_PHYSICAL_CHANNEL = 14
 LAST_SHIPPED_PHYSICAL_CHANNEL_EXCLUSIVE = 37
@@ -308,7 +308,7 @@ def test_target_on_forbidden_tone_hard_fails(monkeypatch) -> None:
     profile = _reference_profile()
     center_hz = profile.coarse_channel_center_hz(843)
     monkeypatch.setattr(
-        "pilot_proxy.integration.weight_generation.physical_channel_to_pilot_hz",
+        "pilotproxy.integration.weight_generation.physical_channel_to_pilot_hz",
         lambda channel: center_hz,
     )
 

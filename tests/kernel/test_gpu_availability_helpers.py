@@ -25,7 +25,7 @@ def test_gpu_test_helper_skips_when_cuda_is_unavailable(
     monkeypatch: pytest.MonkeyPatch,
     module_path: Path,
 ) -> None:
-    module_name = f"_pilot_proxy_{module_path.stem}_availability_probe"
+    module_name = f"_pilotproxy_{module_path.stem}_availability_probe"
     spec = importlib.util.spec_from_file_location(module_name, module_path)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)

@@ -18,7 +18,7 @@ import math
 import numpy as np
 import pytest
 
-from pilot_proxy.fxfft import (
+from pilotproxy.fxfft import (
     MASTER_N,
     MASTER_TWIDDLE_Q15,
     MASTER_TWIDDLE_SHA256,
@@ -129,7 +129,7 @@ def test_input_bound_tightens_and_admits_deployed_matched_filter_row_projections
 
 
 def test_input_bound_matches_the_frozen_contract_at_256():
-    from pilot_proxy.fxfft import INPUT_ABS_MAX
+    from pilotproxy.fxfft import INPUT_ABS_MAX
 
     assert input_abs_max(N) == INPUT_ABS_MAX
 

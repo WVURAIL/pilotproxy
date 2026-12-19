@@ -44,15 +44,15 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from pilot_proxy.atsc_channels import physical_channel_to_pilot_hz
-from pilot_proxy.detector_reference import (
+from pilotproxy.atsc_channels import physical_channel_to_pilot_hz
+from pilotproxy.detector_reference import (
     fine_powers_cpu_reference_packed,
     quantize_complex_numpy,
     unpack_packed_complex,
 )
-from pilot_proxy.fine_decision import fine_keep_v3, fine_stat_v3
-from pilot_proxy.detector_weights import DetectorWeightBank
-from pilot_proxy.runtime_bundle import export_runtime_weight_bundle
+from pilotproxy.fine_decision import fine_keep_v3, fine_stat_v3
+from pilotproxy.detector_weights import DetectorWeightBank
+from pilotproxy.runtime_bundle import export_runtime_weight_bundle
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CONFIGS_DIR = REPO_ROOT / "configs"
@@ -146,7 +146,7 @@ def deployed_fine(
     frozen fxfft256 over each 128-window stream. The arithmetic is done here
     with numpy integers, independently of the packed CPU reference.
     """
-    from pilot_proxy.fxfft import fine_power_fx
+    from pilotproxy.fxfft import fine_power_fx
 
     if time_reverse:
         packed_samples = packed_samples[:, ::-1]

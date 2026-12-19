@@ -17,10 +17,10 @@ import pytest
 
 from kotekan_files import write_frames_file
 from pathfinder_dump import encode, write_dump
-from pilot_proxy.capture_reference import CaptureGeometry, expected_products
-from pilot_proxy.chime.baseband import METADATA
-from pilot_proxy.fine_decision import MISSING_ROW
-from pilot_proxy.pathfinder_baseband import (
+from pilotproxy.capture_reference import CaptureGeometry, expected_products
+from pilotproxy.chime.baseband import METADATA
+from pilotproxy.fine_decision import MISSING_ROW
+from pilotproxy.pathfinder_baseband import (
     BLOCK_SAMPLES,
     NUM_ELEMENTS,
     SLOT_BYTES,

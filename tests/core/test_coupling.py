@@ -5,8 +5,8 @@ import math
 import numpy as np
 import pytest
 
-from pilot_proxy import coupling as C
-from pilot_proxy.fixed_word import COUPLING_LEVEL, T_CALL, steady_coupling
+from pilotproxy import coupling as C
+from pilotproxy.fixed_word import COUPLING_LEVEL, T_CALL, steady_coupling
 
 
 def random_groups(rng, samples, groups, steady=0.0):

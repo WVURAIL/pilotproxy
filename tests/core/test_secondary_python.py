@@ -5,9 +5,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-from pilot_proxy.paths import PACKAGE_ROOT
-import pilot_proxy.secondary_python as secondary_python
-from pilot_proxy.secondary_python import (
+from pilotproxy.paths import PACKAGE_ROOT
+import pilotproxy.secondary_python as secondary_python
+from pilotproxy.secondary_python import (
     is_secondary_interpreter,
     package_only_pythonpath,
     prepend_pythonpath,
@@ -51,8 +51,8 @@ def test_bridge_imports_real_target_with_secondary_dependency(
 
     with package_only_pythonpath(DIFFERENT_PYTHON) as bridge:
         assert bridge is not None
-        assert sorted(path.name for path in bridge.iterdir()) == ["pilot_proxy"]
-        assert (bridge / "pilot_proxy").resolve() == PACKAGE_ROOT
+        assert sorted(path.name for path in bridge.iterdir()) == ["pilotproxy"]
+        assert (bridge / "pilotproxy").resolve() == PACKAGE_ROOT
         assert not (bridge / "numpy.py").exists()
         env = {"PYTHONPATH": str(secondary_dependencies)}
         prepend_pythonpath(env, bridge)
@@ -62,7 +62,7 @@ def test_bridge_imports_real_target_with_secondary_dependency(
                 "-S",
                 "-c",
                 (
-                    "import pilot_proxy.testbench.generate_atsc_signal; "
+                    "import pilotproxy.testbench.generate_atsc_signal; "
                     "import numpy; print(numpy.ORIGIN); print(numpy.__file__)"
                 ),
             ],
@@ -90,7 +90,7 @@ def test_bridge_copies_package_when_symlinks_are_unavailable(
 
     with package_only_pythonpath(DIFFERENT_PYTHON) as bridge:
         assert bridge is not None
-        package_entry = bridge / "pilot_proxy"
+        package_entry = bridge / "pilotproxy"
         assert package_entry.is_dir()
         assert not package_entry.is_symlink()
         assert (package_entry / "__init__.py").is_file()
@@ -109,13 +109,13 @@ def test_bridge_copies_package_when_symlinks_are_unavailable(
                 "-S",
                 "-c",
                 (
-                    "from pilot_proxy.paths import (CONFIGS_DIR, "
+                    "from pilotproxy.paths import (CONFIGS_DIR, "
                     "DEFAULT_CHORD_WEIGHTS_PATH, DEFAULT_WEIGHTS_PATH); "
                     "assert (CONFIGS_DIR / 'receiver_profiles' / "
                     "'chime_dtv_fengine.json').is_file(); "
                     "assert DEFAULT_WEIGHTS_PATH.is_file(); "
                     "assert DEFAULT_CHORD_WEIGHTS_PATH.is_file(); "
-                    "from pilot_proxy.paths import DATA_ROOT; "
+                    "from pilotproxy.paths import DATA_ROOT; "
                     "assert (DATA_ROOT / 'projects' / 'chime_atsc' / "
                     "'project.yaml').is_file()"
                 ),

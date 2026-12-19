@@ -3,7 +3,7 @@ from fractions import Fraction
 import numpy as np
 import pytest
 
-from pilot_proxy.fine_decision import (
+from pilotproxy.fine_decision import (
     ALWAYS_MASKED_Q16,
     MAX_MULTIPLIER_Q16,
     V3_RANK,
@@ -11,7 +11,7 @@ from pilot_proxy.fine_decision import (
     fine_keep_word_v3,
     fine_stat_v3,
 )
-from pilot_proxy.testbench.fine_validation_scores import (
+from pilotproxy.testbench.fine_validation_scores import (
     decode_requirements,
     fixed_scores,
     float_scores,

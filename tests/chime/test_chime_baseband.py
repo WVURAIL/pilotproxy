@@ -3,7 +3,7 @@ import h5py
 import numpy as np
 import pytest
 
-from pilot_proxy.chime import baseband
+from pilotproxy.chime import baseband
 
 E = 8           # inputs, small for the test
 

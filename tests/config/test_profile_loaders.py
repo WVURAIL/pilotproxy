@@ -1,5 +1,5 @@
 # coding=utf-8
-"""Schema and refusal tests for the profile loaders (pilot_proxy.config)."""
+"""Schema and refusal tests for the profile loaders (pilotproxy.config)."""
 from __future__ import annotations
 
 import json
@@ -9,19 +9,19 @@ import pytest
 
 yaml = pytest.importorskip("yaml")
 
-from pilot_proxy import paths  # noqa: E402
-from pilot_proxy.config._files import ProfileError  # noqa: E402
-from pilot_proxy.config.detector_config import detector_config_from_mapping  # noqa: E402
-from pilot_proxy.config.eras import load_era_list  # noqa: E402
-from pilot_proxy.config.frequency_plan import frequency_plan_from_mapping  # noqa: E402
-from pilot_proxy.config.integration_model import integration_model_from_mapping  # noqa: E402
-from pilot_proxy.config.interference import interference_template_from_mapping  # noqa: E402
-from pilot_proxy.config.project import (  # noqa: E402
+from pilotproxy import paths  # noqa: E402
+from pilotproxy.config._files import ProfileError  # noqa: E402
+from pilotproxy.config.detector_config import detector_config_from_mapping  # noqa: E402
+from pilotproxy.config.eras import load_era_list  # noqa: E402
+from pilotproxy.config.frequency_plan import frequency_plan_from_mapping  # noqa: E402
+from pilotproxy.config.integration_model import integration_model_from_mapping  # noqa: E402
+from pilotproxy.config.interference import interference_template_from_mapping  # noqa: E402
+from pilotproxy.config.project import (  # noqa: E402
     default_project,
     default_project_dir,
     load_project,
 )
-from pilot_proxy.config.register import (  # noqa: E402
+from pilotproxy.config.register import (  # noqa: E402
     RegisterSideError,
     load_register,
     register_from_mapping,
@@ -235,7 +235,7 @@ def test_setup_ships_the_profile_as_a_wheel_resource(monkeypatch):
 def test_summed_terms_count_one_per_input_and_detector_row():
     from types import SimpleNamespace
 
-    from pilot_proxy.config.detector_config import DetectorConfig
+    from pilotproxy.config.detector_config import DetectorConfig
 
     instrument = SimpleNamespace(n_inputs=2048)
     # the CHIME frame: 128 rows of K = 128; the Pathfinder frame: 128 rows of K = 64

@@ -34,9 +34,9 @@ import numpy as np
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1] / "src"))
 
-from pilot_proxy import fine_reduction  # noqa: E402
-from pilot_proxy.fine_decision import V3_RANK, V3_REFERENCE_BINS, fine_stat_v3  # noqa: E402
-from pilot_proxy.fxfft import (  # noqa: E402
+from pilotproxy import fine_reduction  # noqa: E402
+from pilotproxy.fine_decision import V3_RANK, V3_REFERENCE_BINS, fine_stat_v3  # noqa: E402
+from pilotproxy.fxfft import (  # noqa: E402
     fine_power_fx,
     fine_power_ratio_fx,
     fxfft256,

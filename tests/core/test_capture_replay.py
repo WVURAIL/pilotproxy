@@ -13,14 +13,14 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from pilot_proxy import capture_replay as replay
-from pilot_proxy.capture_reference import (
+from pilotproxy import capture_replay as replay
+from pilotproxy.capture_reference import (
     CHORD_METADATA_SIZE,
     CaptureGeometry,
     expected_products,
 )
-from pilot_proxy.detector_contract import WEIGHT_COORDINATE_RAW_INPUT
-from pilot_proxy.fine_decision import fine_keep_v3
+from pilotproxy.detector_contract import WEIGHT_COORDINATE_RAW_INPUT
+from pilotproxy.fine_decision import fine_keep_v3
 
 SPEC = importlib.util.spec_from_file_location(
     "capture_example",

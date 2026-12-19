@@ -5,6 +5,21 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- The package is renamed `pilotproxy` throughout: the distribution (`pip install pilotproxy`), the import
+  (`import pilotproxy`, from `src/pilotproxy`), and the command (`pilotproxy`). PilotProxy is the name in prose.
+  The version is unchanged. The kernel cache moves to `~/.cache/pilotproxy`; a library staged at
+  `~/.cache/pilot_proxy` is still found. Entries below keep the names they were written with, as do committed
+  records, bundles and schema names (`pilot_proxy_detector_register_v1` and the other `pilot_proxy_*` schemas,
+  the `pilot-proxy/<version>` build token of a `detector_version`).
+
+  Until the 1.0 release, the old names still work. `import pilot_proxy` and `pilot_proxy.<module>` give the same
+  module objects as `pilotproxy` and `pilotproxy.<module>`, with one `DeprecationWarning`, and `pilot-proxy` is
+  a second name of the command. They stay because Kotekan's tests (develop, chime/upgrade, chord-dtv-stack)
+  import `pilot_proxy` at an older pinned commit, and the dissertation scripts import `pilot_proxy`. Both move to
+  `pilotproxy` before the alias is removed. Kotekan's CI script checks
+  `importlib.metadata.distribution("pilot-proxy")`; that matters only when Kotekan's pinned commit is bumped,
+  and the bump updates that script to `pilotproxy`.
+
 - `pilot_proxy.coupling` holds the estimators behind the coupling rule, on plain arrays: the temporal factor
   (mean resultant length of the group phasors) and its floor, the phase test, day blocks, the pair coherence,
   the effective number of survey phases `N_eff` with its bootstrap range, the simulated quantile of the stacked

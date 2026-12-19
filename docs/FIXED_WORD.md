@@ -1,7 +1,7 @@
 # Fixed operating word
 
 Each DTV channel has one threshold word, set from the residual power the BAO forecast tolerates, a
-coupling rule for the DTV and the detector geometry (`pilot_proxy.fixed_word`). No word is calibrated on
+coupling rule for the DTV and the detector geometry (`pilotproxy.fixed_word`). No word is calibrated on
 captures, on a run or on the control, and the word does not change when the interference level changes.
 Calibrating words on data is future work.
 
@@ -24,7 +24,7 @@ the random-phase assumption, pass or fail. A channel passes when its temporal fa
 `0.886 / sqrt(N)` for `N` unit phasors; so `s <= 1/sqrt(N)`. Channels 14, 16, 18, 21, 23, 25, 29, 34 and 36
 pass; the other 14 fail. The capture count `N` enters only the call, never `f_c`.
 
-`coupling_rule` in `pilot_proxy/fixed_word.py` is the one place the coupling is set. `fixed-words`
+`coupling_rule` in `pilotproxy/fixed_word.py` is the one place the coupling is set. `fixed-words`
 recomputes the call from `s` and the floor and every fraction from the policy values, and refuses inputs
 that disagree, a wrong input schema or a duplicate channel key. A channel that passes takes the noise test,
 and one that fails the remainder test, as the proposal does. There are no other classes.
@@ -138,21 +138,21 @@ inputs of their own, so it may already absorb part of this.
 
     python tools/build_fixed_word_inputs.py --records <dissertation-proposal>/data/assembly \
         --out projects/chime_atsc/fixed_word
-    pilot-proxy fixed-words --inputs-dir projects/chime_atsc/fixed_word --summed-inputs 2048 \
+    pilotproxy fixed-words --inputs-dir projects/chime_atsc/fixed_word --summed-inputs 2048 \
         --output projects/chime_atsc/fixed_word/words.json
-    pilot-proxy fixed-words ... --worst-case --output .../words_worst_case.json
+    pilotproxy fixed-words ... --worst-case --output .../words_worst_case.json
 
 Export a bundle with the channels to mask and the control, bind it detect-only, run it, then bind it again
 with `--qualify` and the report of that run:
 
-    pilot-proxy export-runtime-weight-bundle --receiver-profile configs/receiver_profiles/chime_dtv_fengine.json \
+    pilotproxy export-runtime-weight-bundle --receiver-profile configs/receiver_profiles/chime_dtv_fengine.json \
         --detector-core-profile configs/detector_core/pilotproxy_cuda_local_reference_power_ratio.json \
         --weight-coordinate-system post_nyquist_zone_normalization \
         --physical-channel 14 --physical-channel 21 --physical-channel 23 --physical-channel 25 \
         --physical-channel 29 --physical-channel 37 --output-dir exported
-    pilot-proxy bind-fixed-words --bundle-dir exported --words projects/chime_atsc/fixed_word/words.json \
+    pilotproxy bind-fixed-words --bundle-dir exported --words projects/chime_atsc/fixed_word/words.json \
         --reviewer "<name>" --epoch "<label of the inputs>" --control-word-q16 76891 --output-dir detect_only
-    pilot-proxy bind-fixed-words ... --qualify <report of the detect-only run> --output-dir masked
+    pilotproxy bind-fixed-words ... --qualify <report of the detect-only run> --output-dir masked
 
 Each bound channel gets its word as `cfar_multiplier_q16` and a `fixed_word` record with the SHA-256 of the
 word file and the table's own digest, and whether a worst-case table or an over-budget channel was allowed.

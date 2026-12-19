@@ -7,9 +7,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from pilot_proxy import cli
-from pilot_proxy.detector_contract import WEIGHT_COORDINATE_POST_NYQUIST_ZONE
-from pilot_proxy.paths import CONFIGS_DIR, DEFAULT_WEIGHTS_PATH, PACKAGE_ROOT
+from pilotproxy import cli
+from pilotproxy.detector_contract import WEIGHT_COORDINATE_POST_NYQUIST_ZONE
+from pilotproxy.paths import CONFIGS_DIR, DEFAULT_WEIGHTS_PATH, PACKAGE_ROOT
 
 CUSTOM_GNURADIO_PYTHON = "/custom/gnuradio-python"
 SMOKE_IQ_SAMPLES = "128"
@@ -38,7 +38,7 @@ REFERENCE_PROFILE = str(CONFIGS_DIR / "receiver_profiles" / "reference_800mhz_pf
 def _package_bridge_snapshot(env: dict[str, str]) -> tuple[Path, list[str], Path]:
     bridge = Path(env["PYTHONPATH"].split(os.pathsep)[0])
     entries = sorted(path.name for path in bridge.iterdir())
-    package_target = (bridge / "pilot_proxy").resolve()
+    package_target = (bridge / "pilotproxy").resolve()
     return bridge, entries, package_target
 
 
@@ -82,14 +82,14 @@ def test_generate_atsc_uses_gnuradio_python_and_disables_user_site(
     assert cmd[:3] == [
         CUSTOM_GNURADIO_PYTHON,
         "-m",
-        "pilot_proxy.testbench.generate_atsc_signal",
+        "pilotproxy.testbench.generate_atsc_signal",
     ]
     assert cwd == tmp_path
     assert env["PYTHONNOUSERSITE"] == "1"
     assert env["PYTHONPATH"].split(os.pathsep)[1:] == ["existing"]
     bridge, entries, package_target = bridge_snapshots[0]
     assert not bridge.exists()  # the bridge is removed when the child returns
-    assert entries == ["pilot_proxy"]
+    assert entries == ["pilotproxy"]
     assert package_target == PACKAGE_ROOT
 
 
@@ -166,7 +166,7 @@ def test_installed_wrapper_exposes_package_to_secondary_python(
     assert pythonpath[0] != str(PACKAGE_ROOT.parent)
     bridge, entries, package_target = bridge_snapshots[0]
     assert not bridge.exists()
-    assert entries == ["pilot_proxy"]
+    assert entries == ["pilotproxy"]
     assert package_target == PACKAGE_ROOT
     assert cmd[cmd.index("--output-iq") + 1] == str(
         (tmp_path / "relative-output.cfile").resolve()
@@ -198,7 +198,7 @@ def test_audit_atsc_forwards_fail_on_quality(monkeypatch, tmp_path) -> None:
     assert cmd[:3] == [
         cli.sys.executable,
         "-m",
-        "pilot_proxy.testbench.audit_atsc_signal",
+        "pilotproxy.testbench.audit_atsc_signal",
     ]
     assert "--fail-on-quality" in cmd
 

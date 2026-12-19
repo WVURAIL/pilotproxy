@@ -3,7 +3,7 @@ import numpy as np
 import pytest
 from scipy.stats import beta, binom
 
-from pilot_proxy.testbench.fine_validation_stats import (
+from pilotproxy.testbench.fine_validation_stats import (
     accepted_count_limit, calibration_reference, family_power_lower_bound,
     gate_count_limit, higher_rank, prospective_power,
 )

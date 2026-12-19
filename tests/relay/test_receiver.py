@@ -7,8 +7,8 @@ import warnings
 import numpy as np
 import pytest
 
-from pilot_proxy.relay import messages as msg
-from pilot_proxy.relay.receiver import Receiver
+from pilotproxy.relay import messages as msg
+from pilotproxy.relay.receiver import Receiver
 
 EPOCH, HASH, N_F, T = 1_700_000_000_000_000_000, 0x1234_5678_9ABC_DEF0, 8192, msg.FRAME_SECONDS
 PILOT_BINS = {18: 2531, 24: 2715, 29: 2869}

@@ -10,8 +10,8 @@ import numpy as np
 import pytest
 
 from kotekan_files import write_frames_file
-from pilot_proxy.fine_decision import MISSING_ROW, MULTIPLIER_ONE, fine_keep_v3, masks_from_stat
-from pilot_proxy.run_files import v3_words
+from pilotproxy.fine_decision import MISSING_ROW, MULTIPLIER_ONE, fine_keep_v3, masks_from_stat
+from pilotproxy.run_files import v3_words
 
 ROOT = Path(__file__).resolve().parents[2]
 V3, V1 = 2531, 2869

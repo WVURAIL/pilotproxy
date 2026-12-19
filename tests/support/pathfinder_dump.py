@@ -9,8 +9,8 @@ from pathlib import Path
 
 import numpy as np
 
-from pilot_proxy.chime.baseband import METADATA
-from pilot_proxy.pathfinder_baseband import NUM_ELEMENTS, SLOT_SAMPLES, ZERO_SAMPLE
+from pilotproxy.chime.baseband import METADATA
+from pilotproxy.pathfinder_baseband import NUM_ELEMENTS, SLOT_SAMPLES, ZERO_SAMPLE
 
 FPGA0_NS = 1_767_225_600_000_000_000
 SEQ_NS = 5120

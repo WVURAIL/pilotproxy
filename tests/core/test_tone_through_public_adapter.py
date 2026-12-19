@@ -19,12 +19,12 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from pilot_proxy.atsc_channels import physical_channel_to_pilot_hz
-from pilot_proxy.detector_contract import VALID_WEIGHT_COORDINATE_SYSTEMS
-from pilot_proxy.detector_reference import quantize_complex_numpy, unpack_packed_complex
-from pilot_proxy.fine_decision import fine_keep_v3, fine_stat_v3
-from pilot_proxy.fxfft import fine_power_fx
-from pilot_proxy.runtime_bundle import export_runtime_weight_bundle
+from pilotproxy.atsc_channels import physical_channel_to_pilot_hz
+from pilotproxy.detector_contract import VALID_WEIGHT_COORDINATE_SYSTEMS
+from pilotproxy.detector_reference import quantize_complex_numpy, unpack_packed_complex
+from pilotproxy.fine_decision import fine_keep_v3, fine_stat_v3
+from pilotproxy.fxfft import fine_power_fx
+from pilotproxy.runtime_bundle import export_runtime_weight_bundle
 
 ROOT = Path(__file__).resolve().parents[2]
 # the telescope receivers; reference_800mhz_pfb is the synthetic testbench channelizer, checked by its own tests

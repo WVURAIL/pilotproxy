@@ -1,7 +1,7 @@
 # coding=utf-8
 """Tests of the size-parameterized C reference against the Python transform.
 
-``cuda/fxfft_ref.c`` is the C companion to :func:`pilot_proxy.fxfft.fxfft`.
+``cuda/fxfft_ref.c`` is the C companion to :func:`pilotproxy.fxfft.fxfft`.
 It is compiled at every supported length, and its output must be
 bit-identical to the Python reference, the standard the frozen
 ``fxfft256_ref.c`` is held to. At ``FX_N = 256`` the general C path must
@@ -24,7 +24,7 @@ import sys
 import numpy as np
 import pytest
 
-from pilot_proxy.fxfft import MASTER_TWIDDLE_SHA256, fxfft, fxfft256
+from pilotproxy.fxfft import MASTER_TWIDDLE_SHA256, fxfft, fxfft256
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
 REF_SRC = REPO_ROOT / "cuda" / "fxfft_ref.c"

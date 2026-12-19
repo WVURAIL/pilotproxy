@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import math
 
-from pilot_proxy.dtv_units import EFFECTIVE_BIN_BW_HZ, SPREADING_LOSS_DB
+from pilotproxy.dtv_units import EFFECTIVE_BIN_BW_HZ, SPREADING_LOSS_DB
 
 REFERENCE_EFFECTIVE_BIN_BW_HZ = 3051.7578125
 REFERENCE_SPREADING_LOSS_DB = 32.936012

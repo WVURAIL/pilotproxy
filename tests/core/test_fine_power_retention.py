@@ -17,9 +17,9 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from pilot_proxy.fine_decision import FINE_BINS, fine_keep_v3, fine_stat_v3
-from pilot_proxy.fine_reduction import fine_reduce
-from pilot_proxy.fxfft import fine_power_fx
+from pilotproxy.fine_decision import FINE_BINS, fine_keep_v3, fine_stat_v3
+from pilotproxy.fine_reduction import fine_reduce
+from pilotproxy.fxfft import fine_power_fx
 
 TERMS = 3
 STREAMS = 8

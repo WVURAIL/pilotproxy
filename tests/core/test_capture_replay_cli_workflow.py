@@ -5,8 +5,8 @@ import json
 
 import pytest
 
-from pilot_proxy import cli
-from pilot_proxy.capture_reference import CHORD_METADATA_SIZE
+from pilotproxy import cli
+from pilotproxy.capture_reference import CHORD_METADATA_SIZE
 from test_capture_replay import make_plan, update_raw
 
 

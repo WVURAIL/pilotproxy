@@ -169,7 +169,7 @@ for interface changes.
 ### Figure colors
 
 Plots and diagrams use the WVU colors from the
-[Beamer template](https://github.com/WVURAIL/wvu_beamer_template), with a standalone
+[Beamer theme](https://github.com/WVURAIL/wvu-beamer-theme), with a standalone
 copy in `src/pilotproxy/wvu_palette.py`. The copy is updated with the template's
 `tools/export_plot_palette.py`. Blue marks measurements, and old gold marks model
 curves and small labels. Further series use the WVU accent colors with distinct

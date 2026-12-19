@@ -1,4 +1,4 @@
-"""Generated from wvu_beamer_template/styles/beamercolorthemewvu.sty.
+"""Generated from wvu-beamer-theme/styles/beamercolorthemewvu.sty.
 
 Standalone copy; update with tools/export_plot_palette.py in that repository.
 """

@@ -274,7 +274,7 @@ Nothing runs live on CHIME, so a CHIME baseband capture is checked offline only.
 
 ```bash
 python tools/chime_baseband_detect.py --captures <baseband_raw_<event_id> or astro_<event_id>> \
-  --bundle-dir <kotekan>/config/chime/dtv_bundles/chime-fixed-word-e54db645 --output report.json
+  --bundle-dir <kotekan>/config/chime/dtv_bundles/chime-fixed-word-03c20ced --output report.json
 ```
 
 - The CHIME upgrade sends baseband to the receiver on outrigger-buffer (`baseband_send`, port 11027, in `config/chime/chime_upgrade_2numa.j2`). The CHIME baseband receiver config (`config/chime_science_run_recv_baseband.yaml` of Kotekan master) writes `/data/baseband_raw/baseband_raw_<event_id>/baseband_<event_id>_<freq_id>.data`: slots of the 96-byte `BasebandMetadata` and 512 samples of 2048 inputs. `baseband_archiver.py` turns each into `<root>/<yyyy>/<mm>/<dd>/astro_<event_id>/baseband_<event_id>_<freq_id>.h5`. The tool reads either; `--slot-samples` changes the slot size of a raw file, and a file whose slots do not fit it is refused.

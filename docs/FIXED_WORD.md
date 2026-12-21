@@ -275,10 +275,9 @@ last 12 months, each taken alone, the same six stay within budget; channel 14 do
 4.92 years, close to the limit. These three results are the dissertation's, each for one condition, and none
 is a result for their combinations. A rising
 DTV level lowers `kappa`, so drift costs exposure, not bias. The same rule gives the control, channel 37, the
-word 76862 (`eta` 1.173). Kotekan's CHIME bundle `chime-fixed-word-e54db645` (kotekan#1995) binds the six
-channels and the control, detect-only, at the words of pilotproxy b94ecb0, which took `r_c` from the
-channelizer model alone and are 41 to 419 counts higher than these. A bundle at these words is built with the
-commands above.
+word 76862 (`eta` 1.173). Kotekan's CHIME bundle `chime-fixed-word-03c20ced` (kotekan#1995) binds the six
+channels and the control at these words, detect-only. It is built with the commands above. The words of
+pilotproxy b94ecb0 took `r_c` from the channelizer model alone and are 41 to 419 counts higher.
 
 ## Open items
 

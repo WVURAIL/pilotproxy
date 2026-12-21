@@ -276,7 +276,8 @@ class HarnessPipeline(nd.Pipeline):
         return dict(name=self.name, total=total, should=should, kept_should=kept_should, kept=kept,
                     pairs_should=pairs_should, pairs_intact=pairs_intact, used=len(used),
                     without_bit=without_bit, wrong=wrong, arrived=arrived, codes=codes, channels=channels,
-                    masked_in_time=masked_in_time, refused=self.receiver.refused, late=self.receiver.late,
+                    masked_in_time=masked_in_time, refused=self.receiver.refused,
+                    unstarted=self.receiver.unstarted, late=self.receiver.late,
                     alarms=len(self.receiver.alarms), sent=self.sent, send_dropped=self.dropped,
                     write_late_ms=_quantiles([x * 1e3 for x in win]), write_call_ms=self.write_seconds * 1e3,
                     slow_writes=self.slow_writes), lags, used
@@ -638,7 +639,8 @@ def analyse(sc: Scenario, out_dir: Path, params: dict, period: float) -> dict:
         kept_without_bit=add("without_bit"), wrong_keep=add("wrong"),
         slow_writes=add("slow_writes"), write_late_ms_max=round(max(write_late, default=0), 3),
         write_call_ms_max=round(max((r["write_call_ms"] for r in rows), default=0), 3),
-        refused=dict(merge("refused")), late_decisions=add("late"), alarms=add("alarms"), sent=add("sent"),
+        refused=dict(merge("refused")), unstarted=add("unstarted"), late_decisions=add("late"),
+        alarms=add("alarms"), sent=add("sent"),
         send_dropped=add("send_dropped"), pipelines_reported=len(rows))
 
 
@@ -652,7 +654,8 @@ def line(s: dict) -> str:
             f"({s['observed_rows']} of {s['scheduled_rows']} scheduled sister rows observed); lag p50 {lag.get('p50')} p99 {lag.get('p99')} p99.9 "
             f"{lag.get('p999')} max {lag.get('max')} ms; {reasons}; kept without bit {s['kept_without_bit']}, "
             f"wrong keep {s['wrong_keep']}, write late max "
-            f"{s['write_late_ms_max']} ms; refused {s['refused']}; host CPU {s.get('host_cpu_percent_mean')}%")
+            f"{s['write_late_ms_max']} ms; refused {s['refused']}, {s['unstarted']} of them before the receiver's "
+            f"first frame; host CPU {s.get('host_cpu_percent_mean')}%")
 
 
 def main(argv=None) -> int:

@@ -600,8 +600,9 @@ def test_kept_mean_and_mean_square_stay_within_their_shelves_for_every_two_shelf
     for q in np.linspace(0.005, 1, 80):
         kappa = q * p[:, None] + (1 - q) * p[None, :]
         ok = upper & (kappa >= 1 / BUDGET_YEARS)
-        mean = (q * s[:, None] * p[:, None] + (1 - q) * s[None, :] * p[None, :]) / kappa
-        square = (q * s[:, None] ** 2 * p[:, None] + (1 - q) * s[None, :] ** 2 * p[None, :]) / kappa
+        with np.errstate(divide="ignore", invalid="ignore"):       # cells that keep nothing are not in `ok`
+            mean = (q * s[:, None] * p[:, None] + (1 - q) * s[None, :] * p[None, :]) / kappa
+            square = (q * s[:, None] ** 2 * p[:, None] + (1 - q) * s[None, :] ** 2 * p[None, :]) / kappa
         assert mean[ok].max() <= xs and square[ok].max() <= x2**2
 
 

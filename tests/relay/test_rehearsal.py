@@ -26,6 +26,7 @@ def test_kept_without_bit_follows_the_lock_order_not_the_clock_reads():
     p.close()
     assert summary["total"] == 22 and summary["kept"] > 0 and min(lags) > 5
     assert summary["without_bit"] == 0 and summary["wrong"] == 0 and len(used) == summary["used"] > 0
+    assert summary["refused"] == {} and summary["unstarted"] == 0
 
 
 @pytest.mark.parametrize("transport", [pytest.param("multicast", marks=pytest.mark.skipif(
@@ -78,10 +79,11 @@ def test_scenario_depth_is_the_layout_s_correlation_buffer_unless_set():
     assert rh.scenario_params(sc)["c"] == 6
 
 
-def host_row(name, total=10, arrived=10):
+def host_row(name, total=10, arrived=10, refused=None, unstarted=0):
     return dict(name=name, total=total, should=8, kept_should=8, kept=8, pairs_should=4, pairs_intact=3, used=arrived,
                 without_bit=0, wrong=0, arrived=arrived, codes={"kept": 8, "dtv": total - 8}, channels={"29": total},
-                masked_in_time={}, refused={}, late=0, alarms=0, sent=0, send_dropped=0, write_late_ms={},
+                masked_in_time={}, refused=refused or {}, unstarted=unstarted, late=0, alarms=0, sent=0, send_dropped=0,
+                write_late_ms={},
                 write_call_ms=0.0, slow_writes=0)
 
 
@@ -107,6 +109,18 @@ def test_analyse_reconciles_the_host_files(tmp_path):
     s = rh.analyse(sc, tmp_path, params, msg.FRAME_SECONDS)
     assert not s["complete"] and s["incomplete"] == ["host0-0.lags: 3 lags for 150 arrived",
                                                      "host0-0.used: 3 lags for 150 used", "no report from gpu15"]
+
+
+def test_analyse_counts_the_refusals_before_the_first_frame_apart(tmp_path):
+    """A packet that comes before a receiver's first frame is refused as ahead. The summary of a pipeline and of
+    the run give those refusals beside the others, and the printed line names them."""
+    sc = rh.Scenario("stub", "", seconds=8)
+    rows = [host_row(f"gpu{i}", refused={"ahead": 3, "hash": 1} if i < 2 else None, unstarted=2 * (i < 2))
+            for i in range(16)]
+    write_host(tmp_path / "host0-0.json", rows)
+    s = rh.analyse(sc, tmp_path, rh.scenario_params(sc), msg.FRAME_SECONDS)
+    assert s["complete"] and s["refused"] == {"ahead": 6, "hash": 2} and s["unstarted"] == 4
+    assert "refused {'ahead': 6, 'hash': 2}, 4 of them before the receiver's first frame" in rh.line(s)
 
 
 def test_analyse_has_no_timeout_count_without_a_timeout(tmp_path):

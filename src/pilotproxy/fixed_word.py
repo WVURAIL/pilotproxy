@@ -44,13 +44,16 @@ below 1e-100 of the allowed moment on every stored word, as it is for any cap up
 For any reference shelf x_ref, the mean shelf of the kept frames is at most x_ref + (F_a / kappa) L, with
 F_a <= 1 the share of frames at or above x_ref, kappa the kept fraction and the leakage
 
-    L(x_ref; u) = max over x_ref <= s <= SHELF_CAP of (s - x_ref) P_keep(s; u).
+    L(x_ref; u) = sup over x_ref <= s <= SHELF_CAP of (s - x_ref) P_keep(s; u).
+
+It is a supremum because the certificate counts P_keep as one below the threshold shelf: the count steps down
+there, and the least upper bound can be the limit from below the step.
 
 The mean is over the population of frames the shelves are drawn from, of any distribution on [0, SHELF_CAP]: a
 frame at shelf s is kept with probability at most P_keep(s; u), independently of how the other frames fall.
 A channel within the observing budget of B years keeps kappa >= 1 / B. The steady test acts on the mean
 kept shelf, and the noise and remainder tests, which add powers, on its mean square, bounded in the same
-way with L_2(x_ref; u) = max over x_ref <= s <= SHELF_CAP of (s^2 - x_ref^2) P_keep(s; u). The word is the
+way with L_2(x_ref; u) = sup over x_ref <= s <= SHELF_CAP of (s^2 - x_ref^2) P_keep(s; u). The word is the
 loosest one the grid bound allows, the largest integer u with both
 
     min over x_ref in (0, x_s] of [x_ref + B L(x_ref; u)] <= x_s,
@@ -65,7 +68,9 @@ cap, and `fixed_words` refuses a word it rejects (no other word is searched for)
 reference shelf and is the tighter of the two, so on some channels it also admits a few words above the stored
 one (docs/FIXED_WORD.md counts them). The stored word is the largest the grid admits, which is one rule for
 every channel.
-Raising a word keeps more frames, so the loosest safe word is also the safe word of lowest observing cost.
+Raising a word keeps more frames, so the stored word keeps the most frames of the words the grid admits. The
+observing cost also depends on the growth g, which takes the mean-square bound where that exceeds x_tol^2
+(`archive_cost`) and can rise with the word.
 No detection or false-alarm probability is chosen. Where the bound at x_tol sets the word, its term
 s = x_tol forces P_keep(x_tol; u) <= 1 / B, so the detection probability at x_tol comes out near 1 - 1/B,
 as an outcome.

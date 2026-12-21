@@ -29,7 +29,7 @@ def _archive(path, duplicate=False):
     if duplicate:
         rows.append(record(29, WORDS["channels"]["29"]["word_q16"], 0.5, 9.0))
     path.write_text(json.dumps(dict(budget_years=5.0, channels=rows,
-                                    control=record(37, 77024, 0.95, 1.07))))
+                                    control=record(37, 76862, 0.95, 1.07))))
     return path
 
 

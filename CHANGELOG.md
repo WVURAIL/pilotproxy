@@ -5,13 +5,23 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- The fixed words take the pilot passband factor as the detector reads the pilot: the tone gain of the channelizer
+  model at the measured pilot line, times the response of the stored four-bit target weight, less the pilot's leak
+  into the reference, over the noise gain of the recorded control spectrum (`pilot_passband.json`, from
+  `detector.r_c` of the dissertation's record; `tools/build_fixed_word_inputs.py` refuses a record without it). On
+  the six channels within budget this factor is 0.4 to 3.1% below that of the channelizer model alone. Their words
+  fall by 41 to 419 counts (14: 83349, 16: 82627, 21: 77162, 23: 76026, 25: 75483, 29: 75723) and the control's
+  word of record to 76862. The same six stay within the 5-year budget. Both word tables and their digests
+  change. The null level keeps the model's noise-gain ratio. Kotekan's bundle `chime-fixed-word-e54db645` holds
+  the words of b94ecb0 until a bundle at these words replaces it.
+
 - `fixed_word.certify_word` states the shelves it covers: up to `SHELF_CAP = 1e4`, 40 dB above the receiver
   noise. `P_keep` falls with the shelf to `Phi(-502)`, which is not zero, so no bound of this form holds over every
   shelf. Between the end of the grid and the cap the certificate adds the leakage with `P_keep` held at the end
-  of the grid, below `1e-100` of the allowed moment on every stored word. The words and both table digests are
-  unchanged. `docs/FIXED_WORD.md` also records that the certificate admits 1 word above the stored one on channels
-  21 and 35 and 3 on channel 32, and that the digest of a table regenerated under Python 3.14 differs through
-  `noise_flag_rate` alone.
+  of the grid, below `1e-100` of the allowed moment on every stored word. The cap changes no word.
+  `docs/FIXED_WORD.md` also records that the certificate admits 1 word above the stored one on channels 21, 22 and
+  33, 2 on channel 35 and 3 on channel 32, and that the digest of a table regenerated under Python 3.14 differs
+  through `noise_flag_rate` alone.
 
 - `coupling`: a group enters the temporal factor only when it is live in at least two samples (`MIN_SAMPLES`),
   since one sample has `s_b = 1` whatever its phase, and `temporal_factor` and `phase_test` raise when no group
@@ -23,7 +33,7 @@ All notable changes to PilotProxy are recorded here. The project follows
 - The relay receiver counts the packets refused before its first frame (`unstarted`); the reason stays `ahead`.
   The loopback tests allow these refusals and no other.
 
-- Docs: the control word of record is 77024 and channel 16 is in the bind examples; `OPERATOR_HANDOFF.md` gives
+- Docs: the control word of record is 76862 and channel 16 is in the bind examples; `OPERATOR_HANDOFF.md` gives
   the six channels within budget; `TERMINOLOGY.md` and `PAPER_CODE_MAP.md` describe the fixed word as a bound on
   the mean and mean square of the kept shelf; `CHIME_DERIVED.md` lists the fixed-word inputs that carry
   CHIME-derived values.

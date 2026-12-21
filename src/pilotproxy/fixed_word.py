@@ -1,9 +1,10 @@
 # coding=utf-8
 """Fixed operating word of a DTV channel, from the power tolerance, the coupling and the detector geometry.
 
-The word needs no captures, no control and no era. Its inputs are the checked power limit and the power
-scale of the forecast, the coupling fraction f_c, the pilot passband factor r_c, the null level of the
-fine ratio and the shelf scale C_s of the receiver profile.
+The word needs no detector scores, of captures, of a run or of the control, and no era. Its inputs are the
+checked power limit and the power scale of the forecast, the coupling fraction f_c, the pilot passband factor
+r_c as the detector reads the pilot (docs/FIXED_WORD.md), the null level of the fine ratio and the shelf scale
+C_s of the receiver profile.
 
 The shelf that the forecast tolerates in the kept frames is
 

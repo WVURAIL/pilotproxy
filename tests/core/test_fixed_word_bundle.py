@@ -23,6 +23,7 @@ FILES = ("detector_contract.json", "pilot_profiles.json", "weights.bin", "weight
 CORE = CONFIGS / "detector_core" / "pilotproxy_cuda_local_reference_power_ratio.json"
 # within budget in the committed table, and one channel over budget whose word sits in the noise
 WITHIN, OVER = (14, 29), 15
+WORD_29 = json.loads(TABLE.read_text())["channels"]["29"]["word_q16"]
 
 
 def _export(out, channels, receiver="chime_dtv_fengine.json"):
@@ -61,7 +62,7 @@ def _report(path, table, channels=WITHIN, epoch=EPOCH, **changes):
     report = dict(budget_years=5.0, source="dtv_stat", table_sha256=table["table_sha256"], epoch=epoch,
                   channels=[dict(channel=c, freq_id=FREQ_ID[c], word=table["channels"][str(c)]["word_q16"],
                                  run=dict(run), nights={}) for c in channels]
-                  + [dict(channel=37, freq_id=491, word=77024, run=dict(run))],
+                  + [dict(channel=37, freq_id=491, word=76862, run=dict(run))],
                   control_at_bound_words=[])
     report.update(changes)
     path.write_text(json.dumps(report))
@@ -128,8 +129,8 @@ def _edit_run(c, **run):
     (lambda path, table: _report(path, table, channels=(14, 29, 29)), "reports channel 29 twice"),
     (lambda path, table: path.write_text(json.dumps((lambda r: (_edit_run(29, kappa=None)(r), r)[1])(
         json.loads(_report(path, table).read_text())))), "no tested frame of channel 29"),
-    (lambda path, table: path.write_text(json.dumps((lambda r: (r["channels"][1].update(word=76030), r)[1])(
-        json.loads(_report(path, table).read_text())))), "at word 76030, not 76029"),
+    (lambda path, table: path.write_text(json.dumps((lambda r: (r["channels"][1].update(word=WORD_29 + 1), r)[1])(
+        json.loads(_report(path, table).read_text())))), f"at word {WORD_29 + 1}, not {WORD_29}"),
     # the same table and words on another receiver channel or epoch, and a report written without an epoch
     (lambda path, table: path.write_text(json.dumps((lambda r: (r["channels"][1].update(freq_id=615), r)[1])(
         json.loads(_report(path, table).read_text())))), "on freq_id 615, not the bundle's receiver channel 614"),
@@ -155,11 +156,11 @@ def _row(c):
     (lambda t: t.update(schema="pilotproxy-fixed-word-v6"), True, "is not a pilotproxy-fixed-word-v10 table"),
     (lambda t: t.pop("receiver"), True, "table fields must be"),
     (lambda t: _row(29)(t).update(word_q16=99999), False, "table_sha256 does not match"),
-    (lambda t: _row(29)(t).update(word_q16=99999), True, "set word 76029, not 99999"),
-    (lambda t: _row(29)(t).update(word_q16=76029.0), True, "must be an integer"),
-    (lambda t: _row(29)(t).update(word_q16="76029"), True, "must be an integer"),
+    (lambda t: _row(29)(t).update(word_q16=99999), True, f"set word {WORD_29}, not 99999"),
+    (lambda t: _row(29)(t).update(word_q16=float(WORD_29)), True, "must be an integer"),
+    (lambda t: _row(29)(t).update(word_q16=str(WORD_29)), True, "must be an integer"),
     (lambda t: _row(29)(t).update(word_q16=True), True, "must be an integer"),
-    (lambda t: t["channels"].update({"29": {"word_q16": 76029}}), True, "full record"),
+    (lambda t: t["channels"].update({"29": {"word_q16": WORD_29}}), True, "full record"),
     (lambda t: _row(29)(t).update(width_factor=1.0), True, "not the policy values"),
     (lambda t: _row(29)(t).update(kept_shelf_bound=1.0), True, "exceed their shelves"),
     (lambda t: t.update(inputs=4096), True, "4096 summed inputs"),
@@ -279,14 +280,14 @@ def test_cli_fixed_words_writes_the_committed_tables(tmp_path, capsys):
     _cli("fixed-words", "--inputs-dir", TABLE.parent, "--summed-inputs", 2048, "--output", words)
     assert json.loads(words.read_text()) == json.loads(TABLE.read_text())
     out = capsys.readouterr().out
-    assert "channel 29: word 76029 " in out and "channel 15: " in out and "over budget" in out
+    assert f"channel 29: word {WORD_29} " in out and "channel 15: " in out and "over budget" in out
     _cli("fixed-words", "--inputs-dir", TABLE.parent, "--summed-inputs", 2048, "--worst-case", "--output", worst)
     assert json.loads(worst.read_text()) == json.loads(WORST.read_text())
     # another input count gives other words; an existing table is never written over
     other = tmp_path / "other.json"
     _cli("fixed-words", "--inputs-dir", TABLE.parent, "--summed-inputs", 1024, "--output", other)
     assert json.loads(other.read_text())["inputs"] == 1024
-    assert json.loads(other.read_text())["channels"]["29"]["word_q16"] != 76029
+    assert json.loads(other.read_text())["channels"]["29"]["word_q16"] != WORD_29
     before = words.read_bytes()
     with pytest.raises(SystemExit, match="^FAIL: .*never overwritten"):
         _cli("fixed-words", "--inputs-dir", TABLE.parent, "--summed-inputs", 1024, "--output", words)

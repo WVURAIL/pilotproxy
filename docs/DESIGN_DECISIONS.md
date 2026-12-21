@@ -193,15 +193,17 @@ one call. The deployment GPUs are not yet timed.
 ## The word is fixed from the instrument and the forecast
 
 Each channel's word is computed from the checked power limit of the BAO
-forecast, the coupling, the pilot passband factor of the channelizer model,
+forecast, the coupling, the pilot passband factor as the detector reads the pilot,
 the null level of the weights and the detector geometry (`fixed_word.py`,
-[FIXED_WORD.md](FIXED_WORD.md)). No word is set from measured data or captures. `bind-fixed-words` binds the words into a bundle. Setting a word from data recorded on the telescope is future work.
+[FIXED_WORD.md](FIXED_WORD.md)). No word is set from detector scores. Four inputs are read from recordings: the
+phase call, the frequency of each pilot line, the noise spectrum of the control channel and the width of the fine
+ratio. `bind-fixed-words` binds the words into a bundle. Calibrating a word on data recorded on the telescope is
+future work.
 
-The outcome at these words was read on the CHIME archive (pilotproxy 63e2e27). On the whole era 8 channels passed
-within a 10-year budget, and 6 (16, 19, 21, 23, 25 and 32) at the 84% coupling
-bound. None passed on the last 12 months, because the faint DTV level rose. A
-fixed word bounds the pilot of each kept frame, not the mean of the kept
-frames. A guard against that drift is future work.
+The outcome at these words was read on the CHIME archive (pilotproxy 63e2e27). On the whole archive 6 channels
+(14, 16, 21, 23, 25 and 29) pass within the 5-year budget, and the same six on the last 12 months, channel 14
+at 4.92 years ([FIXED_WORD.md](FIXED_WORD.md), Archive result). A rising DTV level lowers the kept fraction, so
+drift costs exposure, not bias.
 
 ## The source stamp is memoized per process
 

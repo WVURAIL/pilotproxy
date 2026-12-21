@@ -556,12 +556,15 @@ channel shows the real null.
 
 Each DTV channel's word is fixed. \code{pilotproxy fixed-words}
 (\code{src/pilotproxy/fixed_word.py}, \code{words_from_inputs}) computes it
-from the instrument and the forecast. It reads no capture, no control and no
-measured power. It does not change when the interference level
+from the instrument and the forecast. It reads no detector score, of captures,
+of a run or of the control. It does not change when the interference level
 changes. Its inputs, each by channel, are the checked power limit \(L\), the
 power scale \(P\) of the channel table, the coupling \(f_c\) of the kept shelf
 power into the map, the inputs of the second test, the pilot passband factor
-\(r_c\) of the channelizer model, and the null level \(\mu\): \(\mu_0\) of the
+\(r_c\) as the detector reads the pilot (the tone gain of the channelizer model
+at the measured pilot line, times the response of the stored four-bit target
+weight, less the pilot's leak into the reference, over the noise gain of the
+recorded control spectrum), and the null level \(\mu\): \(\mu_0\) of the
 deployed weights times the model ratio of the target to the reference noise
 gain. \code{tools/build_fixed_word_inputs.py} writes them for CHIME.
 
@@ -1165,12 +1168,13 @@ them (\code{CHIME_DERIVED.md}).
         calibration.
   \item No test shows that a word catches weak pilots, or how many frames a
         channel keeps at its fixed word.
-  \item The fixed word rests on its inputs: the forecast, the coupling and
-        its bound, and the channelizer model behind \(r_c\) and the null
-        level. Its noise spread is a Gaussian model, not a measured null.
-  \item A fixed word bounds the pilot of each kept frame, not the mean shelf
-        of the kept frames. A rise of the faint DTV population is not
-        caught at the word.
+  \item The fixed word rests on its inputs: the forecast, the coupling, the
+        channelizer model and the recorded control spectrum behind \(r_c\),
+        and the channelizer model behind the null level. Its noise spread is
+        a Gaussian model, not a measured null.
+  \item A fixed word bounds the mean and the mean square of the shelf of the
+        kept frames, for a channel within the observing budget. A rise of
+        the faint DTV population lowers the kept fraction.
 \end{itemize}
 
 %=====================================================================

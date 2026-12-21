@@ -254,8 +254,8 @@ def test_noise_widening_lowers_the_word():
     assert word["word_q16"] < _word(width_factor=1.0)["word_q16"]
 
 
-@pytest.mark.parametrize("worst_case, words", [(False, {14: 83422, 16: 82837, 21: 77581, 23: 76140, 25: 75524, 29: 76029, 32: 64560}),
-                                               (True, {14: 66783, 16: 66543, 32: 64560})])
+@pytest.mark.parametrize("worst_case, words", [(False, {14: 83349, 16: 82627, 21: 77162, 23: 76026, 25: 75483, 29: 75723, 32: 64524}),
+                                               (True, {14: 66773, 16: 66515, 32: 64524})])
 def test_regression_pins_of_the_project_words(worst_case, words):
     # a regression pin, not an independent check: the proposal's scripts/analytic_words.py copies this code.
     # Its data/assembly/analytic/words.json ("measured", "worst_case") holds the same words.
@@ -439,7 +439,7 @@ def test_the_steady_test_binds_and_the_mean_bound_sets_every_project_word():
     # channels 24, 30 and 35 included, and the mean bound stops the next word
     table = words_from_inputs(PROJECT_INPUTS, inputs=INPUTS)["channels"]
     assert all(r["binding_test"] == "steady" and r["set_by"] == "mean" for r in table.values())
-    assert {c: table[c]["word_q16"] for c in (24, 30, 35)} == {24: 65250, 30: 65755, 35: 64410}
+    assert {c: table[c]["word_q16"] for c in (24, 30, 35)} == {24: 65218, 30: 65738, 35: 64376}
 
 
 def test_phase_call_threshold():
@@ -463,8 +463,9 @@ def _records(tmp_path, **edits):
     r = tmp_path / "records"
     files = {
         "coupling/phase_call.json": dict(channels={"32": dict(N=21, s=0.18, floor=0.886 / math.sqrt(21), call="pass")}),
-        "pilot_passband.json": dict(channels=[dict(channel=32, model=dict(r_c=0.6, noise_gain_target=1.0,
-                                                                         noise_gain_reference=1.0))]),
+        "pilot_passband.json": dict(channels=[dict(channel=32, detector=dict(r_c=0.6),
+                                                   model=dict(r_c=0.62, noise_gain_target=1.0,
+                                                              noise_gain_reference=1.0))]),
         "model_thresholds.json": dict(channels=[dict(channel=32, power_limit=4.1e-10)]),
         "analytic/inputs/second_test_direct.json": dict(channels=[dict(
             channel=32, test="noise", criterion=1.0, bias_at_limit=None, noise_fraction=1 / 365, steady_fraction=None,
@@ -529,6 +530,16 @@ def test_builder_refuses_a_duplicate_key_in_a_record(tmp_path):
     path.write_text('{"32": 9e-10, "32": 4.1e-10}')
     with pytest.raises(ValueError, match="duplicate keys"):
         _builder().build(records, TEMPLATE, (32,))
+
+
+def test_builder_takes_the_passband_factor_as_the_detector_reads_the_pilot(tmp_path):
+    # detector.r_c: the stored four-bit weight, the pilot's leak into the reference and the recorded noise gain;
+    # model.r_c is the channelizer model alone, and a record without the detector's value is refused
+    built = _builder().build(_records(tmp_path / "a"), TEMPLATE, (32,))
+    assert built["pilot_passband.json"]["channels"] == {"32": 0.6}
+    edit = {"pilot_passband.json": lambda v: v["channels"][0].pop("detector")}
+    with pytest.raises(ValueError, match="channel 32: pilot_passband.json has no detector r_c"):
+        _builder().build(_records(tmp_path / "b", **edit), TEMPLATE, (32,))
 
 
 def test_builder_accepts_a_record_that_cites_the_inputs_read(tmp_path):
@@ -797,7 +808,7 @@ def test_no_bound_holds_without_a_shelf_cap():
         certify_word(row["word_q16"], x, successor=False, shelf_cap=x, **given)
 
 
-def test_certificate_admits_a_few_words_above_the_grid_s_word_on_three_channels():
+def test_certificate_admits_a_few_words_above_the_grid_s_word_on_five_channels():
     # the grid proposes the word and the certificate, which refines the reference shelf, is the tighter of the
     # two. docs/FIXED_WORD.md states these counts
     table = json.loads((PROJECT_INPUTS / "words.json").read_text())
@@ -815,16 +826,18 @@ def test_certificate_admits_a_few_words_above_the_grid_s_word_on_three_channels(
             k += 1
         if k:
             above[int(c)] = k
-    assert above == {21: 1, 32: 3, 35: 1}
+    assert above == {21: 1, 22: 1, 32: 3, 33: 1, 35: 2}
 
 
 def test_fixed_words_refuses_a_word_the_certificate_rejects(monkeypatch):
-    # a steady-only tolerance just above the one at which channel 14's word meets the sampled bound: the grid passes
-    # it by 5e-7, and the certificate on the grid's reference shelves alone (no refinement) rejects it by 1.3e-6, so
-    # fixed_words raises rather than search for another word
+    # a steady-only tolerance just above the one at which a word meets the sampled bound: the grid passes it by
+    # 5e-7, and the certificate on the grid's reference shelves alone (no refinement) rejects it by 1.3e-6, so
+    # fixed_words raises rather than search for another word. The case was found by search at these inputs, a
+    # fixed set for channel 14's power scale and not the project's
     monkeypatch.setattr(fixed_word_module, "REF_FINE_REACH", 0.0)
     table = json.loads((PROJECT_INPUTS / "words.json").read_text())
-    row = table["channels"]["14"]
+    row = dict(pilot_passband=1.0020045975972856, null_level=1.0011399126251785,
+               noise_gain_ratio=0.9990864543001347)
     scale = channel_table.power_scale(channel_table.load_table(), 14)
     limit = 1.893449776500219e-05 ** 2 * scale
     with pytest.raises(ValueError, match=r"channel 14: word 82685 fails the certificate of the steady \(mean\) "

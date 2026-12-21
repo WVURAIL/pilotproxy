@@ -63,6 +63,7 @@ class Receiver:
         self.counts: Counter = Counter()  # release code (without the reject bit) -> (channel, frame) records
         self.by_channel: Counter = Counter()  # (channel, code) -> records
         self.refused: Counter = Counter()  # reason -> packets
+        self.unstarted = 0  # of the "ahead" refusals, the packets that came before this node's first frame
         self.late = 0  # decisions that arrived for frames already masked by a rule
         self.alarms: list[tuple[str, int, float]] = []
         self._reset()
@@ -201,7 +202,10 @@ class Receiver:
             reason = "hash"
         elif p.channel not in self.local:
             reason = "channel"
-        elif self.newest is None or p.s // self.n_f > self.newest + self.params.ahead:
+        elif self.newest is None:
+            reason = "ahead"  # no frame written yet, so every frame is past this node's clock
+            self.unstarted += 1
+        elif p.s // self.n_f > self.newest + self.params.ahead:
             reason = "ahead"  # names a frame too far past this node's clock
         if reason:
             self.refused[reason] += 1

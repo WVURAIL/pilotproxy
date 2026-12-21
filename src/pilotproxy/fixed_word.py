@@ -30,27 +30,40 @@ the shelf s is kept with probability
 
 at most, for shelves at or above the threshold shelf (argument of Phi <= 0), where widening sigma can only
 raise it. Below the threshold shelf the widened P_keep can understate the keep rate, and some reference shelves
-of the mean-square bound lie there. The grid bound below proposes the word and the certificate decides it:
-`certify_word` bounds the kept moments over every shelf, with P_keep = 1 below the threshold shelf, and
-`fixed_words` refuses a word it rejects (no other word is searched for).
+of the mean-square bound lie there, so the certificate counts every frame below the threshold shelf as kept.
+
+P_keep falls with the shelf at and above the threshold shelf (the argument of Phi has a negative derivative in
+r for every r >= 0), towards Phi(-sqrt(4 R N_in / pi) / w), which is Phi(-502) for R = 128, N_in = 2048 and
+w = 1.15, and not zero. A moment s^n times that floor grows without limit, so no bound of this form holds over
+all shelves. The bounds here cover shelves up to SHELF_CAP = 1e4, 40 dB above the receiver noise, which no
+recorded frame approaches. Between the end of the shelf grid and the cap the certificate uses only that P_keep
+falls with the shelf: the leakage there is at most its value with P_keep held at the end of the grid, a term
+below 1e-100 of the allowed moment on every stored word, as it is for any cap up to 1e5.
 
 For any reference shelf x_ref, the mean shelf of the kept frames is at most x_ref + (F_a / kappa) L, with
 F_a <= 1 the share of frames at or above x_ref, kappa the kept fraction and the leakage
 
-    L(x_ref; u) = max_{s >= x_ref} (s - x_ref) P_keep(s; u).
+    L(x_ref; u) = max over x_ref <= s <= SHELF_CAP of (s - x_ref) P_keep(s; u).
 
+The mean is over the population of frames the shelves are drawn from, of any distribution on [0, SHELF_CAP]: a
+frame at shelf s is kept with probability at most P_keep(s; u), independently of how the other frames fall.
 A channel within the observing budget of B years keeps kappa >= 1 / B. The steady test acts on the mean
 kept shelf, and the noise and remainder tests, which add powers, on its mean square, bounded in the same
-way with L_2(x_ref; u) = max_{s >= x_ref} (s^2 - x_ref^2) P_keep(s; u). The word is the loosest one the
-guarantee allows, the largest integer u with both
+way with L_2(x_ref; u) = max over x_ref <= s <= SHELF_CAP of (s^2 - x_ref^2) P_keep(s; u). The word is the
+loosest one the grid bound allows, the largest integer u with both
 
     min over x_ref in (0, x_s] of [x_ref + B L(x_ref; u)] <= x_s,
     min over x_ref in (0, x_2] of [x_ref^2 + B L_2(x_ref; u)] <= x_2^2,
 
-with x_s the steady and x_2 the second-test shelf, so every channel within budget keeps a mean shelf within
-x_s and a mean square within x_2^2 (dissertation proposal, Section 5.2, and its scripts/analytic_words.py).
-Each minimum runs over a grid of shelves around its shelf (GRID_SIGMA and the constants beside it). L rises
-with u, so u is found by bisection on the integers.
+on the shelf grid, with x_s the steady and x_2 the second-test shelf, so every channel within budget keeps a
+mean shelf within x_s and a mean square within x_2^2 (dissertation proposal, Section 5.2, and its
+scripts/analytic_words.py). Each minimum runs over a grid of shelves around its shelf (GRID_SIGMA and the
+constants beside it). L rises with u, so u is found by bisection on the integers. The grid proposes the word
+and the certificate decides it: `certify_word` bounds the two moments over the continuum of shelves up to the
+cap, and `fixed_words` refuses a word it rejects (no other word is searched for). The certificate refines the
+reference shelf and is the tighter of the two, so on some channels it also admits a few words above the stored
+one (docs/FIXED_WORD.md counts them). The stored word is the largest the grid admits, which is one rule for
+every channel.
 Raising a word keeps more frames, so the loosest safe word is also the safe word of lowest observing cost.
 No detection or false-alarm probability is chosen. Where the bound at x_tol sets the word, its term
 s = x_tol forces P_keep(x_tol; u) <= 1 / B, so the detection probability at x_tol comes out near 1 - 1/B,
@@ -123,6 +136,11 @@ REF_FINE_REACH = 1.0
 REACH_SIGMA = 40.0
 BELOW_SIGMA = 80.0
 REF_STRIDE = 5
+# the bounds cover shelves up to this one, 40 dB above the receiver noise (a policy value, far above the shelf
+# of any recorded frame). With no cap the bounds have no finite value: P_keep falls with the shelf to a floor
+# above zero while s^n grows (module docstring). Any cap up to 1e5 gives the same bounds to within 1e-100 of
+# the allowed moment
+SHELF_CAP = 1e4
 # the phase call, a pass/fail check that the DTV phase is random between days: a channel passes when
 # s <= T_CALL * floor and fails otherwise
 T_CALL = 1 / 0.886
@@ -292,7 +310,7 @@ def kept_shelf_bound(word: int, tolerated: float, *, null_level: float, budget_y
     REACH_SIGMA above it, and every REF_STRIDE-th point up to x_tol is a candidate x_ref. The frames at shelves
     above x_ref are counted as kept with the probability keep_probability bounds, which holds at or above the
     threshold shelf. The inner maximum is sampled on the grid, so the result bounds the kept mean (square) only
-    over the sampled shelves; certify_word bounds it over every shelf.
+    over the sampled shelves; certify_word bounds it over every shelf up to SHELF_CAP.
     """
     _positive(tolerated=tolerated, null_level=null_level, budget_years=budget_years)
     if power not in (1, 2):
@@ -328,8 +346,9 @@ def kept_shelf_bound(word: int, tolerated: float, *, null_level: float, budget_y
 def certify_word(word: int, tolerated: float, *, null_level: float, budget_years: float = BUDGET_YEARS,
                  power: int = 1, pilot_passband: float, noise_gain_ratio: float, shelf_scale: float, inputs: int,
                  windows: int = WINDOWS, scallop: float = WORST_SCALLOP, width_factor: float = WIDTH_FACTOR,
-                 candidates: int = 3, successor: bool = True) -> dict[str, float | None]:
-    """Return a bound on the kept moment of `word`, and of its successor, that holds over every shelf.
+                 candidates: int = 3, successor: bool = True, shelf_cap: float = SHELF_CAP) -> dict[str, float | None]:
+    """Return a bound on the kept moment of `word`, and of its successor, that holds over every shelf up to
+    `shelf_cap`.
 
     kept_shelf_bound samples the inner maximum on its grid, which can understate it between samples, and tries
     reference shelves only every REF_STRIDE grid points. For every x_ref > 0 the kept mean (square) is at most
@@ -342,9 +361,11 @@ def certify_word(word: int, tolerated: float, *, null_level: float, budget_years
     below the threshold shelf s_t (argument of Phi above 0), where the model can understate the keep rate, so a
     reference below s_t is covered too: there the supremum is s_t^n - x_ref^n. Above s_t each stationary point is
     the bracketed root of the derivative between two grid shelves at which it changes sign, and an allowance of
-    the root tolerance times the largest |derivative| on the grid is added. The least of these bounds bounds the
-    kept mean (n = 1) or mean square (n = 2) from above, and is never above the same certificate on the grid's
-    reference shelves alone.
+    the root tolerance times the largest |derivative| on the grid is added. From the end of the grid to the cap
+    P_keep is at most its value at the end of the grid, because it falls with the shelf, so the leakage there is at
+    most (shelf_cap^n - x_ref^n) times that value. With no cap the maximum is infinite (module docstring). The
+    least of these bounds bounds the kept mean (n = 1) or mean square (n = 2) from above, and is never above the
+    same certificate on the grid's reference shelves alone.
 
     Returns bound and successor_bound (each x_ref^n + B max; successor_bound None unless `successor`),
     allowed = tolerated^n, and the reference shelf. A word is certified when bound <= allowed.
@@ -352,9 +373,11 @@ def certify_word(word: int, tolerated: float, *, null_level: float, budget_years
     from scipy.optimize import brentq
     from scipy.special import ndtr
 
-    _positive(tolerated=tolerated, null_level=null_level, budget_years=budget_years)
+    _positive(tolerated=tolerated, null_level=null_level, budget_years=budget_years, shelf_cap=shelf_cap)
     if power not in (1, 2):
         raise ValueError("power must be 1 (mean) or 2 (mean square)")
+    if shelf_cap <= tolerated:
+        raise ValueError("shelf_cap must be above the tolerated shelf")
     geometry = dict(pilot_passband=pilot_passband, noise_gain_ratio=noise_gain_ratio, shelf_scale=shelf_scale,
                     inputs=inputs, windows=windows, scallop=scallop, width_factor=width_factor)
     slope = windows * scallop * pilot_passband / shelf_scale / noise_gain_ratio  # r(s) = slope * s
@@ -407,7 +430,9 @@ def certify_word(word: int, tolerated: float, *, null_level: float, budget_years
             d = derivative(s, ref)
             if d[-1] > 0:  # zero only where P_keep has underflowed
                 raise ValueError("the leakage still rises at the end of the shelf grid")
-            peak = max(peak, float(f.max()))
+            # beyond the grid: P_keep falls with the shelf, so it is at most its value at the last grid shelf
+            tail = (shelf_cap**power - ref**power) * float(keep(s[-1])[0]) if shelf_cap > s[-1] else 0.0
+            peak = max(peak, float(f.max()), tail)
             for k in np.flatnonzero((d[:-1] > 0) & (d[1:] <= 0)):
                 root = brentq(lambda x: float(derivative(x, ref)), s[k], s[k + 1], xtol=xtol)
                 peak = max(peak, float((root**power - ref**power) * keep(root)[0]))

@@ -6,8 +6,8 @@ applied so that a result can be reproduced from the recorded statistic and
 weight norms.
 
 Each frame is decided by an exact integer fine-bin comparison
-(`fine_decision.py`). It has three versions, and "Decision status" below gives
-where each one runs. Under v3 the detector writes the statistic, and the
+(`fine_decision.py`). The repository implements one version, fine decision v3
+("Decision status" below): the detector writes the statistic, and the
 consumer decides. The weight norms set a noise-only level by the ratio of
 expected powers, which differs from the exact expectation of a noisy ratio.
 

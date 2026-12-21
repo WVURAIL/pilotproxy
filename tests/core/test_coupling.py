@@ -80,6 +80,41 @@ def test_a_dead_sample_drops_out_of_its_group_only():
     assert floor_b[1] == pytest.approx(C.FLOOR_FACTOR / math.sqrt(2))
 
 
+def test_a_group_live_in_one_sample_is_no_measurement():
+    # each group live in one sample: s_b = 1 whatever its phase, so the test has no data and makes no call
+    g = np.array([[1, 0], [0, 1j]], complex)
+    s_b, floor_b = C.mean_resultant_length(g)
+    np.testing.assert_allclose(s_b, 1)
+    np.testing.assert_allclose(floor_b, C.FLOOR_FACTOR)
+    for f in (C.temporal_factor, C.phase_test):
+        with pytest.raises(ValueError, match="no data"):
+            f(g, np.array([4, 4]))
+    with pytest.raises(ValueError, match="at least 2"):
+        C.temporal_factor(g, np.array([4, 4]), min_samples=1)
+    # beside groups that have data, such a group is left out
+    rng = np.random.default_rng(12)
+    g = random_groups(rng, 30, 5)[0]
+    g[1:, 0] = 0
+    t = C.temporal_factor(g, np.full(5, 4))
+    assert t.groups == 4 and t.s == pytest.approx(float(np.median(C.mean_resultant_length(g)[0][1:])))
+    with pytest.raises(ValueError, match="no data"):
+        C.temporal_factor(g, np.full(5, 4), min_samples=31)
+
+
+def test_s_sqrt_n_is_measured_against_the_cutoff_in_use():
+    # every group is dead in half of the 8 samples, so the cutoff is 1/sqrt(4), not 1/sqrt(8)
+    phases = np.array([0, 0, 1.7, -1.7])
+    g = np.zeros((8, 6), complex)
+    g[:4] = np.exp(1j * (phases[:, None] + np.arange(6)[None, :]))
+    t = C.phase_test(g, np.full(6, 4))
+    s = (2 + 2 * math.cos(1.7)) / 4
+    assert t.samples == 8 and t.s == pytest.approx(s) and t.floor == pytest.approx(C.FLOOR_FACTOR / 2)
+    assert 1 / math.sqrt(8) < s < 1 / math.sqrt(4) and t.call == "pass"
+    assert t.s_sqrt_n == pytest.approx(s * 2) and t.s_sqrt_n <= 1 < t.s * math.sqrt(t.samples)
+    steady = C.phase_test(np.ones((8, 6)), np.full(6, 4))
+    assert steady.call == "fail" and steady.s_sqrt_n == pytest.approx(math.sqrt(8))
+
+
 def test_amplitude_weights_equal_unit_weights_for_equal_amplitudes():
     rng = np.random.default_rng(5)
     u = C.unit_phasors(random_groups(rng, 20, 300)[0])
@@ -122,6 +157,21 @@ def test_pair_coherence_uses_groups_live_in_both():
     assert c[0, 1] == pytest.approx((4 - 8) / 12)
 
 
+def test_samples_with_no_shared_group_have_no_coherence():
+    u = np.array([[1, 0, 0], [0, 1, 0], [1, 1, 0]], complex)
+    c = C.pair_coherence(u, np.array([4, 4, 4]))
+    assert np.isnan(c[0, 1]) and np.isnan(c[1, 0])                 # not zero: the pair was not measured
+    assert c[0, 2] == pytest.approx(1.0) and c[1, 2] == pytest.approx(1.0)
+    np.testing.assert_allclose(np.diag(c), 1)
+    assert np.isnan(C.pair_coherence(np.zeros((2, 3)), np.array([4, 4, 4]))).all()   # dead samples
+    # an unmeasured pair enters no mean and no pair count
+    lag = C.lag_coherence(c, np.array([0, 1, 2]))
+    assert (lag.rho_short, lag.pairs_short, lag.rho_long, lag.pairs_long) == (1.0, 2, None, 0)
+    only = C.lag_coherence(c[:2, :2], np.array([0, 1]))
+    assert (only.rho_short, only.pairs_short) == (None, 0)
+    assert C.effective_phases(only.rho_short, only.rho_long, 365) == 365.0   # counted as zero, by assumption
+
+
 def test_lag_coherence_splits_short_and_long_lags():
     days = np.array([0, 1, 100])
     c = np.array([[1, 0.5, 0.1], [0.5, 1, 0.3], [0.1, 0.3, 1]])
@@ -130,6 +180,18 @@ def test_lag_coherence_splits_short_and_long_lags():
     assert lag.rho_long == pytest.approx(0.2) and lag.pairs_long == 2
     copy = C.lag_coherence(c, days, pick=np.array([0, 0, 1]))   # a day with its own copy is left out
     assert (copy.rho_short, copy.pairs_short, copy.rho_long, copy.pairs_long) == (0.5, 2, None, 0)
+
+
+def test_long_lag_class_can_end_at_the_survey_length():
+    days = np.array([0, 1, 100, 500])
+    c = np.array([[1, 0.5, 0.1, 0.7], [0.5, 1, 0.3, 0.9], [0.1, 0.3, 1, 0.8], [0.7, 0.9, 0.8, 1]])
+    pooled = C.lag_coherence(c, days)
+    assert pooled.pairs_long == 5 and pooled.rho_long == pytest.approx((0.1 + 0.3 + 0.7 + 0.9 + 0.8) / 5)
+    year = C.lag_coherence(c, days, long_max=364)                 # lags of 99 and 100 days only
+    assert year.pairs_long == 2 and year.rho_long == pytest.approx(0.2)
+    assert (year.rho_short, year.pairs_short) == (pooled.rho_short, pooled.pairs_short) == (0.5, 1)
+    with pytest.raises(ValueError):
+        C.lag_coherence(c, days, long_max=91)
 
 
 @pytest.mark.parametrize("rho", [0.0, 0.01, 0.2, 1.0])
@@ -164,6 +226,58 @@ def test_effective_phases_of_a_partly_steady_phase_falls_to_its_value():
     assert e.lags.rho_short == pytest.approx(rho, rel=0.05) and e.lags.rho_long == pytest.approx(rho, rel=0.05)
     assert e.n_eff == pytest.approx(365 / (1 + 364 * rho), rel=0.05)
     assert e.n_eff_lo < e.n_eff < e.n_eff_hi
+
+
+def _draws(c, days, phases, draws, seed, **kw):
+    """N_eff, rho_short and rho_long of each bootstrap draw of days, as `effective_phases_range` draws them."""
+    rng = np.random.default_rng(seed)
+    lags = [C.lag_coherence(c, days, pick=rng.integers(0, len(days), len(days)), **kw) for _ in range(draws)]
+    return lags
+
+
+def test_the_range_of_effective_phases_takes_both_lag_classes_from_one_draw():
+    # days whose short-lag coherence is high have a low long-lag coherence, so the two classes move against
+    # each other between draws
+    days = np.concatenate([np.arange(15), 200 + np.arange(15)])
+    a = np.arange(30) % 2
+    mean = (a[:, None] + a[None, :]) / 2
+    short = np.abs(days[:, None] - days[None, :]) <= C.SHORT_LAG_DAYS
+    c = np.where(short, 0.02 * mean, 0.02 * (1 - mean))
+    e = C.effective_phases_range(c, days, 365, draws=400, seed=3)
+    lags = _draws(c, days, 365, 400, 3)
+    assert all(b.rho_short is not None and b.rho_long is not None for b in lags) and e.draws_used == 400
+    n = [C.effective_phases(b.rho_short, b.rho_long, 365) for b in lags]
+    assert e.n_eff_lo == pytest.approx(np.percentile(n, 5)) and e.n_eff_hi == pytest.approx(np.percentile(n, 95))
+    assert e.rho_short_hi == pytest.approx(np.percentile([b.rho_short for b in lags], 95))
+    assert e.rho_long_lo == pytest.approx(np.percentile([b.rho_long for b in lags], 5))
+    # the percentiles of each class taken apart and then combined give a range that no draw has
+    apart_lo = C.effective_phases(e.rho_short_hi, e.rho_long_hi, 365)
+    apart_hi = C.effective_phases(e.rho_short_lo, e.rho_long_lo, 365)
+    assert apart_lo < min(n) and max(n) < apart_hi
+    assert apart_lo < e.n_eff_lo < e.n_eff < e.n_eff_hi < apart_hi
+
+
+def test_a_lag_class_the_days_do_not_hold_counts_as_zero_in_every_draw():
+    rng = np.random.default_rng(13)
+    days = np.arange(12)                                           # no lag beyond 91 days
+    c = np.full((12, 12), 0.01) + 0.002 * rng.random((12, 12))
+    c = (c + c.T) / 2
+    e = C.effective_phases_range(c, days, 365, draws=200)
+    assert e.lags.rho_long is None and e.lags.pairs_long == 0
+    assert e.rho_long_lo is None and e.rho_long_hi is None
+    assert e.draws_used == 200 and e.n_eff_lo < e.n_eff < e.n_eff_hi
+    assert e.n_eff == pytest.approx(C.effective_phases(e.lags.rho_short, None, 365))
+
+
+def test_too_few_usable_draws_give_no_range():
+    # three days: a draw keeps both lag classes only when it holds all three, 6 of 27 draws
+    days = np.array([0, 1, 200])
+    c = np.array([[1, 0.02, 0.01], [0.02, 1, 0.01], [0.01, 0.01, 1]])
+    e = C.effective_phases_range(c, days, 365, draws=540, seed=2)
+    assert e.n_eff == pytest.approx(C.effective_phases(0.02, 0.01, 365))
+    assert e.n_eff_lo is None and e.n_eff_hi is None
+    assert e.draws_used == pytest.approx(540 * 6 / 27, abs=40) and e.draws_used <= 270
+    assert e.rho_short_lo is None and e.rho_long_lo == pytest.approx(0.01)   # each class alone: 12 and 18 of 27
 
 
 def test_stacked_power_quantile_lies_just_below_the_exponential():

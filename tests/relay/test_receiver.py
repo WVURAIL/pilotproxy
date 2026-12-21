@@ -455,7 +455,25 @@ def test_wrong_frame_number_within_f_decides_the_frame_it_names():
 
 def test_packet_before_the_first_write_is_refused():
     rx = Rx()
-    assert rx.packet(0, K) is None and rx.r.refused == {"ahead": 1}
+    assert rx.packet(0, F) is None and rx.r.refused == {"ahead": 1} and rx.r.unstarted == 1
+    # its decision is not lost: the next packet carries it as the previous frame
+    rx.write(0)
+    rx.write(1)
+    assert rx.packet(1, K, F) is not None
+    assert rx.codes() == {0: msg.DTV | X, 1: msg.KEPT}
+    # a packet too far ahead of a node that has started is refused under the same reason, and counted apart
+    assert rx.packet(1 + 3, K, K) is None and rx.r.refused == {"ahead": 2} and rx.r.unstarted == 1
+
+
+def test_two_packets_before_the_first_write_cost_the_first_frame():
+    """A node whose first frame is late by more than a frame hears two packets before it. The first frame's
+    decision was in both, so the frame is masked by the gap rule; the later frames are decided."""
+    rx = Rx()
+    assert rx.packet(0, K) is None and rx.packet(1, K, K) is None and rx.r.unstarted == 2
+    for i in range(3):
+        rx.write(i)
+    rx.packet(2, K, K)
+    assert rx.codes() == {0: msg.GAP | X, 1: msg.KEPT, 2: msg.KEPT}
 
 
 def test_early_decision_is_used_when_the_frame_is_written():

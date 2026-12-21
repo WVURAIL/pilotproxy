@@ -41,6 +41,19 @@ row and event counts are outside these checks.
 - CHIME-derived files are listed in [CHIME_DERIVED.md](CHIME_DERIVED.md), with the
   code-only cut to use until CHIME clears their release.
 
+## The packaged channel table
+
+`src/pilotproxy/characterization/data/tolerance_table.json` was written by RFIsher
+before its 1.0.0 release. Its provenance block names that development version (3.0.0,
+commit `143bed0`) and a fork of RadioFisher (`WVURAIL/RadioFisher` 1.2.0). Neither is
+part of a public history now: RFIsher's public history starts at 1.0.0, with the
+earlier history kept privately, and the fork's repository was removed after RFIsher
+took in its forecast code. RFIsher 1.0.1
+([doi:10.5281/zenodo.25407990](https://doi.org/10.5281/zenodo.25407990)) writes the
+same table: every input and every channel value is identical, and only the run times
+and the provenance block differ. The file is kept byte for byte because the word
+tables record its SHA-256 and each bundle records the digest of its word table.
+
 ## Records keep their paths
 
 Frozen records (`docs/evidence/`, `data/provenance/`, `docs/runtime_freezes/` and

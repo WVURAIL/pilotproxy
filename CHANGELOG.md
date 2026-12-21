@@ -5,6 +5,10 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- Docs: `PROVENANCE.md` says what the provenance block of the packaged channel table names (RFIsher before its
+  1.0.0 release and a RadioFisher fork that no longer exists) and that RFIsher 1.0.1 writes the same values. The
+  table is unchanged.
+
 - The fixed words take the pilot passband factor as the detector reads the pilot: the tone gain of the channelizer
   model at the measured pilot line, times the response of the stored four-bit target weight, less the pilot's leak
   into the reference, over the noise gain of the recorded control spectrum (`pilot_passband.json`, from

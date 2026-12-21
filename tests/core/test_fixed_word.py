@@ -752,7 +752,7 @@ def test_keep_bound_falls_with_the_shelf_to_a_floor_above_zero():
     floor = -math.sqrt(4 * REFERENCE_BINS * table["inputs"] / math.pi) / WIDTH_FACTOR
     assert floor == pytest.approx(-502.374, abs=1e-3)
     for c, row in table["channels"].items():
-        z = _argument(np.geomspace(1e-9, 1e3, 2001), row, table)     # to a thousand times the cap
+        z = _argument(np.geomspace(1e-9, 1e7, 3201), row, table)     # to a thousand times the cap
         assert np.all(np.diff(z) < 0), c
         assert floor < _argument(1e12, row, table) < floor + 1e-3, c
         assert floor < _argument(SHELF_CAP, row, table) < floor + 10, c
@@ -784,8 +784,8 @@ def test_certificate_covers_the_shelves_between_its_grid_and_the_cap(name):
 
 
 def test_no_bound_holds_without_a_shelf_cap():
-    # with the cap raised far above the receiver noise the tail term exceeds the allowed moment: the certificate
-    # is a statement about shelves up to the cap, not about every shelf
+    # with the cap raised without limit the tail term exceeds the allowed moment: the certificate is a statement
+    # about shelves up to the cap, not about every shelf
     table = json.loads((PROJECT_INPUTS / "words.json").read_text())
     row = table["channels"]["14"]
     given = _row_geometry(table, row)

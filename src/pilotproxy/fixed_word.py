@@ -35,10 +35,10 @@ of the mean-square bound lie there, so the certificate counts every frame below 
 P_keep falls with the shelf at and above the threshold shelf (the argument of Phi has a negative derivative in
 r for every r >= 0), towards Phi(-sqrt(4 R N_in / pi) / w), which is Phi(-502) for R = 128, N_in = 2048 and
 w = 1.15, and not zero. A moment s^n times that floor grows without limit, so no bound of this form holds over
-all shelves. The bounds here cover shelves up to SHELF_CAP = 1, a shelf as strong as the receiver noise; the
-model is for shelves far below the noise and is not claimed above it. Between the end of the shelf grid and the
-cap the leakage is at most its value with P_keep held at the end of the grid, a term below 1e-100 of the
-allowed moment on every stored word.
+all shelves. The bounds here cover shelves up to SHELF_CAP = 1e4, 40 dB above the receiver noise, which no
+recorded frame approaches. Between the end of the shelf grid and the cap the certificate uses only that P_keep
+falls with the shelf: the leakage there is at most its value with P_keep held at the end of the grid, a term
+below 1e-100 of the allowed moment on every stored word, as it is for any cap up to 1e5.
 
 For any reference shelf x_ref, the mean shelf of the kept frames is at most x_ref + (F_a / kappa) L, with
 F_a <= 1 the share of frames at or above x_ref, kappa the kept fraction and the leakage
@@ -136,9 +136,11 @@ REF_FINE_REACH = 1.0
 REACH_SIGMA = 40.0
 BELOW_SIGMA = 80.0
 REF_STRIDE = 5
-# the bounds cover shelves up to this one, a shelf as strong as the receiver noise. With no cap they have no
-# finite value: P_keep falls with the shelf to a floor above zero while s^n grows (module docstring)
-SHELF_CAP = 1.0
+# the bounds cover shelves up to this one, 40 dB above the receiver noise (a policy value, far above the shelf
+# of any recorded frame). With no cap the bounds have no finite value: P_keep falls with the shelf to a floor
+# above zero while s^n grows (module docstring). Any cap up to 1e5 gives the same bounds to within 1e-100 of
+# the allowed moment
+SHELF_CAP = 1e4
 # the phase call, a pass/fail check that the DTV phase is random between days: a channel passes when
 # s <= T_CALL * floor and fails otherwise
 T_CALL = 1 / 0.886

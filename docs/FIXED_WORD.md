@@ -68,10 +68,10 @@ reference noise gain.
 
 For any reference shelf `x_ref`, the mean shelf of the kept frames is at most `x_ref + (F_a / kappa) L`,
 with `F_a <= 1` the share of frames at or above `x_ref`, `kappa` the kept fraction and the leakage bound
-`L(x_ref; u) = max over x_ref <= s <= 1 of (s - x_ref) P_keep(s; u)`. A channel within the observing budget of
+`L(x_ref; u) = max over x_ref <= s <= x_cap of (s - x_ref) P_keep(s; u)`. A channel within the observing budget of
 `B = 5` years keeps `kappa >= 1 / B`. The mean square of the kept shelf is bounded the same way, with
-`L_2(x_ref; u) = max over x_ref <= s <= 1 of (s^2 - x_ref^2) P_keep(s; u)`. The mean is over the population of
-frames, of any distribution of shelves up to 1. The word is the loosest one this guarantee allows on the shelf
+`L_2(x_ref; u) = max over x_ref <= s <= x_cap of (s^2 - x_ref^2) P_keep(s; u)`. The mean is over the population
+of frames, of any distribution of shelves up to `x_cap`. The word is the loosest one this guarantee allows on the shelf
 grid below: the largest integer `u` with both
 
     min over x_ref in (0, x_s] of [x_ref + B L(x_ref; u)] <= x_s            (steady shelf, mean)
@@ -86,11 +86,12 @@ Each bound runs on a grid in steps of `0.01 w sigma` at its shelf, from `80 w si
 above it, and every fifth point up to the shelf is a candidate `x_ref`. `L` rises with `u`, so `u` is found by
 bisection on the integers, between 20 widened sigmas below and 5 above the mean of a pilot at `x`.
 
-The shelves run up to 1, a shelf as strong as the receiver noise (`SHELF_CAP`). `P_keep` falls with the shelf
-towards `Phi(-sqrt(4 R N_in / pi) / w) = Phi(-502)`, which is not zero, so `(s - x_ref) P_keep` has no maximum
-over all shelves and the bound needs the cap. The model is for shelves far below the noise and is not claimed
-above it. Between the end of the grid and the cap, `P_keep` is at most its value at the end of the grid, which
-adds less than `1e-100` of the allowed moment on every stored word.
+The shelves run up to `x_cap = 1e4`, 40 dB above the receiver noise (`SHELF_CAP`), far above the shelf of any
+recorded frame. `P_keep` falls with the shelf towards `Phi(-sqrt(4 R N_in / pi) / w) = Phi(-502)`, which is not
+zero, so `(s - x_ref) P_keep` has no maximum over all shelves and the bound needs a cap. Between the end of the
+grid and the cap the certificate uses only that `P_keep` falls with the shelf: it is at most its value at the
+end of the grid, which adds less than `1e-100` of the allowed moment on every stored word. The cap is not a
+delicate choice: any value up to `1e5` gives the same.
 
 The grid proposes the word and `certify_word` decides it: it refines the reference shelf, finds each maximum
 over the continuum of shelves up to the cap and counts a frame below the threshold shelf as kept. It is the

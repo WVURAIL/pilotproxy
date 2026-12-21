@@ -5,7 +5,7 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
-- `fixed_word.certify_word` states the shelves it covers: up to `SHELF_CAP = 1`, a shelf as strong as the receiver
+- `fixed_word.certify_word` states the shelves it covers: up to `SHELF_CAP = 1e4`, 40 dB above the receiver
   noise. `P_keep` falls with the shelf to `Phi(-502)`, which is not zero, so no bound of this form holds over every
   shelf. Between the end of the grid and the cap the certificate adds the leakage with `P_keep` held at the end
   of the grid, below `1e-100` of the allowed moment on every stored word. The words and both table digests are

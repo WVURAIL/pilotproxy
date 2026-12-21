@@ -95,7 +95,7 @@ measured sky calibration. RFIsher schema-v3 response_dv is per mK^2.
 The fixed word (`fixed_word.py`) is the largest word at which the mean shelf of the kept frames stays
 within the steady shelf sqrt(limit/(f_c*power_scale)) and their mean-square shelf within the square of the
 shelf of the noise or remainder test, on a channel that keeps at least 1/B of its frames (B = 5 years) and
-for shelves up to the receiver noise. No detection probability is chosen: a pilot at the tolerated shelf is
+for shelves up to 40 dB above the receiver noise. No detection probability is chosen: a pilot at the tolerated shelf is
 flagged with probability 0.800 to 0.864, as an outcome. The per-channel limit comes from a finite-model
 check; it has no default and must not be copied from an unchecked linear one-sigma tolerance. The word
 bounds two moments of the kept frames, not the pilot of each kept frame, and it assumes the pilot traces

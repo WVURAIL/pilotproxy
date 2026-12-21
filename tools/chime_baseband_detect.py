@@ -2,7 +2,7 @@
 """Run the DTV detector offline on CHIME baseband captures and decide each block at the bundle's fixed words.
 
     chime_baseband_detect.py --captures <baseband_raw_<event> or astro_<event>> \
-        --bundle-dir <kotekan>/config/chime/dtv_bundles/chime-fixed-word-e54db645 --output report.json
+        --bundle-dir <kotekan>/config/chime/dtv_bundles/chime-fixed-word-03c20ced --output report.json
 
 A capture is one file per event and frequency: the raw file of BasebandWriter (baseband_<event>_<freq_id>.data,
 slots of 512 samples x 2048 inputs) or its baseband_archiver archive (baseband_<event>_<freq_id>.h5). Each whole

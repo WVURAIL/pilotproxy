@@ -12,8 +12,9 @@ All notable changes to PilotProxy are recorded here. The project follows
   the six channels within budget this factor is 0.4 to 3.1% below that of the channelizer model alone. Their words
   fall by 41 to 419 counts (14: 83349, 16: 82627, 21: 77162, 23: 76026, 25: 75483, 29: 75723) and the control's
   word of record to 76862. The same six stay within the 5-year budget. Both word tables and their digests
-  change. The null level keeps the model's noise-gain ratio. Kotekan's bundle `chime-fixed-word-e54db645` holds
-  the words of b94ecb0 until a bundle at these words replaces it.
+  change. The null level keeps the model's noise-gain ratio. Kotekan's bundle of these words is
+  `chime-fixed-word-03c20ced` (kotekan#1995 and kotekan#2012). Its weights and contract are those of
+  `chime-fixed-word-e54db645`, which held the words of b94ecb0.
 
 - `fixed_word.certify_word` states the shelves it covers: up to `SHELF_CAP = 1e4`, 40 dB above the receiver
   noise. `P_keep` falls with the shelf to `Phi(-502)`, which is not zero, so no bound of this form holds over every

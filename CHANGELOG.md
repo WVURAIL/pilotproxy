@@ -5,6 +5,29 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- `fixed_word.certify_word` states the shelves it covers: up to `SHELF_CAP = 1`, a shelf as strong as the receiver
+  noise. `P_keep` falls with the shelf to `Phi(-502)`, which is not zero, so no bound of this form holds over every
+  shelf. Between the end of the grid and the cap the certificate adds the leakage with `P_keep` held at the end
+  of the grid, below `1e-100` of the allowed moment on every stored word. The words and both table digests are
+  unchanged. `docs/FIXED_WORD.md` also records that the certificate admits 1 word above the stored one on channels
+  21 and 35 and 3 on channel 32, and that the digest of a table regenerated under Python 3.14 differs through
+  `noise_flag_rate` alone.
+
+- `coupling`: a group enters the temporal factor only when it is live in at least two samples (`MIN_SAMPLES`),
+  since one sample has `s_b = 1` whatever its phase, and `temporal_factor` and `phase_test` raise when no group
+  has data. `pair_coherence` gives NaN, not zero, for two samples with no group live in both, and `lag_coherence`
+  leaves those pairs out. `effective_phases_range` takes both lag classes from the same bootstrap draw and reports
+  the draws it used; `long_max` ends the long lag class. `PhaseTest.s_sqrt_n` is `s_c` over the cutoff in use. The
+  dissertation's phase tests and `N_eff` are reproduced as before.
+
+- The relay receiver counts the packets refused before its first frame (`unstarted`); the reason stays `ahead`.
+  The loopback tests allow these refusals and no other.
+
+- Docs: the control word of record is 77024 and channel 16 is in the bind examples; `OPERATOR_HANDOFF.md` gives
+  the six channels within budget; `TERMINOLOGY.md` and `PAPER_CODE_MAP.md` describe the fixed word as a bound on
+  the mean and mean square of the kept shelf; `CHIME_DERIVED.md` lists the fixed-word inputs that carry
+  CHIME-derived values.
+
 - The package is renamed `pilotproxy` throughout: the distribution (`pip install pilotproxy`), the import
   (`import pilotproxy`, from `src/pilotproxy`), and the command (`pilotproxy`). PilotProxy is the name in prose.
   The version is unchanged. The kernel cache moves to `~/.cache/pilotproxy`; a library staged at

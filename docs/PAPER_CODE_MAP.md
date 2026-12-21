@@ -11,5 +11,5 @@
 
 The response table comes from RFIsher's flat unit-additive-power model, schema
 v3. Its power scale turns a shelf into covariance units, and the fixed word bounds the
-pilot of each kept frame at the tolerated shelf. The score itself is not a power estimate. Detector validation, power-estimator
+mean and the mean square of the shelf over the kept frames at the tolerated shelves. The score itself is not a power estimate. Detector validation, power-estimator
 validation, and runtime mask correctness remain distinct checks.

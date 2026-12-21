@@ -79,15 +79,15 @@ pilotproxy export-runtime-weight-bundle \
   --receiver-profile configs/receiver_profiles/chime_dtv_fengine.json \
   --detector-core-profile configs/detector_core/pilotproxy_cuda_local_reference_power_ratio.json \
   --weight-coordinate-system post_nyquist_zone_normalization \
-  --physical-channel 14 --physical-channel 21 --physical-channel 23 --physical-channel 25 \
-  --physical-channel 29 --physical-channel 37 --output-dir exported
+  --physical-channel 14 --physical-channel 16 --physical-channel 21 --physical-channel 23 \
+  --physical-channel 25 --physical-channel 29 --physical-channel 37 --output-dir exported
 ```
 
 Then bind the words:
 
 ```bash
 pilotproxy bind-fixed-words --bundle-dir exported --words words.json \
-  --reviewer "<name>" --epoch "<label>" --control-word-q16 76891 --output-dir bound
+  --reviewer "<name>" --epoch "<label>" --control-word-q16 77024 --output-dir bound
 ```
 
 Each bound channel gets its fixed word as `cfar_multiplier_q16`, the status `calibrated`, a `fixed_word` provenance record and `null_quantile: null`. The bundle is detect-only: Kotekan's `DtvRfiMask` refuses to mask with it. After the detect-only run, bind again with `--qualify <report of that run>`; that writes the `mask_qualification` record, with the SHA-256 of the report and the reviewer, that `DtvRfiMask` requires. The control gets the given word with the status `control`. It is recorded and masks only with Kotekan's `mask_control`.

@@ -1,9 +1,11 @@
 """The fixed operating word: tolerance, coupling and detector geometry, with no captures."""
 import importlib.util
+import copy
 import json
 import math
 from statistics import NormalDist
 import shutil
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -16,6 +18,8 @@ from pilotproxy.fixed_word import (
     BUDGET_YEARS,
     INPUT_FILES,
     Q16,
+    REFERENCE_BINS,
+    SHELF_CAP,
     T_CALL,
     WIDTH_FACTOR,
     WORST_SCALLOP,
@@ -264,7 +268,18 @@ def test_regression_pins_of_the_project_words(worst_case, words):
 def test_committed_tables_are_the_words_of_the_committed_inputs(name, worst_case):
     committed = json.loads((PROJECT_INPUTS / name).read_text())
     again = json.loads(json.dumps(words_from_inputs(PROJECT_INPUTS, inputs=INPUTS, worst_case=worst_case)))
-    assert committed == again
+    if sys.version_info[:2] == (3, 12):
+        assert committed == again  # bit for bit on the Python the full suite runs on
+    else:
+        # noise_flag_rate is 1 - Phi(z)^128, a difference that carries the rounding of the C library's error
+        # function 128 times over. Another Python moves it by about 1e-14 (three values under 3.14), and the
+        # digest with it. Every other field, the words included, is the same
+        a, b = copy.deepcopy(committed), copy.deepcopy(again)
+        for table in (a, b):
+            table.pop("table_sha256")
+        for c in a["channels"]:
+            assert abs(a["channels"][c].pop("noise_flag_rate") - b["channels"][c].pop("noise_flag_rate")) < 1e-12, c
+        assert a == b
     assert committed["table_sha256"] == table_digest(committed)
     for file in INPUT_FILES:
         assert committed["input_sha256"][file] == __import__("hashlib").sha256(
@@ -667,10 +682,11 @@ def _row_geometry(table, row):
 
 
 @pytest.mark.parametrize("name", ["words.json", "words_worst_case.json"])
-def test_every_stored_word_is_certified_over_every_shelf_and_its_successor_fails_the_grid_bound(name):
+def test_every_stored_word_is_certified_up_to_the_shelf_cap_and_its_successor_fails_the_grid_bound(name):
     # PP-22: the sampled bound can understate the continuous one; the certificate refines each stationary point,
-    # counts a frame below the threshold shelf as kept, and must still hold at every stored word. The grid picks
-    # the word, so its successor fails the grid bound (the refined certificate may accept it)
+    # counts a frame below the threshold shelf as kept, covers the shelves from its grid to the cap, and must still
+    # hold at every stored word. The grid picks the word, so its successor fails the grid bound (the refined
+    # certificate may accept it)
     table = json.loads((PROJECT_INPUTS / name).read_text())
     for c, row in table["channels"].items():
         given = _row_geometry(table, row)
@@ -713,6 +729,93 @@ def test_certificate_holds_over_a_dense_shelf_grid():
     keep = keep_probability(shelves, eta_over_null=row["word_q16"] / (row["null_level"] * 65536), **geometry)
     dense = ref + row["budget_years"] * float(np.max((shelves - ref) * keep))
     assert dense <= cert["bound"] <= tolerated
+
+
+def _clauses(table):
+    return [(c, row, x, n) for c, row in table["channels"].items()
+            for x, n in ((row["steady_tolerated_shelf"], 1), (row["second_tolerated_shelf"], 2)) if x is not None]
+
+
+def _argument(shelves, row, table):
+    """The argument of Phi in P_keep at each shelf."""
+    excess, sigma = fixed_word_module._shelf_sigma(
+        shelves, pilot_passband=row["pilot_passband"], noise_gain_ratio=row["noise_gain_ratio"],
+        shelf_scale=table["shelf_scale"], inputs=table["inputs"], windows=128, scallop=WORST_SCALLOP,
+        width_factor=row["width_factor"])
+    return (row["word_q16"] / (row["null_level"] * Q16) - 1 - excess) / sigma
+
+
+def test_keep_bound_falls_with_the_shelf_to_a_floor_above_zero():
+    # the argument of Phi falls with the shelf everywhere and tends to -sqrt(4 R N_in / pi) / w, so P_keep never
+    # reaches zero and (s^n - x_ref^n) P_keep has no maximum over all shelves
+    table = json.loads((PROJECT_INPUTS / "words.json").read_text())
+    floor = -math.sqrt(4 * REFERENCE_BINS * table["inputs"] / math.pi) / WIDTH_FACTOR
+    assert floor == pytest.approx(-502.374, abs=1e-3)
+    for c, row in table["channels"].items():
+        z = _argument(np.geomspace(1e-9, 1e3, 2001), row, table)     # to a thousand times the cap
+        assert np.all(np.diff(z) < 0), c
+        assert floor < _argument(1e12, row, table) < floor + 1e-3, c
+        assert floor < _argument(SHELF_CAP, row, table) < floor + 10, c
+
+
+@pytest.mark.parametrize("name", ["words.json", "words_worst_case.json"])
+def test_certificate_covers_the_shelves_between_its_grid_and_the_cap(name):
+    # between the end of the grid and the cap, P_keep is at most its value at the end of the grid, so the leakage
+    # there is at most cap^n times it: below 1e-100 of the allowed moment on every stored word
+    from scipy.special import log_ndtr
+    table = json.loads((PROJECT_INPUTS / name).read_text())
+    for c, row, x, n in _clauses(table):
+        given = _row_geometry(table, row)
+        slope = 128 * WORST_SCALLOP * row["pilot_passband"] / table["shelf_scale"] / row["noise_gain_ratio"]
+        one = WIDTH_FACTOR * fixed_word_module.ratio_sigma(slope * x, inputs=table["inputs"]) / slope
+        end = x + fixed_word_module.REACH_SIGMA * one - fixed_word_module.GRID_SIGMA * one   # at or below the last grid shelf
+        log10_tail = float(log_ndtr(_argument(end, row, table))) / math.log(10) + n * math.log10(SHELF_CAP / x)
+        assert log10_tail < -100, (c, n)
+        # and a dense set of shelves from the reference to the cap stays within the certified bound
+        cert = certify_word(row["word_q16"], x, power=n, successor=False, **given)
+        ref = cert["reference_shelf"]
+        shelves = np.geomspace(ref, SHELF_CAP, 200_001)
+        geometry = {k: given[k] for k in ("pilot_passband", "noise_gain_ratio", "shelf_scale", "inputs")}
+        keep = keep_probability(shelves, eta_over_null=row["word_q16"] / (row["null_level"] * Q16), **geometry)
+        threshold = (row["word_q16"] / (row["null_level"] * Q16) - 1) / slope
+        keep = np.where(shelves < threshold, 1.0, keep)
+        dense = ref**n + row["budget_years"] * float(np.max((shelves**n - ref**n) * keep))
+        assert dense <= cert["bound"] <= x**n, (c, n)
+
+
+def test_no_bound_holds_without_a_shelf_cap():
+    # with the cap raised far above the receiver noise the tail term exceeds the allowed moment: the certificate
+    # is a statement about shelves up to the cap, not about every shelf
+    table = json.loads((PROJECT_INPUTS / "words.json").read_text())
+    row = table["channels"]["14"]
+    given = _row_geometry(table, row)
+    x = row["steady_tolerated_shelf"]
+    at_cap = certify_word(row["word_q16"], x, successor=False, **given)
+    assert at_cap == certify_word(row["word_q16"], x, successor=False, shelf_cap=SHELF_CAP, **given)
+    assert at_cap["bound"] <= x < certify_word(row["word_q16"], x, successor=False, shelf_cap=1e150, **given)["bound"]
+    with pytest.raises(ValueError, match="shelf_cap"):
+        certify_word(row["word_q16"], x, successor=False, shelf_cap=x, **given)
+
+
+def test_certificate_admits_a_few_words_above_the_grid_s_word_on_three_channels():
+    # the grid proposes the word and the certificate, which refines the reference shelf, is the tighter of the
+    # two. docs/FIXED_WORD.md states these counts
+    table = json.loads((PROJECT_INPUTS / "words.json").read_text())
+    above = {}
+    for c, row in table["channels"].items():
+        given = _row_geometry(table, row)
+        shelves = [(x, n) for x, n in ((row["steady_tolerated_shelf"], 1), (row["second_tolerated_shelf"], 2))
+                   if x is not None]
+
+        def certified(u):
+            return all(certify_word(u, x, power=n, successor=False, **given)["bound"] <= x**n for x, n in shelves)
+
+        k = 0
+        while certified(row["word_q16"] + k + 1):
+            k += 1
+        if k:
+            above[int(c)] = k
+    assert above == {21: 1, 32: 3, 35: 1}
 
 
 def test_fixed_words_refuses_a_word_the_certificate_rejects(monkeypatch):

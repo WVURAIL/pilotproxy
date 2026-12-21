@@ -70,12 +70,19 @@ def test_a_failed_worker_fails_the_run():
 transports = [pytest.param(True, marks=pytest.mark.skipif(not MULTICAST, reason="no loopback multicast")), False]
 
 
+def only_start_up_refusals(receiver):
+    """A pilot's first packet can reach a pipeline whose clock thread has not yet written its first frame, when
+    the host is busy. It is refused, and its decision comes again in the next packet, which the tests assert frame
+    by frame. No other refusal is allowed."""
+    return receiver.refused == ({"ahead": receiver.unstarted} if receiver.unstarted else {})
+
+
 @pytest.mark.parametrize("multicast", transports, ids=["multicast", "unicast"])
 def test_every_pipeline_releases_every_frame_with_its_pilot_s_decision(multicast):
     pipes, released = run(80, multicast)
     holds = []
     for i, p in enumerate(pipes):
-        assert p.receiver.local == [18, 24, 29] and p.receiver.refused == {}
+        assert p.receiver.local == [18, 24, 29] and only_start_up_refusals(p.receiver)
         for f, st, hold in released[i]:
             assert st == {c: expected(c, f) for c in (18, 24, 29)}
             holds.append(hold)
@@ -226,7 +233,7 @@ def test_masked_control_reaches_its_sisters(multicast):
     nd.run(pipes, 40, START)
     want = {msg.KEEP: msg.KEPT, msg.FLAG: msg.DTV | msg.REJECT_BIT, msg.NO_DECISION: msg.UNDECIDED | msg.REJECT_BIT}
     for i, p in enumerate(pipes):
-        assert p.receiver.local == [18, 24, 29, 37] and p.receiver.refused == {}
+        assert p.receiver.local == [18, 24, 29, 37] and only_start_up_refusals(p.receiver)
         assert len(released[i]) >= 38
         assert all(st[37] == want[msg.decide(detector(29)(f), word)] for f, st in released[i])
 

@@ -68,10 +68,11 @@ reference noise gain.
 
 For any reference shelf `x_ref`, the mean shelf of the kept frames is at most `x_ref + (F_a / kappa) L`,
 with `F_a <= 1` the share of frames at or above `x_ref`, `kappa` the kept fraction and the leakage bound
-`L(x_ref; u) = max_{s >= x_ref} (s - x_ref) P_keep(s; u)`. A channel within the observing budget of `B = 5`
-years keeps `kappa >= 1 / B`. The mean square of the kept shelf is bounded the same way, with
-`L_2(x_ref; u) = max_{s >= x_ref} (s^2 - x_ref^2) P_keep(s; u)`. The word is the loosest one this guarantee
-allows: the largest integer `u` with both
+`L(x_ref; u) = max over x_ref <= s <= 1 of (s - x_ref) P_keep(s; u)`. A channel within the observing budget of
+`B = 5` years keeps `kappa >= 1 / B`. The mean square of the kept shelf is bounded the same way, with
+`L_2(x_ref; u) = max over x_ref <= s <= 1 of (s^2 - x_ref^2) P_keep(s; u)`. The mean is over the population of
+frames, of any distribution of shelves up to 1. The word is the loosest one this guarantee allows on the shelf
+grid below: the largest integer `u` with both
 
     min over x_ref in (0, x_s] of [x_ref + B L(x_ref; u)] <= x_s            (steady shelf, mean)
     min over x_ref in (0, x_2] of [x_ref^2 + B L_2(x_ref; u)] <= x_2^2      (second-test shelf, mean square)
@@ -84,6 +85,18 @@ of lowest observing cost.
 Each bound runs on a grid in steps of `0.01 w sigma` at its shelf, from `80 w sigma` below it to `40 w sigma`
 above it, and every fifth point up to the shelf is a candidate `x_ref`. `L` rises with `u`, so `u` is found by
 bisection on the integers, between 20 widened sigmas below and 5 above the mean of a pilot at `x`.
+
+The shelves run up to 1, a shelf as strong as the receiver noise (`SHELF_CAP`). `P_keep` falls with the shelf
+towards `Phi(-sqrt(4 R N_in / pi) / w) = Phi(-502)`, which is not zero, so `(s - x_ref) P_keep` has no maximum
+over all shelves and the bound needs the cap. The model is for shelves far below the noise and is not claimed
+above it. Between the end of the grid and the cap, `P_keep` is at most its value at the end of the grid, which
+adds less than `1e-100` of the allowed moment on every stored word.
+
+The grid proposes the word and `certify_word` decides it: it refines the reference shelf, finds each maximum
+over the continuum of shelves up to the cap and counts a frame below the threshold shelf as kept. It is the
+tighter of the two, so it also admits 1 word above the stored one on channels 21 and 35 and 3 on channel 32.
+The stored word stays the largest the grid admits, one rule for every channel; the difference is at most 5
+parts in 100 000 of the word.
 
 No detection or false-alarm probability is chosen; a false alarm only costs exposure. The detection
 probability at `x`, `1 - P_keep(x; u)`, is recorded as an outcome. It is 0.800 to 0.864 here, never below
@@ -148,10 +161,10 @@ with `--qualify` and the report of that run:
     pilotproxy export-runtime-weight-bundle --receiver-profile configs/receiver_profiles/chime_dtv_fengine.json \
         --detector-core-profile configs/detector_core/pilotproxy_cuda_local_reference_power_ratio.json \
         --weight-coordinate-system post_nyquist_zone_normalization \
-        --physical-channel 14 --physical-channel 21 --physical-channel 23 --physical-channel 25 \
-        --physical-channel 29 --physical-channel 37 --output-dir exported
+        --physical-channel 14 --physical-channel 16 --physical-channel 21 --physical-channel 23 \
+        --physical-channel 25 --physical-channel 29 --physical-channel 37 --output-dir exported
     pilotproxy bind-fixed-words --bundle-dir exported --words projects/chime_atsc/fixed_word/words.json \
-        --reviewer "<name>" --epoch "<label of the inputs>" --control-word-q16 76891 --output-dir detect_only
+        --reviewer "<name>" --epoch "<label of the inputs>" --control-word-q16 77024 --output-dir detect_only
     pilotproxy bind-fixed-words ... --qualify <report of the detect-only run> --output-dir masked
 
 Each bound channel gets its word as `cfar_multiplier_q16` and a `fixed_word` record with the SHA-256 of the
@@ -184,8 +197,15 @@ Bind refuses:
 A refusal, of `bind-fixed-words` or of `fixed-words`, prints one `FAIL: <reason>` line and exits with status 1,
 as `pathfinder-words` and `bind-pathfinder-words` do.
 
-The control's word is given. No rule sets it now that nothing is calibrated: it is recorded, and has effect
-only with Kotekan's `mask_control`. List every DTV channel that is not bound in `dtv_permanent_mask_freq_ids`;
+The committed tables are the tables of record. `table_sha256` covers every field, and one of them,
+`noise_flag_rate`, is `1 - Phi(z)^128`, a difference that carries the rounding of the C library's error function.
+Python 3.12 regenerates both tables bit for bit (a test checks it). Under Python 3.14 three values of
+`noise_flag_rate` move by `1.4e-14`, which changes the digest of a regenerated `words.json` and no word. A table
+regenerated in another environment does not replace the committed one.
+
+The control's word is given on the command line, because the table holds the 23 television channels only. Its
+word of record is 77024, which the same rule gives channel 37 (Archive result below). It is recorded, and has
+effect only with Kotekan's `mask_control`. List every DTV channel that is not bound in `dtv_permanent_mask_freq_ids`;
 neither pilotproxy nor Kotekan checks that list, and an unlisted, unbound channel is not masked.
 
 `--worst-case` writes the words of every channel as if it failed the phase call: `f_c = 1`, with its second
@@ -242,7 +262,9 @@ here as `budget.json`). At the words above, 6 channels pass within the
 are 18 (12.82 years) and 34 (197.32 years). The 14 channels that fail the phase call keep no frame at their
 words. The largest factor by which `f_c` can grow with a channel still within budget is 2.33 on 14, 6.41 on
 16, 3.78 on 21, 3.25 on 23, 2.90 on 25 and 3.55 on 29. On night frames alone, with paired frames and on the
-last 12 months the same six stay within budget; channel 14 does so on the last 12 months at 4.89 years. A rising
+last 12 months, each taken alone, the same six stay within budget; channel 14 does so on the last 12 months at
+4.89 years, close to the limit. These three results are the dissertation's, each for one condition, and none
+is a result for their combinations. A rising
 DTV level lowers `kappa`, so drift costs exposure, not bias. The same rule gives the control, channel 37, the
 word 77024 (`eta` 1.175). Kotekan's CHIME bundle `chime-fixed-word-e54db645` (kotekan#1995) binds the six
 channels and the control at these words, detect-only.

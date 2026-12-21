@@ -37,8 +37,8 @@ the one whose pilot its freq_id holds is refused.
 For the control, also its flagged fraction (one minus kept) of the tested frames at each bound channel's word,
 beside that word's model noise flag rate (noise_flag_rate in words.json).
 
-The pilot of channel c is read from the coarse frequency that holds it (14: 844, 21: 736, 23: 706, 25: 675,
-29: 614, 37: 491). Writes report.json, nights.csv, pairs.csv and control.csv, and exits 1 when a channel has no tested
+The pilot of channel c is read from the coarse frequency that holds it (14: 844, 16: 813, 21: 736, 23: 706,
+25: 675, 29: 614, 37: 491). Writes report.json, nights.csv, pairs.csv and control.csv, and exits 1 when a channel has no tested
 frame. report.json names the word table by its table_sha256, the epoch given with --epoch and each channel's
 freq_id: bind-fixed-words --qualify takes it only for that table, that epoch and the bundle's receiver channels. The words of words.json and archive.json must agree. Needs numpy and pilotproxy.
 """

@@ -43,6 +43,21 @@ They stay in both cuts. Review them before any public release:
   Tests that need the withheld files skip in the code-only cut, but their source
   still holds these values.
 
+## Fixed-word inputs
+
+`projects/chime_atsc/fixed_word/` holds the inputs and the tables of the fixed words. These files carry
+CHIME-derived aggregates, one value per channel:
+
+| Path | What it holds |
+|---|---|
+| `coupling.json` | The phase test of each channel on baseband captures: the temporal factor, its floor and the number of captures |
+| `budget.json` | The archive result of each word: the kept fraction and the observing cost |
+| `words.json` | The word table, which carries the coupling that follows from the phase test and the cost of `budget.json` |
+
+They stay in both cuts, because the fixed words cannot be recomputed without them. The code-only cut therefore
+still holds CHIME-derived values. Review these files before any public release. The fixtures and bundles
+under `tests/data` that carry the words are in the same position.
+
 ## Not CHIME data
 
 These evidence folders hold no CHIME-derived values and stay in the code-only cut. Every

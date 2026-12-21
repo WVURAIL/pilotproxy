@@ -66,16 +66,19 @@ reference-median term of the variance scales with the square of the mean:
 `sigma^2(r) = [1 + 2 r + pi (1 + r)^2 / (4 * 128)] / 2048`. A word `u` keeps such a frame with probability
 `P_keep(s; u) = Phi((u / (null_level 2^16) - 1 - r(s)) / (w sigma(r(s))))`, with `w = 1.15` the noise
 widening. It is an upper bound for shelves at or above the threshold shelf, where the argument of `Phi` is
-negative and a wider real width can only lower the keep rate. Below the threshold shelf it is not, but the
-bound uses `P_keep` only above each reference shelf, and every reference shelf of the passing channels lies
-above the threshold shelf. A test checks that no word is looser at any width from 1 to 1.15. The null level is `mu_0` of the deployed weights times the model ratio of the target to the
+zero or negative: a wider width raises the keep rate there, so the widened `P_keep` bounds the keep rate of
+every real width up to `w`. Below the threshold shelf the widened `P_keep` can understate the keep rate, and
+some reference shelves of the mean-square bound lie there, so the certificate counts every frame below the
+threshold shelf as kept. A test checks that no word is looser at any width from 1 to 1.15. The null level is `mu_0` of the deployed weights times the model ratio of the target to the
 reference noise gain.
 
 For any reference shelf `x_ref`, the mean shelf of the kept frames is at most `x_ref + (F_a / kappa) L`,
 with `F_a <= 1` the share of frames at or above `x_ref`, `kappa` the kept fraction and the leakage bound
-`L(x_ref; u) = max over x_ref <= s <= x_cap of (s - x_ref) P_keep(s; u)`. A channel within the observing budget of
+`L(x_ref; u) = sup over x_ref <= s <= x_cap of (s - x_ref) P_keep(s; u)`. It is a supremum because the
+certificate counts `P_keep` as one below the threshold shelf: the count steps down there, and the least upper
+bound can be the limit from below the step. A channel within the observing budget of
 `B = 5` years keeps `kappa >= 1 / B`. The mean square of the kept shelf is bounded the same way, with
-`L_2(x_ref; u) = max over x_ref <= s <= x_cap of (s^2 - x_ref^2) P_keep(s; u)`. The mean is over the population
+`L_2(x_ref; u) = sup over x_ref <= s <= x_cap of (s^2 - x_ref^2) P_keep(s; u)`. The mean is over the population
 of frames, of any distribution of shelves up to `x_cap`. The word is the loosest one this guarantee allows on the shelf
 grid below: the largest integer `u` with both
 
@@ -84,8 +87,9 @@ grid below: the largest integer `u` with both
 
 Every channel within budget then keeps a mean shelf within `x_s` and a mean square within `x_2^2`, and every
 test holds, with no archive data (dissertation proposal Section 5.2, `scripts/analytic_words.py`). `set_by`
-names the bound that stops the next word. Raising a word keeps more frames, so this is also the safe word
-of lowest observing cost.
+names the bound that stops the next word. Raising a word keeps more frames, so the stored word keeps the most
+frames of the words the grid admits. The observing cost also depends on the growth `g`, which takes the
+mean-square bound where that exceeds `x_tol^2` and can rise with the word.
 
 Each bound runs on a grid in steps of `0.01 w sigma` at its shelf, from `80 w sigma` below it to `40 w sigma`
 above it, and every fifth point up to the shelf is a candidate `x_ref`. `L` rises with `u`, so `u` is found by

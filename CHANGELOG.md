@@ -5,6 +5,15 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- Docs: `docs/FIXED_WORD.md` and the docstring of `fixed_word` say that a wider width raises the keep rate of a
+  shelf above the threshold shelf, so the widened `P_keep` bounds every real width up to `w` (the document had
+  the direction reversed), that frames below the threshold shelf are counted as kept, that the leakage terms
+  are suprema, and that the stored word keeps the most frames of the words the grid admits while the cost also
+  depends on the growth. No word changes.
+
+- Relay rehearsal: the summary of a pipeline and of a run gives the packets refused before the receiver's first
+  frame (`unstarted`) beside the other refusals, and the printed line names them.
+
 - Docs: `PROVENANCE.md` says what the provenance block of the packaged channel table names (RFIsher before its
   1.0.0 release and a RadioFisher fork that no longer exists) and that RFIsher 1.0.1 writes the same values. The
   table is unchanged.

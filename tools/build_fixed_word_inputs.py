@@ -21,7 +21,10 @@ profile and weights. All by channel:
   power_limits.json   power limit a_lim (model_thresholds.json): the searched limit or, if lower, the shared
                       tolerance of the channel's bins (shared_tolerance.json); checked against
                       analytic/inputs/power_limits.json
-  pilot_passband.json r_c of the channelizer model (pilot_passband.json "model")
+  pilot_passband.json r_c as the detector reads the pilot (pilot_passband.json "detector"): the tone gain of the
+                      channelizer model times the response of the stored four-bit target weight at the pilot
+                      line, less the pilot's leak into the reference, over the noise gain of the recorded control
+                      spectrum
   null_level.json     mu_0 = 2 |w_t|^2 / (|w_lo|^2 + |w_up|^2) of the deployed weights, times the gain ratio of
                       noise_gain_ratio.json
   noise_gain_ratio.json  h_c (1 + eps_min): the model ratio h_c of the target to the reference noise gain
@@ -179,7 +182,10 @@ def build(records: Path, template: dict, channels: tuple[int, ...] = DTV_CHANNEL
     null, rc, limits, gains = {}, {}, {}, {}
     for c in built:
         model = passband[c]["model"]
-        rc[str(c)] = model["r_c"]
+        if "detector" not in passband[c]:
+            raise ValueError(f"channel {c}: pilot_passband.json has no detector r_c (a record older than "
+                             f"pilot-passband-v2)")
+        rc[str(c)] = passband[c]["detector"]["r_c"]
         # the lowest bin null of the band: h_c (1 + eps_min)
         gains[str(c)] = model["noise_gain_target"] / model["noise_gain_reference"] * (1 + bin_null[c]["delta_min"])
         null[str(c)] = mu0[c] * gains[str(c)]
@@ -202,7 +208,10 @@ def build(records: Path, template: dict, channels: tuple[int, ...] = DTV_CHANNEL
         "power_limits.json": dict(schema=schemas["power_limits.json"], note="power limit a_lim in mK^2, the searched limit "
                                   "or the shared tolerance if lower (model_thresholds.json)", provenance=provenance, channels=limits),
         "pilot_passband.json": dict(schema=schemas["pilot_passband.json"],
-                                    note="r_c of the channelizer model (pilot_passband.json model.r_c)",
+                                    note="r_c as the detector reads the pilot (pilot_passband.json detector.r_c): "
+                                         "the tone gain of the channelizer model times the response of the stored "
+                                         "four-bit target weight at the pilot line, less the pilot's leak into the "
+                                         "reference, over the noise gain of the recorded control spectrum",
                                     provenance=provenance, channels=rc),
         "null_level.json": dict(schema=schemas["null_level.json"],
                                 note="mu_0 of the deployed weights times the gain ratio of noise_gain_ratio.json, "

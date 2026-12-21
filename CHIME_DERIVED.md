@@ -34,8 +34,8 @@ They stay in both cuts. Review them before any public release:
   check of the fixed words.
 - `docs/PilotProxy_DD001_Design_Document.tex` and its PDF: the coarse operating points and
   receiver operating characteristic measured on the archive.
-- `docs/FIXED_WORD.md`: the words, which use the measured coupling, and the outcome of the
-  archive check of the fixed words.
+- `docs/FIXED_WORD.md`: the words, which use the measured coupling and passband factor, and the
+  outcome of the archive check of the fixed words.
 - `CHANGELOG.md`: archive results quoted in release notes (for example the control's
   99th percentiles 1.716 all-frame and 1.133 at night).
 - Test goldens written inline: verified off dates
@@ -51,8 +51,9 @@ CHIME-derived aggregates, one value per channel:
 | Path | What it holds |
 |---|---|
 | `coupling.json` | The phase test of each channel on baseband captures: the temporal factor, its floor and the number of captures |
+| `pilot_passband.json` | The pilot passband factor of each channel, which uses the frequency of the pilot line in the archive spectra and the noise gain of the recorded channel-37 spectrum |
 | `budget.json` | The archive result of each word: the kept fraction and the observing cost |
-| `words.json` | The word table, which carries the coupling that follows from the phase test and the cost of `budget.json` |
+| `words.json`, `words_worst_case.json` | The word tables, which carry the coupling that follows from the phase test, the passband factor and, in `words.json`, the cost of `budget.json` |
 
 They stay in both cuts, because the fixed words cannot be recomputed without them. The code-only cut therefore
 still holds CHIME-derived values. Review these files before any public release. The fixtures and bundles

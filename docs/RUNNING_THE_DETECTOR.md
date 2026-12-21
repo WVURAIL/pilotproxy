@@ -31,9 +31,9 @@ The words are written again, and a new bundle is bound, when one of their inputs
 | Input | Changes when |
 |---|---|
 | Checked power limit and power scale (RFIsher table and limits) | The forecast changes |
-| Coupling `f_c` and its 84% bound | A transmitter or the array layout changes |
+| Coupling `f_c` (the phase call) | A transmitter setup changes the call, or a policy value changes |
 | Second test inputs | The forecast, the coupling or the temporal rule changes |
-| Pilot passband factor `r_c` and null level | The weights or the F-engine change |
+| Pilot passband factor `r_c` and null level | The weights, the F-engine or the recorded control spectrum change |
 | Shelf scale, summed inputs | The receiver or the input population changes |
 
 A pilot that moves, or a new line in the reference bins, does not change the word. It shows as a change of the channel's masked fraction. Check that fraction before a channel is kept in the mask.
@@ -50,13 +50,13 @@ python tools/build_fixed_word_inputs.py --records <dissertation-proposal>/data/a
 
 | File | Content |
 |---|---|
-| `coupling.json` | Coupling `f_c`, its 84% bound and the class of each channel |
+| `coupling.json` | The phase call of each channel and the coupling `f_c` that follows from it |
 | `second_test.json` | Growth per unit power `G` and the noise fractions of the second test |
 | `power_limits.json` | Checked power limit of each channel |
-| `pilot_passband.json` | Pilot passband factor `r_c` of the channelizer model |
+| `pilot_passband.json` | Pilot passband factor `r_c` as the detector reads the pilot |
 | `null_level.json` | `mu0` of the deployed weights times the model ratio of the target to the reference noise gain |
 
-Every input describes the instrument, the forecast or the coupling. None is measured from the data. The committed inputs are the ones of record, and the step is repeated only when an input changes.
+Every input describes the instrument, the forecast or the coupling. Four are read from recordings (the phase call, the frequency of each pilot line, the noise spectrum of the control channel and the width of the fine ratio), and none is a detector score at a word. The committed inputs are the ones of record, and the step is repeated only when an input changes.
 
 
 ## Step 2: Write the words
@@ -87,7 +87,7 @@ Then bind the words:
 
 ```bash
 pilotproxy bind-fixed-words --bundle-dir exported --words words.json \
-  --reviewer "<name>" --epoch "<label>" --control-word-q16 77024 --output-dir bound
+  --reviewer "<name>" --epoch "<label>" --control-word-q16 76862 --output-dir bound
 ```
 
 Each bound channel gets its fixed word as `cfar_multiplier_q16`, the status `calibrated`, a `fixed_word` provenance record and `null_quantile: null`. The bundle is detect-only: Kotekan's `DtvRfiMask` refuses to mask with it. After the detect-only run, bind again with `--qualify <report of that run>`; that writes the `mask_qualification` record, with the SHA-256 of the report and the reviewer, that `DtvRfiMask` requires. The control gets the given word with the status `control`. It is recorded and masks only with Kotekan's `mask_control`.

@@ -2,8 +2,8 @@
 
 Each DTV channel has one threshold word, set from the residual power the BAO forecast tolerates, a
 coupling rule for the DTV and the detector geometry (`pilotproxy.fixed_word`). No word is calibrated on
-captures, on a run or on the control, and the word does not change when the interference level changes.
-Calibrating words on data is future work.
+detector scores, of captures, of a run or of the control, and the word does not change when the interference
+level changes. Four inputs are read from recordings (Inputs below). Calibrating words on data is future work.
 
 ## Coupling
 
@@ -50,7 +50,12 @@ the same test.
 
 A pilot at the shelf `s` raises the fine ratio of its bin by `delta(s) = 128 * scallop * r_c * s / C_s` over
 `mu_0`, with `scallop` the worst response of a bin to a pilot midway between two bins and `r_c` the pilot
-passband factor of the channelizer model. `r_c` divides by the noise gain at the references, so the ratio has
+passband factor as the detector reads the pilot, `r_c = t_c l_c (1 - lambda_c) / n_c`: `t_c` the tone gain of
+the channelizer model at the measured pilot line, `l_c` the response of the stored four-bit target weight at
+that line, `lambda_c` the most that a pilot in the target band raises the reference per unit rise of the peak
+(at most 7.7e-4), and `n_c` the noise gain at the references of the recorded spectrum of the control channel,
+which includes the four-bit quantization noise that every recorded frame carries (the dissertation's
+`pilot_passband.json`, `detector`). `r_c` divides by the noise gain at the references, so the ratio has
 the mean `mu_0 (h'_c + delta)`, and its excess over the null level `mu_c = mu_0 h'_c` is `r = delta / h'_c`, with
 `h'_c = h_c (1 + eps_min)` (`noise_gain_ratio.json`): `h_c` the model noise gain at the target over that at the
 references, and `1 + eps_min` the lowest null of the 256 fine bins of the band over the band mean. The channelizer
@@ -95,15 +100,16 @@ delicate choice: any value up to `1e5` gives the same.
 
 The grid proposes the word and `certify_word` decides it: it refines the reference shelf, finds each maximum
 over the continuum of shelves up to the cap and counts a frame below the threshold shelf as kept. It is the
-tighter of the two, so it also admits 1 word above the stored one on channels 21 and 35 and 3 on channel 32.
+tighter of the two, so it also admits 1 word above the stored one on channels 21, 22 and 33, 2 on channel 35
+and 3 on channel 32.
 The stored word stays the largest the grid admits, one rule for every channel; the difference is at most 5
 parts in 100 000 of the word.
 
 No detection or false-alarm probability is chosen; a false alarm only costs exposure. The detection
-probability at `x`, `1 - P_keep(x; u)`, is recorded as an outcome. It is 0.800 to 0.864 here, never below
+probability at `x`, `1 - P_keep(x; u)`, is recorded as an outcome. It is 0.800 to 0.805 here, never below
 `1 - 1/B = 0.8`, because the term `s = x` of the bound forces `P_keep(x; u) <= 1 / B`; it is not a choice.
-It lies near 0.8 where the bound at `x` sets the word, and higher where the mean-square bound at `x_2` stops
-the next word first. The bound assumes the worst scallop for every pilot, a
+It lies near 0.8 where the bound at `x` sets the word, as on every channel here, and higher where the
+mean-square bound at `x_2` stops the next word first. The bound assumes the worst scallop for every pilot, a
 Gaussian fine ratio no wider than `w sigma` and a pilot that traces its shelf.
 
 ## Policy values
@@ -120,7 +126,9 @@ margin.
 
 `tools/build_fixed_word_inputs.py` writes them into `projects/chime_atsc/fixed_word/` from hashed records of
 the dissertation proposal, and refuses, naming the reason, any DTV channel it cannot fill. Each file has a
-schema. Only `N`, `s` and the floor are measured, on the captures, and they enter only the phase call; the
+schema. Four inputs are read from recordings: `N`, `s` and the floor, on the captures, which enter only the
+phase call; the frequency of each pilot line and the noise spectrum of the control channel, which enter `r_c`;
+and the width behind the noise widening (Policy values). None is a detector score at a word. The
 archive result in `budget.json` is
 read on the archive frames but does not set any word. The power scale is a further input, the packaged
 channel table, and the word table records its SHA-256 with those of the files.
@@ -130,7 +138,7 @@ channel table, and the word table records its SHA-256 with those of the files.
 | `power_limits.json` | power limit `a_lim`: the searched limit or, if lower, the shared tolerance | the forecast changes |
 | `coupling.json` | the phase call with `N`, `s` and the floor, `N_s`, the level, `f_c`, `f_n` and the remainder `f_s` | a transmitter setup changes the call, or a policy value changes |
 | `second_test.json` | test, the criterion `zeta` and, on a remainder channel, the bias `b` at the limit, the smallest over the quadrature orders, at full precision (`analytic/inputs/second_test.json`), growth per power `G` of the direct solve (`analytic/inputs/second_test_direct.json`), `f_n`, the remainder `f_s` | the forecast, the criterion or the coupling changes |
-| `pilot_passband.json` | `r_c` of the channelizer model | the weights or the F-engine change |
+| `pilot_passband.json` | `r_c` as the detector reads the pilot: channelizer tone gain at the measured pilot line, stored four-bit target weight, reference leak, noise gain of the recorded control spectrum | the weights, the F-engine or the recorded control spectrum change |
 | `null_level.json` | `mu_0` of the weights times `h_c (1 + eps_min)` | the weights or the F-engine change |
 | `noise_gain_ratio.json` | `h_c (1 + eps_min)`: the model noise-gain ratio of the target to the references times the lowest bin null of the band | the weights or the F-engine change |
 | `receiver.json` | receiver profile id, SHA-256 and input count, each channel's `mu_0` | the receiver profile or the weights change |
@@ -165,7 +173,7 @@ with `--qualify` and the report of that run:
         --physical-channel 14 --physical-channel 16 --physical-channel 21 --physical-channel 23 \
         --physical-channel 25 --physical-channel 29 --physical-channel 37 --output-dir exported
     pilotproxy bind-fixed-words --bundle-dir exported --words projects/chime_atsc/fixed_word/words.json \
-        --reviewer "<name>" --epoch "<label of the inputs>" --control-word-q16 77024 --output-dir detect_only
+        --reviewer "<name>" --epoch "<label of the inputs>" --control-word-q16 76862 --output-dir detect_only
     pilotproxy bind-fixed-words ... --qualify <report of the detect-only run> --output-dir masked
 
 Each bound channel gets its word as `cfar_multiplier_q16` and a `fixed_word` record with the SHA-256 of the
@@ -205,7 +213,7 @@ Python 3.12 regenerates both tables bit for bit (a test checks it). Under Python
 regenerated in another environment does not replace the committed one.
 
 The control's word is given on the command line, because the table holds the 23 television channels only. Its
-word of record is 77024, which the same rule gives channel 37 (Archive result below). It is recorded, and has
+word of record is 76862, which the same rule gives channel 37 (Archive result below). It is recorded, and has
 effect only with Kotekan's `mask_control`. List every DTV channel that is not bound in `dtv_permanent_mask_freq_ids`;
 neither pilotproxy nor Kotekan checks that list, and an unlisted, unbound channel is not masked.
 
@@ -229,29 +237,29 @@ From the inputs in this repository. `x_s` and `x_2` are the steady and second-te
 
 | Channel | Call | N (captures) | f_c | Binding test | x_s / limit | x_2 / x_s | Mean bound / x_s | RMS bound / x_2 | Set by | Word (Q16) | eta | Word at f_c = 1 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 14 | pass | 38 | 0.018103 | steady | 7.4 | 8.24 | 0.99999 | 0.12139 | mean | 83422 | 1.2729 | 66783 |
-| 15 | fail | 39 | 1 | steady | 1.0 | 1.84 | 0.99999 | 0.54224 | mean | 65879 | 1.0052 | 65879 |
-| 16 | pass | 35 | 0.018103 | steady | 7.4 | 8.31 | 0.99996 | 0.12028 | mean | 82837 | 1.2640 | 66543 |
-| 17 | fail | 56 | 1 | steady | 1.0 | 1.89 | 0.99986 | 0.52791 | mean | 67012 | 1.0225 | 67012 |
-| 18 | pass | 38 | 0.018103 | steady | 7.4 | 9.02 | 0.99999 | 0.11084 | mean | 77558 | 1.1834 | 66092 |
-| 19 | fail | 84 | 1 | steady | 1.0 | 1.40 | 0.99980 | 0.71365 | mean | 66793 | 1.0192 | 66793 |
-| 20 | fail | 44 | 1 | steady | 1.0 | 1.00 | 0.99978 | 0.99771 | mean | 66188 | 1.0099 | 66188 |
-| 21 | pass | 34 | 0.018103 | steady | 7.4 | 5.77 | 0.99995 | 0.17345 | mean | 77581 | 1.1838 | 65836 |
-| 22 | fail | 38 | 1 | steady | 1.0 | 1.01 | 0.99997 | 0.99466 | mean | 67055 | 1.0232 | 67055 |
-| 23 | pass | 34 | 0.018103 | steady | 7.4 | 9.72 | 0.99996 | 0.10289 | mean | 76140 | 1.1618 | 65378 |
-| 24 | fail | 24 | 1 | steady | 1.0 | 1.53 | 0.99986 | 0.73192 | mean | 65250 | 0.9956 | 65250 |
-| 25 | pass | 34 | 0.018103 | steady | 7.4 | 11.38 | 0.99996 | 0.08790 | mean | 75524 | 1.1524 | 65544 |
-| 26 | fail | 58 | 1 | steady | 1.0 | 1.42 | 0.99957 | 0.72425 | mean | 66265 | 1.0111 | 66265 |
-| 27 | fail | 38 | 1 | steady | 1.0 | 1.61 | 0.99988 | 0.64128 | mean | 65265 | 0.9959 | 65265 |
-| 28 | fail | 80 | 1 | steady | 1.0 | 2.06 | 0.99993 | 0.49600 | mean | 66169 | 1.0097 | 66169 |
-| 29 | pass | 33 | 0.018103 | steady | 7.4 | 8.30 | 0.99997 | 0.12042 | mean | 76029 | 1.1601 | 65532 |
-| 30 | fail | 24 | 1 | steady | 1.0 | 3.26 | 0.99969 | 0.31224 | mean | 65755 | 1.0033 | 65755 |
-| 31 | fail | 23 | 1 | steady | 1.0 | 2.20 | 0.99963 | 0.48215 | mean | 65758 | 1.0034 | 65758 |
-| 32 | fail | 44 | 1 | steady | 1.0 | 1.73 | 0.99931 | 0.72727 | mean | 64560 | 0.9851 | 64560 |
-| 33 | fail | 36 | 1 | steady | 1.0 | 1.48 | 0.99991 | 0.71806 | mean | 65957 | 1.0064 | 65957 |
-| 34 | pass | 23 | 0.018103 | steady | 7.4 | 7.19 | 0.99998 | 0.13899 | mean | 77899 | 1.1886 | 66163 |
-| 35 | fail | 52 | 1 | steady | 1.0 | 1.26 | 0.99989 | 0.97347 | mean | 64410 | 0.9828 | 64410 |
-| 36 | pass | 37 | 0.018103 | steady | 7.4 | 7.87 | 0.99997 | 0.12700 | mean | 74477 | 1.1364 | 64861 |
+| 14 | pass | 38 | 0.018103 | steady | 7.4 | 8.24 | 0.99995 | 0.12139 | mean | 83349 | 1.2718 | 66773 |
+| 15 | fail | 39 | 1 | steady | 1.0 | 1.84 | 0.99971 | 0.54250 | mean | 65812 | 1.0042 | 65812 |
+| 16 | pass | 35 | 0.018103 | steady | 7.4 | 8.31 | 0.99999 | 0.12027 | mean | 82627 | 1.2608 | 66515 |
+| 17 | fail | 56 | 1 | steady | 1.0 | 1.89 | 0.99978 | 0.52791 | mean | 67001 | 1.0224 | 67001 |
+| 18 | pass | 38 | 0.018103 | steady | 7.4 | 9.02 | 0.99996 | 0.11083 | mean | 77178 | 1.1776 | 66041 |
+| 19 | fail | 84 | 1 | steady | 1.0 | 1.40 | 0.99989 | 0.71389 | mean | 66778 | 1.0190 | 66778 |
+| 20 | fail | 44 | 1 | steady | 1.0 | 1.00 | 0.99967 | 0.99759 | mean | 66171 | 1.0097 | 66171 |
+| 21 | pass | 34 | 0.018103 | steady | 7.4 | 5.77 | 0.99993 | 0.17345 | mean | 77162 | 1.1774 | 65780 |
+| 22 | fail | 38 | 1 | steady | 1.0 | 1.01 | 0.99966 | 0.99439 | mean | 67042 | 1.0230 | 67042 |
+| 23 | pass | 34 | 0.018103 | steady | 7.4 | 9.72 | 1.00000 | 0.10289 | mean | 76026 | 1.1601 | 65363 |
+| 24 | fail | 24 | 1 | steady | 1.0 | 1.53 | 0.99998 | 0.73859 | mean | 65218 | 0.9951 | 65218 |
+| 25 | pass | 34 | 0.018103 | steady | 7.4 | 11.38 | 0.99999 | 0.08791 | mean | 75483 | 1.1518 | 65538 |
+| 26 | fail | 58 | 1 | steady | 1.0 | 1.42 | 0.99994 | 0.72707 | mean | 66233 | 1.0106 | 66233 |
+| 27 | fail | 38 | 1 | steady | 1.0 | 1.61 | 0.99955 | 0.64303 | mean | 65238 | 0.9955 | 65238 |
+| 28 | fail | 80 | 1 | steady | 1.0 | 2.06 | 0.99975 | 0.49618 | mean | 66161 | 1.0095 | 66161 |
+| 29 | pass | 33 | 0.018103 | steady | 7.4 | 8.30 | 0.99993 | 0.12043 | mean | 75723 | 1.1554 | 65491 |
+| 30 | fail | 24 | 1 | steady | 1.0 | 3.26 | 0.99949 | 0.31257 | mean | 65738 | 1.0031 | 65738 |
+| 31 | fail | 23 | 1 | steady | 1.0 | 2.20 | 0.99948 | 0.48261 | mean | 65751 | 1.0033 | 65751 |
+| 32 | fail | 44 | 1 | steady | 1.0 | 1.73 | 0.99981 | 0.73643 | mean | 64524 | 0.9846 | 64524 |
+| 33 | fail | 36 | 1 | steady | 1.0 | 1.48 | 0.99944 | 0.71874 | mean | 65948 | 1.0063 | 65948 |
+| 34 | pass | 23 | 0.018103 | steady | 7.4 | 7.19 | 0.99995 | 0.13899 | mean | 77807 | 1.1872 | 66151 |
+| 35 | fail | 52 | 1 | steady | 1.0 | 1.26 | 0.99994 | 0.98442 | mean | 64376 | 0.9823 | 64376 |
+| 36 | pass | 37 | 0.018103 | steady | 7.4 | 7.87 | 0.99993 | 0.12700 | mean | 74433 | 1.1358 | 64855 |
 
 ## Archive result
 
@@ -259,16 +267,18 @@ The words are read on the CHIME baseband archive by pilotproxy `fixed-word` 63e2
 `fixed-word-archive-check`; that code is not in this tree). The dissertation proposal reads the kept fraction
 `kappa` of each word on the whole archive, with no eras (the dissertation's `analytic/archive.json`, carried
 here as `budget.json`). At the words above, 6 channels pass within the
-5-year budget: 14, 16, 21, 23, 25 and 29, at 3.40, 2.46, 2.25, 2.38, 2.75 and 1.69 observing years. The next
-are 18 (12.82 years) and 34 (197.32 years). The 14 channels that fail the phase call keep no frame at their
-words. The largest factor by which `f_c` can grow with a channel still within budget is 2.33 on 14, 6.41 on
-16, 3.78 on 21, 3.25 on 23, 2.90 on 25 and 3.55 on 29. On night frames alone, with paired frames and on the
+5-year budget: 14, 16, 21, 23, 25 and 29, at 3.41, 2.47, 2.29, 2.38, 2.76 and 1.71 observing years. The next
+are 18 (13.32 years) and 34 (199.14 years). The 14 channels that fail the phase call keep no frame at their
+words. The largest factor by which `f_c` can grow with a channel still within budget is 2.31 on 14, 6.27 on
+16, 3.55 on 21, 3.19 on 23, 2.88 on 25 and 3.38 on 29. On night frames alone, with paired frames and on the
 last 12 months, each taken alone, the same six stay within budget; channel 14 does so on the last 12 months at
-4.89 years, close to the limit. These three results are the dissertation's, each for one condition, and none
+4.92 years, close to the limit. These three results are the dissertation's, each for one condition, and none
 is a result for their combinations. A rising
 DTV level lowers `kappa`, so drift costs exposure, not bias. The same rule gives the control, channel 37, the
-word 77024 (`eta` 1.175). Kotekan's CHIME bundle `chime-fixed-word-e54db645` (kotekan#1995) binds the six
-channels and the control at these words, detect-only.
+word 76862 (`eta` 1.173). Kotekan's CHIME bundle `chime-fixed-word-e54db645` (kotekan#1995) binds the six
+channels and the control, detect-only, at the words of pilotproxy b94ecb0, which took `r_c` from the
+channelizer model alone and are 41 to 419 counts higher than these. A bundle at these words is built with the
+commands above.
 
 ## Open items
 

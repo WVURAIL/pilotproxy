@@ -14,7 +14,8 @@ ROOT = Path(__file__).resolve().parents[2]
 WORDS = json.loads((ROOT / "projects" / "chime_atsc" / "fixed_word" / "words.json").read_text())
 BOUND = [14, 16, 21, 23, 25, 29]
 PILOTS = {14: 844, 16: 813, 21: 736, 23: 706, 25: 675, 29: 614, 37: 491}
-CONTROL_WORD = 77024
+WORD_29 = WORDS["channels"]["29"]["word_q16"]
+CONTROL_WORD = 76862
 NIGHT_NS = 86400 * 10**9
 
 
@@ -62,17 +63,17 @@ def test_report(tmp_path):
     assert {c["channel"]: c["freq_id"] for c in report["channels"]} == PILOTS
     channels = {c["channel"]: c for c in report["channels"]}
     assert list(channels) == [*BOUND, 37]
-    # channel 29, word 76029 (eta 1.160): ratios 0.9, 1.0 and 1.1 are kept, 1.2 is not
+    # channel 29, word 75723 (eta 1.155): ratios 0.9, 1.0 and 1.1 are kept, 1.2 is not
     ch29 = channels[29]
-    assert ch29["freq_id"] == 614 and ch29["word"] == 76029
+    assert ch29["freq_id"] == 614 and ch29["word"] == WORD_29 == 75723
     assert list(ch29["nights"]) == ["2026-12-01", "2026-12-02"]
     night = ch29["nights"]["2026-12-01"]
     assert (night["frames"], night["kept"], night["kappa"]) == (4, 3, 0.75)
     assert (night["not_tested"], night["no_decision"]) == (0, 0)
     assert night["cost_years"] == pytest.approx(0.5 * 2.04 / 0.75) and night["within_budget"]
-    # channel 14 (eta 1.273) keeps every frame present, and one block is missing
+    # channel 14 (eta 1.272) keeps every frame present, and one block is missing
     assert channels[14]["run"]["frames"] == 7 and channels[14]["run"]["kappa"] == 1.0
-    # the control at its own word 77024 (eta 1.175): 0.9, 1.02, 1.14 kept, 1.26 not
+    # the control at its own word 76862 (eta 1.173): 0.9, 1.02, 1.14 kept, 1.26 not
     assert channels[37]["word"] == CONTROL_WORD and channels[37]["run"]["kappa"] == 0.75
     control = {row["word_of_channel"]: row for row in report["control_at_bound_words"]}
     # at channel 29's word the control flags 1.26 of the four ratios; at channel 14's none
@@ -80,7 +81,7 @@ def test_report(tmp_path):
     assert control[29]["model_noise_flag_rate"] == WORDS["channels"]["29"]["noise_flag_rate"]
     lines = (out / "nights.csv").read_text().splitlines()
     assert lines[0].endswith(",within_budget,not_tested,no_decision")
-    assert "29,614,76029,2026-12-01,4,3,0.750000,1.360,True,0,0" in lines
+    assert f"29,614,{WORD_29},2026-12-01,4,3,0.750000,1.360,True,0,0" in lines
     assert (out / "control.csv").read_text().count("\n") == 1 + len(BOUND)
 
 
@@ -91,7 +92,7 @@ def test_rows_the_detector_did_not_test_are_not_kept_frames(tmp_path):
     def change(rows):
         rows[:, column[25]] = [0, MISSING_ROW]                  # channel 25: the detector tested no row
         rows[:6, column[29]] = [0, MISSING_ROW]                 # channel 29: six rows not tested,
-        rows[6:, column[29]] = [[1_300_000, 1_000_000]] * 2     # and the two tested frames flagged (1.3 > 1.160)
+        rows[6:, column[29]] = [[1_300_000, 1_000_000]] * 2     # and the two tested frames flagged (1.3 > 1.155)
         rows[0, column[21]] = [5, 0]                            # channel 21: one frame without a decision
 
     (tmp_path / "raw").mkdir()
@@ -111,7 +112,7 @@ def test_rows_the_detector_did_not_test_are_not_kept_frames(tmp_path):
     assert runs[21]["kappa"] == pytest.approx(5 / 7)
     lines = (out / "nights.csv").read_text().splitlines()
     assert "25,675,%d,run,8,0,,,,8,0" % WORDS["channels"]["25"]["word_q16"] in lines
-    assert "29,614,76029,run,8,0,0.000000,,False,6,0" in lines
+    assert f"29,614,{WORD_29},run,8,0,0.000000,,False,6,0" in lines
 
 
 def test_report_refuses_an_archive_of_other_words(tmp_path):
@@ -164,7 +165,7 @@ def test_pairs_of_a_live_run(tmp_path):
     lines = (out / "pairs.csv").read_text().splitlines()
     assert lines[0] == ("atsc_channel,freq_id,word,night,pairs,kept_pairs,kappa_pair,pair_cost_years,within_budget,"
                         "unpaired_frames")
-    assert "29,614,76029,run,4,2,0.500000,2.040,True,0" in lines
+    assert f"29,614,{WORD_29},run,4,2,0.500000,2.040,True,0" in lines
 
 
 def _block(freq_id, seq, utc, ratio=None):
@@ -192,9 +193,9 @@ def _capture_report(path, first_frame, utc, ratios):
 def test_report_of_baseband_captures(tmp_path):
     """Two captures of ten frames on two nights, read from chime_baseband_detect reports."""
     # capture A starts on an odd frame: pairs 2-3, 4-5, 6-7, 8-9 of blocks 1..8, blocks 0 and 9 without a partner;
-    # channel 29 flags block 3 (frame 4), so pair 4-5 is lost. The control has 1.155 in block 5: kept at its own
-    # word (1.175) and at every bound word but channel 25's (1.152).
-    a = _capture_report(tmp_path / "a.json", 1, "2026-12-01T06:00:00.000000+00:00", {614: {3: 3.0}, 491: {5: 1.155}})
+    # channel 29 flags block 3 (frame 4), so pair 4-5 is lost. The control has 1.153 in block 5: kept at its own
+    # word (1.173) and at every bound word but channel 25's (1.152); the next lowest is channel 29's (1.155).
+    a = _capture_report(tmp_path / "a.json", 1, "2026-12-01T06:00:00.000000+00:00", {614: {3: 3.0}, 491: {5: 1.153}})
     # capture B starts on an even frame: five pairs, all kept; channel 14 flags every block
     b = _capture_report(tmp_path / "b.json", 20, "2026-12-02T06:00:00.000000+00:00",
                         {844: dict.fromkeys(range(10), 3.0)})
@@ -221,8 +222,9 @@ def test_report_of_baseband_captures(tmp_path):
     control = {row["word_of_channel"]: row for row in report["control_at_bound_words"]}
     assert control[25]["frames"] == 20 and control[25]["flagged_fraction"] == pytest.approx(0.05)
     assert all(control[c]["flagged_fraction"] == 0.0 for c in BOUND if c != 25)
-    assert "29,614,76029,run,20,19,0.950000,1.074,True,0,0" in (out / "nights.csv").read_text().splitlines()
-    assert f"37,491,77024,run,9,9,1.000000,{0.95 * 1.07:.3f},True,2" in (out / "pairs.csv").read_text().splitlines()
+    assert f"29,614,{WORD_29},run,20,19,0.950000,1.074,True,0,0" in (out / "nights.csv").read_text().splitlines()
+    assert (f"37,491,{CONTROL_WORD},run,9,9,1.000000,{0.95 * 1.07:.3f},True,2"
+            in (out / "pairs.csv").read_text().splitlines())
 
 
 def test_baseband_reports_that_differ_on_a_block_are_refused(tmp_path):

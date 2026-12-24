@@ -7,7 +7,7 @@ CUDA_LIB := cuda/libpilotproxy.so
 CACHED_CUDA_LIB := $(CUDA_CACHE_DIR)/libpilotproxy.so
 PYTHON_TEST_ENV := MPLBACKEND=Agg PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PILOT_PROXY_USE_TEX=0 PYTHONPATH=src
 
-.PHONY: build-kernel test-kernel test-python test-gpu test lint generate-atsc audit-atsc release-check commit-check code-only-cut release-clean freeze-check clean-cache clean docs docs-specs docs-specs-check
+.PHONY: build-kernel test-kernel test-python test-gpu test lint generate-atsc audit-atsc release-check commit-check release-clean freeze-check clean-cache clean docs docs-specs docs-specs-check
 
 build-kernel:
 	$(MAKE) -C cuda
@@ -83,11 +83,6 @@ release-check:
 
 commit-check:
 	bash scripts/check_repo_clean_for_commit.sh
-
-# The tree without its CHIME-derived files (CHIME_DERIVED.md): make code-only-cut OUT=<new dir>
-code-only-cut:
-	@test -n "$(OUT)" || { echo "usage: make code-only-cut OUT=<new dir>"; exit 2; }
-	$(PYTHON) tools/make_code_only_cut.py "$(OUT)"
 
 release-clean:
 	rm -rf .pytest_cache .ruff_cache .idea build dist generated inspection \

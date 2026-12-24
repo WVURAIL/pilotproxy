@@ -40,6 +40,5 @@ Run each command with --help. Store new outputs separately from existing data.
   `pilotproxy.analysis` (README.md).
 - Fixed-point FFT: emit_fxfft_tables.py (twiddles as C literals), generate_fxfft_goldens.py (golden vectors),
   fxfft_report.py (quantization error against float64).
-- Repository and examples: generate_doc_specs.py (TeX macros for the formal documents), make_code_only_cut.py (the
-  tree without the CHIME-derived files), make_capture_replay_example.py (synthetic fixtures for
-  rehearsals).
+- Repository and examples: generate_doc_specs.py (TeX macros for the formal documents),
+  make_capture_replay_example.py (synthetic fixtures for rehearsals).

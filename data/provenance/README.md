@@ -20,4 +20,5 @@ arrays stay out of git, and their hashes and archive locations are kept in the
 snapshot they belong to.
 
 One earlier snapshot was removed on 2026-10-07. It is kept only in the private
-provenance repository (see `PROVENANCE.md`).
+provenance repository (see `PROVENANCE.md`). The snapshots derived from CHIME
+data were taken out on 2026-12-24, and `CHIME_DERIVED.md` says where they are.

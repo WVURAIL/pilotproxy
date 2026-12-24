@@ -692,8 +692,8 @@ revision at a survey epoch boundary.}
 \end{tabular}
 \caption{Coarse operating points on the archive. Null: ch35 off state
 (\(n=66\)). Signal: on-epochs from 2024 of channels 34 to 36. From
-\code{docs/DESIGN_DECISIONS.md}; the ROC evidence is in
-\code{docs/evidence/youden_j_2026-09-07/}.}
+\code{docs/DESIGN_DECISIONS.md}. A later ROC, on the released products and
+other epochs, is kept outside this repository (\code{CHIME_DERIVED.md}).}
 \label{tab:roc}
 \end{table}
 
@@ -1138,13 +1138,12 @@ DC-centered bank.
 \begin{itemize}
   \item The archive run of record passed the gates with the preserved core
         2.3.0 library and wrote schema v5 products.
-  \item \code{docs/evidence/youden_j_2026-09-07/}: coarse against fine ROC on
-        the released products.
+  \item The coarse and the fine ROC were compared on the released products
+        (7 September 2026).
 \end{itemize}
 
-These files are CHIME-derived. They need CHIME collaboration clearance before
-a public release, and \code{tools/make_code_only_cut.py} makes the cut without
-them (\code{CHIME_DERIVED.md}).
+These records are CHIME-derived. They are kept outside this repository until
+the CHIME collaboration clears their release (\code{CHIME_DERIVED.md}).
 
 \subsection{What is not validated}
 

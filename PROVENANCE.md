@@ -31,15 +31,18 @@ row and event counts are outside these checks.
 - A manuscript draft, its working notes and an archive listing were not meant for
   release and are not in this history.
 - Real CHIME/FRB event numbers used as examples in tests, docs and one docstring are
-  replaced with made-up ones of the same length and order.
+  replaced with made-up ones of the same length and order. One real number is left, in the
+  CHIME receiver profile and the weight manifest that repeats it.
 - Workstation paths in docs and tests are environment variables
   (such as `PILOT_PROXY_ARCHIVE_BUNDLE`) or examples; the
   tests that need those inputs skip without them.
 - Package versions in this repository start at 1.0.0, and products stamp the
   repository `WVURAIL/pilotproxy`. Detector core and schema versions continue the
   development repository's.
-- CHIME-derived files are listed in [CHIME_DERIVED.md](CHIME_DERIVED.md), with the
-  code-only cut to use until CHIME clears their release.
+- Records derived from CHIME data are kept out of the current tree until CHIME clears
+  their release. The history and the tags still hold them.
+  [CHIME_DERIVED.md](CHIME_DERIVED.md) lists them, and the CHIME-derived values that
+  remain.
 
 ## The packaged channel table
 
@@ -56,7 +59,6 @@ tables record its SHA-256 and each bundle records the digest of its word table.
 
 ## Records keep their paths
 
-Frozen records (`docs/evidence/`, `data/provenance/`, `docs/runtime_freezes/` and
-`tests/data/threshold_decisions_2026-10-12.json`) keep the absolute paths of the
+Frozen records (`docs/evidence/` and `data/provenance/`) keep the absolute paths of the
 workstation that wrote them. They are records and are not edited. The code never
 reads those paths.

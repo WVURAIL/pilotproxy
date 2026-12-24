@@ -5,6 +5,19 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- Seven records derived from CHIME data are taken out: the coarse-versus-fine ROC, the stack-subset decision, the
+  three archive summaries, the archive-selected threshold decisions and the control's keep words. The WVU RAIL group
+  keeps them until CHIME clears their release. `CHIME_DERIVED.md` lists them, with the CHIME-derived values that
+  remain. No code or test read them. `tools/make_code_only_cut.py` and `make code-only-cut` are removed, because the
+  tree is now the cut they made. `tests/core/test_chime_derived.py` fails if one of the records comes back, wherever
+  it is put, or if the page does not name an entry of a record folder.
+
+- The user guide says which four inputs of the fixed words are read from recordings. It said that none is. The PDFs
+  of the design document and the user guide are rebuilt. They lacked the text changes of the fixed words with the
+  measured passband factor (below).
+
+- The example in the help of `make-weights --pilot-override` is a made-up carrier.
+
 - Docs: `docs/FIXED_WORD.md` and the docstring of `fixed_word` say that a wider width raises the keep rate of a
   shelf above the threshold shelf, so the widened `P_keep` bounds every real width up to `w` (the document had
   the direction reversed), that frames below the threshold shelf are counted as kept, that the leakage terms
@@ -127,9 +140,6 @@ All notable changes to PilotProxy are recorded here. The project follows
   `missing_frames`. It decided such a row at the word (kept above 65536), so a skipped pair it held failed Row 4.
   A relayed channel whose pilot has no row with a statistic is reported NOT RUN with that reason and no Row 4 pass
   or fail value.
-
-- `data/provenance/combine_subset_20260714/README.md` states the search domain: 1548 events is the best 16-channel
-  set among those the observed signatures seed; over all 16-channel sets it is 1829. The record is unchanged.
 
 - Documentation: `cuda/pilotproxy_detector.h` allows a split at a ring-buffer wrap only for the row sums and the
   fine powers (split between streams), and says to stage the frame for `PilotProxy_Compute_FineStatV3_U64` and the
@@ -541,9 +551,6 @@ All notable changes to PilotProxy are recorded here. The project follows
   times are within the run-to-run spread of 4.2.0. Kotekan vendors core 4.2.0 until its copy is updated.
 - `tools/threshold_rule.py` requires `--table`, the RFIsher channel table of the telescope, so the CHIME table is no
   longer used when it is left out.
-- `CHIME_DERIVED.md` lists every `docs/evidence` entry, under Code-only cut or the new Not CHIME data, and
-  `tests/core/test_chime_derived.py` fails on one that is in neither. Its Inline quotes add `METHOD_SPEC.md` and DD001's
-  coarse operating points.
 - The power-limit test divides the corrected estimate and its margin by the pilot passband factor `r_c`, as the
   dissertation's BAO test does. A power-limit plan (and the `--power-limit` file) must give `pilot_passband` for every
   channel, the control included; for CHIME it is `r_c` of the dissertation's `pilot_passband.json`. Without it the test

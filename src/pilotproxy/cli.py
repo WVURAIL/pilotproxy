@@ -665,7 +665,7 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="CH=HZ",
         help="Build a channel's template at a measured carrier instead of the nominal ATSC "
-        "pilot, e.g. 33=584305600. The manifest keeps the nominal pilot as the key. Repeat as needed.",
+        "pilot, e.g. 33=584310000. The manifest keeps the nominal pilot as the key. Repeat as needed.",
     )
     make_weights.add_argument("--output", required=True,
                               help="Output path for the packed weight bank "

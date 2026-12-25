@@ -241,7 +241,7 @@ Physical channel & ATSC channel number, 14 to 36 for DTV. Channel 37 has no DTV 
 Receiver channel ID & The \code{coarse_freq} ID of the receiver, in the namespace \code{chime_freq_id} or \code{chord_freq_id}. Profiles bind to the node's frequencies by this ID.\\ \hline
 Bound channel & A bundle profile whose receiver channel ID is among the node's \code{coarse_freq} values at the first frame.\\ \hline
 Word & A threshold \(W\) on a Q16 grid, \(\eta=W/2^{16}\), stored as \code{cfar_multiplier_q16}. A profile without a fixed word may also carry \code{power_limit_multiplier_q16}, which \code{DtvRfiMask} then applies.\\ \hline
-Fixed word & The word of a DTV channel set from the instrument and the forecast alone: the power limit, the coupling, the second test, the pilot passband and the null level (Section~\ref{sec:word}). No capture or measured frame power enters it.\\ \hline
+Fixed word & The word of a DTV channel set from the instrument and the forecast alone: the power limit, the coupling, the second test, the pilot passband and the null level (Section~\ref{sec:word}). No detector score enters it.\\ \hline
 Word table & The JSON file that \code{pilotproxy fixed-words} writes: one fixed word per channel, with every quantity that set it.\\ \hline
 Statistic & The pair \([n_{\mathrm{peak}},d_\rho]\) of each channel and block, recorded as \code{dtv_stat}.\\ \hline
 Keeping word & For one block, the smallest word that keeps it, \code{fine_keep_word_v3}.\\ \hline
@@ -545,7 +545,7 @@ Kotekan ships its bundles in \code{config/chime/dtv_bundles/} and \code{config/c
 \section{Making a Bundle for Masking}
 \label{sec:loop}
 
-A bundle that masks carries one fixed word per DTV channel. The word is computed from the instrument and the forecast: the checked power limit, the coupling, the second test, the pilot passband and the null level of the weights. No capture or measured frame power enters it. The path has five steps (Figure~\ref{fig:loop}). Calibrating words on recorded data is future work, and this release has no tool for it.
+A bundle that masks carries one fixed word per DTV channel. The word is computed from the instrument and the forecast: the checked power limit, the coupling, the second test, the pilot passband and the null level of the weights. No detector score enters it. Four inputs are read from recordings: the phase call, the frequency of each pilot line, the noise spectrum of the control channel and the noise widening. The path has five steps (Figure~\ref{fig:loop}). Calibrating words on recorded data is future work, and this release has no tool for it.
 
 No forecast applies to the CHORD Pathfinder, and its channels have no fixed word. Their words come from a detect-only record. \code{pathfinder-words} takes the 0.99 quantile of the channel-37 control's keep words over its night frames (the Sun below the horizon at DRAO), and scales it by \(\mu_{0,c}/\mu_{0,37}\), rounded up. \code{bind-pathfinder-words} binds the words into a fresh export, with \code{summed_inputs} and, given \code{--reviewer}, \code{mask_qualification}. \code{docs/RUNNING_THE_DETECTOR.md} gives the commands.
 
@@ -593,7 +593,7 @@ pilotproxy fixed-words --inputs-dir projects/chime_atsc/fixed_word \
 
 \begin{table}[H]
 \centering
-\caption{Inputs of \code{fixed-words}, each keyed by channel. None is measured from the data.}
+\caption{Inputs of \code{fixed-words}, each keyed by channel. None is a detector score.}
 \label{tab:wordinputs}
 \small
 \begin{tabularx}{\linewidth}{|L{0.24\linewidth}|Y|}

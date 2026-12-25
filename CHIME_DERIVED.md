@@ -70,12 +70,13 @@ observing cost in a comment. Other tests use words as sample numbers.
 - `docs/DESIGN_DECISIONS.md`: the coarse operating points on the archive, and the outcome of the
   archive check of the fixed words.
 - `docs/PilotProxy_DD001_Design_Document.tex` and its PDF: the coarse operating points, the 0.29%
-  bulk tail, the pilot offset of channel 32 on the reserved captures, and the outcome of the frame
-  check on one archive event and of the parity census over the 23 channels.
-- `docs/PilotProxy_UG001_User_Guide.tex` and its PDF: the measured noise widening, and an export
-  example with the channels that passed an earlier archive check.
+  bulk tail, the pilot offset of channel 32 on the reserved captures, the measured noise widening,
+  and the outcome of the frame check on one archive event and of the parity census over the 23
+  channels.
+- `docs/PilotProxy_UG001_User_Guide.tex` and its PDF: the measured noise widening.
+- `docs/TERMINOLOGY.md`: the range of the detection probability at the words.
 - `docs/OPERATOR_HANDOFF.md` and `docs/RUNNING_THE_DETECTOR.md`: the channels within the observing
-  budget and the control's word.
+  budget and the control's word. `docs/OPERATOR_HANDOFF.md` also gives one observing cost.
 - `CHANGELOG.md`: words, channels within the budget, the control's percentiles and other archive
   results in the notes.
 - `docs/RELAY_INTEGRATION_GUIDE.md`: the live hosts of the present CHIME correlator in September

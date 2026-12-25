@@ -6,7 +6,7 @@ detector, the fixed words that set each channel's threshold from the instrument
 and the forecast, and the runtime-bundle compiler used by the DTV papers.
 
 The [first-run walkthrough](docs/FIRST_RUN.md) describes how to install the
-code and reproduce a saved paper calculation without telescope access. It is
+code and run its tests without telescope access. It is
 followed by the [pipeline guide](docs/START_HERE.md). The equations, their code
 locations, and their verification tests are listed in
 [the paper/code map](docs/PAPER_CODE_MAP.md), and the
@@ -79,7 +79,7 @@ of earlier cores are mapped in
 | `src/pilotproxy/` | Supported package, CLI, run-file readers, fixed words and the coupling estimators (`coupling.py`) |
 | `src/pilotproxy/relay/`, `src/pilotproxy/analysis/` | Reference of the DTV mask relay, and the analysis of relay and mask runs |
 | `configs/`, `weights/` | Receiver profiles, layouts and shipped packed weights |
-| `projects/chime_atsc/` | Frequency plan and dated era definitions |
+| `projects/chime_atsc/` | Frequency plan, detector settings, and the fixed words with their inputs |
 | `tests/` | Numerical contracts, product integrity, and runtime interface tests |
 | `scripts/` | CI and release checks |
 | `tools/` | Explicit analysis, validation and maintenance commands |
@@ -95,8 +95,9 @@ design document into `docs/out`; the committed copies are in `docs/pdf`.
 
 `pilotproxy.relay` is the reference of the relay that carries one keep bit per
 frame from the pipeline holding a DTV pilot to every pipeline holding bins of
-the same channel, by UDP multicast or a unicast fan-out list. Kotekan's
-`DtvRelaySender` and `DtvRelayReceiver` stages implement it. `messages` holds
+the same channel, by UDP multicast or a unicast fan-out list. The
+`DtvRelaySender` and `DtvRelayReceiver` stages of kotekan#1995, which is not
+merged yet, implement it. `messages` holds
 the 32-byte packet, the pilot's decision and the channel roles from the bundle,
 `receiver` the queue and its release rules, and `node` a simulated pipeline. It
 needs only the standard library.
@@ -142,9 +143,10 @@ The decision reads the exact fixed-point fine spectrum. The kernel forms no
 frame powers or coarse ratio. The CHIME archive scans of record were made with an earlier
 release; the tag `pre-purge-2026-11-23` holds the survey, scan and combine code.
 
-Each channel's word is fixed by the residual power the forecast tolerates, the
-measured coupling and the detector geometry (docs/FIXED_WORD.md). No word is
-calibrated on captures or on a run. The RFIsher schema-v3 response table gives the
+Each CHIME channel's word is fixed by the residual power the forecast tolerates,
+the coupling rule and the detector geometry (docs/FIXED_WORD.md). It is not
+calibrated on captures or on a run. The Pathfinder's words come from the
+channel-37 control in a detect-only run (docs/RUNNING_THE_DETECTOR.md). The RFIsher schema-v3 response table gives the
 power scale that turns a shelf into additive covariance units.
 
 ## Maintainer checks

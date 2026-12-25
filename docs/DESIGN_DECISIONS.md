@@ -20,7 +20,7 @@ manifest for ATSC channels 14 to 36, we find that `mu_0` ranges from
 
 The kernel forms no frame powers and no coarse ratio. The validator accepts a
 revision-2 detector contract, which carries the strings of a coarse ratio
-rule, and reads only its revision-3 fields.
+rule. It checks that these strings are exactly the ones of revision 2.
 
 ## `K = 128` for CHIME and `K = 64` for CHORD
 
@@ -63,7 +63,7 @@ away. A target and DC collision is invalid, because moving the target would
 change the signal being tested.
 
 In the shipped bank for ATSC channels 14 to 36, DTV 14 is the only adaptive
-case, and its lower reference wraps across the coarse-channel edge. No shipped
+case, and its lower reference wraps across the coarse-channel center (DC). No shipped
 channel collides with, or shifts around, the forbidden DC tone.
 
 Run products store the reference-placement summary. Validators and later
@@ -97,7 +97,7 @@ The `cudaPilotProxyDetector` stage of Kotekan (pull request 1677, in its
 code. A valid bundle shows only that the bundle is well formed, and
 commissioning follows [OPERATOR_HANDOFF.md](OPERATOR_HANDOFF.md).
 
-## The decision is fine decision v3, formed in the kernel
+## Fine decision v3: the kernel forms the statistic, the consumer decides
 
 The fine front end replaces the logic after the dot product. Instead of
 squaring the dot product of each window and summing incoherently over all rows,
@@ -188,17 +188,18 @@ sequence and 4.29 ms for 16 in one call, against the 41.94 ms frame
 (`docs/evidence/v3_timing_laptop_2026-11-21`). One channel runs the batched
 kernel at batch 1. Over four idle runs on the same GPU, a build with this path
 took 0.41 ms for one channel, 6.11 ms for 16 in sequence and 4.58 ms for 16 in
-one call. The deployment GPUs are not yet timed.
+one call. The current core is not yet timed on a deployment GPU.
 
 ## The word is fixed from the instrument and the forecast
 
-Each channel's word is computed from the checked power limit of the BAO
+Each CHIME channel's word is computed from the checked power limit of the BAO
 forecast, the coupling, the pilot passband factor as the detector reads the pilot,
 the null level of the weights and the detector geometry (`fixed_word.py`,
-[FIXED_WORD.md](FIXED_WORD.md)). No word is set from detector scores. Four inputs are read from recordings: the
+[FIXED_WORD.md](FIXED_WORD.md)). No fixed word is set from detector scores. Four inputs are read from recordings: the
 phase call, the frequency of each pilot line, the noise spectrum of the control channel and the width of the fine
-ratio. `bind-fixed-words` binds the words into a bundle. Calibrating a word on data recorded on the telescope is
-future work.
+ratio. `bind-fixed-words` binds the words into a bundle. Calibrating a CHIME word on data recorded on the
+telescope is future work. The Pathfinder has no forecast, and its words are set from its channel-37 control
+(`pathfinder-words`).
 
 The outcome at these words was read on the CHIME archive (pilotproxy 63e2e27). On the whole archive 6 channels
 (14, 16, 21, 23, 25 and 29) pass within the 5-year budget, and the same six on the last 12 months, channel 14
@@ -207,21 +208,20 @@ drift costs exposure, not bias.
 
 ## The source stamp is memoized per process
 
-`detector_version` embeds a hash of every `*.py` under `src/pilotproxy`. The
-imported code cannot change during a process, so the hash is computed once per
-process, at first observation, and reused instead of being reread from disk at
-the `begin()` of each channel. A stamp that differs only in the source is
-accepted for cross-pilot combine and stacking, which compare only the geometry
-tokens. Resume is stricter. It compares the full `detector_version` and aborts
-on any change of the source tree or package version, so a new build needs a
-clean `--output-dir`. The commit behind a stamp can be recovered by recomputing
-the hash at each candidate checkout.
+`package_source_sha256` hashes every `*.py` under `src/pilotproxy`. The imported
+code cannot change during a process, so the hash is computed once per process, at
+first use, and reused. `producer_identity` records it as `source_digest`. The
+archive scan was removed (tag `pre-purge-2026-11-23`). Its resume compared the full
+`detector_version` stamp, which held the hash, and aborted on any change. Its
+combine compared only the geometry tokens of the stamp. The commit behind a stamp
+can be recovered by recomputing the hash at each candidate checkout.
 
 ## The stored fine surface is the exact integer terms
 
-Archive products record the fine axis as `fine_power_u64`, a uint64 array of
-shape `(N, 3, fine_num_bins)` with the target, lower-reference, and
-upper-reference terms per fine bin. Every quantity derived from those terms is
+The archive products of record hold the fine axis as `fine_power_u64`, a uint64
+array of shape `(N, 3, fine_num_bins)` with the target, lower-reference, and
+upper-reference terms per fine bin. The code that wrote and read them was removed
+(tag `pre-purge-2026-11-23`). Every quantity derived from those terms is
 recomputed in post-processing and is never written. These are the float ratio,
 the CFAR location, scale, threshold, and mode, the null-bulk exceedance
 fraction, and the ragged exceedance list. Products that violate the public
@@ -229,8 +229,8 @@ contract are unsupported and must be regenerated from authoritative inputs.
 
 ## No frame powers
 
-The kernel writes no frame power `P_r = sum_f S_r[f]`, and Kotekan records no
-`dtv_powers`. Capture replay compares the recorded masks and `dtv_stat`. The
+The kernel writes no frame power `P_r = sum_f S_r[f]`. Kotekan `develop` still has
+`dtv_powers`, with core 4.2.1, and kotekan#1995 removes it. Capture replay compares the recorded masks and `dtv_stat`. The
 fine-validation testbench sums the fine powers on the host to compare the fine
 statistic with the coarse ratio.
 
@@ -244,7 +244,7 @@ open tasks:
 - a `K = 256` implementation;
 - a common-mode power veto;
 - threshold fitting from CANFAR-measured means; and
-- setting each channel's word from data recorded on the telescope.
+- setting CHIME's words from data recorded on the telescope.
 
 Offline studies can test alternative thresholds after the scan. Such a study
 leaves the shipped real-data mask unchanged and adds no production mode, so

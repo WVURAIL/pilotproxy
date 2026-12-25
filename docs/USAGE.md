@@ -1,7 +1,7 @@
 # Installation and standalone usage
 
 The purpose of this page is to describe the standalone and CUDA workflows. A
-complete CPU-only installation and paper check are given in [the first-run
+CPU-only installation and test run are given in [the first-run
 walkthrough](FIRST_RUN.md). The environment and the clone below are created from
 any chosen workspace, and the remaining commands are run from the repository
 root.
@@ -104,7 +104,7 @@ the operating documentation in these paths:
 - `src/pilotproxy/testbench/` - GNU Radio ATSC generation, waveform audit,
   and the fine-detector validation campaign.
 - `weights/` - prebuilt ATSC reference detector weights for
-  `detector_window_samples=128`, `num_weight_terms=3`,
+  `detector_window_samples=128` (CHIME) and `64` (CHORD), `num_weight_terms=3`,
   `skipped_guard_bins=1`, `reference_offset_bins=2`, physical channels 14-36,
   and 4+4 bit samples.
 - `configs/` - detector-core, receiver-profile, and stream-map JSON examples for
@@ -118,9 +118,10 @@ the operating documentation in these paths:
 
 We commit the documentation sources and the small, explicitly named artifacts
 needed for reproducibility: the shipped weight banks and manifests, frozen test
-fixtures, and dated scientific-provenance snapshots. Ordinary run products,
-rebuilt plots, formal-document PDFs, generated TeX facts, and CUDA shared
-libraries are ignored build artifacts. The shipped weight banks are described in
+fixtures, dated scientific-provenance snapshots, and the PDFs of the two formal
+documents in `docs/pdf/`. Ordinary run products, rebuilt plots, other PDFs,
+generated TeX facts, and CUDA shared libraries are ignored build artifacts. The
+shipped weight banks are described in
 `weights/README.md`.
 
 Built wheels contain the shipped receiver profiles, stream map, weight bank, and
@@ -410,7 +411,7 @@ make test-kernel
 The CHIME archive scans of record were made with an earlier release; the tag
 `pre-purge-2026-11-23` holds the survey, scan and combine code. The readers of
 their per-pilot products were removed with threshold calibration; commit
-9e4fe2e holds them.
+9e95f1a holds them.
 The runtime settings are the
 [receiver profile](../configs/receiver_profiles/chime_dtv_fengine.json),
 [detector core profile](../configs/detector_core/pilotproxy_cuda_local_reference_power_ratio.json)
@@ -448,13 +449,8 @@ five checks only, and no receiver implementation is validated by it.
 
 ## Figures
 
-We use LaTeX-style fonts for figures. By default, Matplotlib renders Computer
-Modern with mathtext, which requires no TeX installation. With
-`PILOT_PROXY_USE_TEX=1`, external TeX is used when `latex`, `dvipng`, and the
-`cm-super` fonts are installed, and CI leaves this option disabled. Figure
-writers emit 300 dpi PNG files by default, and
-`PILOT_PROXY_FIGURE_FORMATS=png,pdf` also writes a vector PDF with the same
-stem.
+The analysis tools write PNG figures with Matplotlib's default fonts, which need
+no TeX installation.
 
 ## Build documentation
 
@@ -472,8 +468,5 @@ sudo apt-get install --no-install-recommends \
     texlive-latex-base texlive-latex-recommended texlive-latex-extra \
     texlive-fonts-recommended texlive-pictures lmodern latexmk
 ```
-
-Figures rendered with `PILOT_PROXY_USE_TEX=1` also require
-`dvipng cm-super ghostscript`.
 
 ---

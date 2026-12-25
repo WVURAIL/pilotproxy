@@ -1,9 +1,11 @@
 # Tools
 
-Run each command with --help. Store new outputs separately from existing data.
+Run a command with --help first. generate_fxfft_goldens.py, fxfft_report.py, relay_latency/latency.py and
+pathfinder_mask_schedule.sh have no --help and start at once. The header of each of these files says what it
+does. Store new outputs separately from existing data.
 
 - build_fixed_word_inputs.py: the inputs of `pilotproxy fixed-words` (coupling, second test, power limits,
-  model pilot passband and null level) from the records of the archive study.
+  pilot passband factor, null level and the rest) from the records of the dissertation.
 - Detector validation: prepare_fine_validation_waveforms.py,
   run_fine_validation_campaign.py, reduce_fine_validation.py.
 - Estimator checks: validate_fine_detector.py, generate_settled_atsc.py.

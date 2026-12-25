@@ -6,6 +6,7 @@
 \usepackage[utf8]{inputenc}
 \usepackage{lmodern}
 \usepackage{microtype}
+\DisableLigatures[-]{encoding=T1,family=tt*} % options keep their two dashes
 \usepackage{xcolor}
 \usepackage{graphicx}
 \usepackage{booktabs}
@@ -18,6 +19,10 @@
 \usepackage{enumitem}
 \usepackage{fancyhdr}
 \usepackage{titlesec}
+\usepackage{needspace}
+% no title alone at the foot of a page
+\newcommand{\sectionbreak}{\needspace{8\baselineskip}}
+\newcommand{\subsectionbreak}{\needspace{6\baselineskip}}
 \usepackage{caption}
 \usepackage{listings}
 \usepackage{xurl}
@@ -121,14 +126,14 @@
 
 \title{PilotProxy CUDA DTV Pilot Detector\\Design Document}
 \author{Dylan J. Gormley}
-\date{PilotProxy-DD001 \\ November 2026}
+\date{PilotProxy-DD001 \\ December 2026}
 
 \begin{document}
 \thispagestyle{fancy}
 {\sffamily
 \begin{minipage}[t]{0.39\textwidth}
   {\fontsize{24}{26}\selectfont\bfseries\color{PilotProxyRed}PilotProxy}\par
-  {\small PilotProxy-DD001, November 2026}
+  {\small PilotProxy-DD001, December 2026}
 \end{minipage}
 \hfill
 \begin{minipage}[t]{0.58\textwidth}
@@ -162,20 +167,24 @@ procedures for running the detector are in the PilotProxy-UG001 User Guide
 (\code{docs/PilotProxy_UG001_User_Guide.tex}) and in
 \code{docs/RUNNING_THE_DETECTOR.md}.
 
-\subsection*{Status in November 2026}
+\subsection*{Status in December 2026}
 \begin{itemize}
   \item The CUDA core, the Kotekan stages and the bundle tools are
         implemented and tested.
-  \item No channel is qualified for masking. Every bundle in Kotekan is a
-        detect-only commissioning bundle.
+  \item On Kotekan \code{develop}, the bundle
+        \code{pathfinder-run1-day1-ef14658c} is qualified to mask the
+        Pathfinder channels 18, 24 and 29. Every other bundle is detect-only,
+        and no CHIME channel is qualified.
   \item The decision is fine decision v3 (core 6.0.0). Kotekan \code{develop}
-        runs v3 bundles since kotekan\#1924.
-  \item Each DTV channel's word is fixed, computed from the instrument and
-        the forecast, never from measured data. Calibrating words on
-        data is future work.
+        supports it since kotekan\#1924. Its default Pathfinder bundle is
+        still a \code{fine_decision_v1} bundle.
+  \item Each CHIME channel's word is fixed, computed from the instrument and
+        the forecast, never from detector scores. The Pathfinder has no
+        forecast. Its words come from the channel-37 control of a
+        detect-only record.
   \item On Kotekan \code{develop}, the Pathfinder configuration runs the
         detector on every X-engine node, and the CHIME upgrade configuration
-        runs it detect only.
+        can run it detect only (\code{dtv_enabled}, off by default).
 \end{itemize}
 \end{minipage}
 \hfill
@@ -188,8 +197,8 @@ procedures for running the detector are in the PilotProxy-UG001 User Guide
 Package & \ppPackageVersion \\ \hline
 Detector core & \ppKernelCoreVersion \\ \hline
 Fine decision & \code{fine_decision_v3} \\ \hline
-Product schema & per-pilot product v6 \\ \hline
-Detector contract & revision 2 \\ \hline
+Word table schema & \code{pilotproxy-fixed-word-v10} \\ \hline
+Detector contract & revision 3 (revision 2 still read) \\ \hline
 \multicolumn{2}{|c|}{\bfseries Geometry}\\ \hline
 Input & Packed complex int4, one sample per \code{int8_t} \\ \hline
 Window \(K\) & 128 (CHIME), 64 (CHORD) \\ \hline
@@ -203,7 +212,7 @@ Fine bin & \ppFineBinHz\,Hz \\ \hline
 Peak & \(n_\text{peak}=\max_b 2S_t[b]\) over all 256 fine bins \\ \hline
 Reference & \(d_\rho\): median of \(S_l[b]+S_u[b]\) over the 128 even bins \\ \hline
 Threshold & Q16 word of the consumer, \(\eta=\text{word}/2^{16}\) \\ \hline
-Word & Fixed word \code{cfar_multiplier_q16} \\ \hline
+Word & \code{cfar_multiplier_q16}: a fixed word on CHIME, set from the control channel on the Pathfinder \\ \hline
 Output & Pair \([n_\text{peak},d_\rho]\) per frequency per block; kept when \(n_\text{peak}2^{16}\le\text{word}\cdot d_\rho\) \\ \hline
 Arithmetic & Exact integers, bit-identical CPU and GPU \\ \hline
 \multicolumn{2}{|c|}{\bfseries Deployment}\\ \hline
@@ -215,9 +224,8 @@ Channels & ATSC 14--36, control 37 \\ \hline
 \end{minipage}
 
 \vfill
-{\small\color{PilotProxyGray}No channel is qualified for masking. The archive
-coarse flag \(F>\mu_0\) is a diagnostic. Measure performance on the target
-system.}
+{\small\color{PilotProxyGray}No CHIME channel is qualified for masking.
+Measure performance on the target system.}
 
 \newpage
 \tableofcontents
@@ -228,7 +236,7 @@ system.}
 %=====================================================================
 
 This document replaces the data sheet PilotProxy-DS001 of 14 October 2026.
-The data sheet predates the runtime bundle and most of the
+The data sheet predates fine decision v3 and most of the
 Kotekan integration. The choices recorded in \code{docs/DESIGN_DECISIONS.md}
 are folded into Section~\ref{sec:choices}, each with its reason.
 
@@ -242,8 +250,9 @@ is the \ppDetectorBinHz\,Hz resolution of one \(K\)-sample window. A
 \emph{fine bin} is the \ppFineBinHz\,Hz resolution of the padded transform
 over 128 windows. A \emph{block} or \emph{frame} is the 128 windows of one
 decision. A \emph{word} is a Q16 integer threshold, stored as
-\code{cfar_multiplier_q16}. A \emph{fixed word} is set from the instrument and
-the forecast alone (Section~\ref{ssec:fixed_word}).
+\code{cfar_multiplier_q16}. A \emph{fixed word} is set from the forecast, the
+coupling and the instrument, and from no detector score
+(Section~\ref{ssec:fixed_word}).
 
 %=====================================================================
 \section{Architecture}
@@ -258,7 +267,7 @@ the forecast alone (Section~\ref{ssec:fixed_word}).
 CUDA core & \code{cuda/} in PilotProxy, vendored to \code{external/pilotproxy/} in Kotekan & Fixed-point matched filter, fine transform, and the fine statistic. Compiled for one \(K\) per build. \\ \hline
 C API & \code{cuda/pilotproxy_detector.h}, \code{cuda/pilotproxy_decision.h} & The only interface to the core. Entry points are listed in Section~\ref{ssec:capi}. The header-only \code{pilotproxy_decision.h} holds the v3 keep test that consumers apply. \\ \hline
 CPU reference & \code{cuda/pilotproxy_reference.cpp}, \code{cuda/fxfft256_ref.c} & Integer CPU model of the kernel, used by the C tests. \\ \hline
-Python package & \code{src/pilotproxy/} & Weight generation, bundle export and validation, the fixed words and their binding, the Python reference of the decision, archive processing, the synthetic testbench and the CLI \code{pilotproxy}. \\ \hline
+Python package & \code{src/pilotproxy/} & Weight generation, bundle export and validation, the fixed words and their binding, the Pathfinder words, the Python reference of the decision, the offline run on baseband captures, the DTV relay, the analysis of recorded runs, the synthetic testbench and the CLI \code{pilotproxy}. \\ \hline
 Kotekan detector & \pathcode{lib/cuda/cudaPilotProxyDetector.cpp}, \pathcode{lib/cuda/cudaPilotProxyPacker.cu} & Loads the bundle, binds channels at the first frame, packs each block and calls the core. \\ \hline
 Kotekan mask stage & \code{lib/stages/DtvRfiMask.cpp} & Applies each channel's word to the pair \([n_\text{peak},d_\rho]\) (kotekan\#1924), and folds the result and the permanent mask into the RFImask frame. \\ \hline
 Kotekan configs & \code{config/chord/dtv.j2}, \code{config/chime/dtv.j2} & Buffers, stages and output writers for each telescope. \\ \hline
@@ -266,7 +275,8 @@ Runtime bundles & \code{config/chime/dtv_bundles/}, \code{config/chord/dtv_bundl
 \end{longtable}
 
 PilotProxy holds no Kotekan code. Kotekan holds a byte-identical copy of the
-PilotProxy CUDA sources. \code{external/pilotproxy/VENDOR.json} names the
+PilotProxy CUDA sources at a pinned commit. \code{develop} holds core 4.2.1, and
+the open kotekan\#1995 brings core 6.0.0. \code{external/pilotproxy/VENDOR.json} names the
 upstream commit and the SHA-256 of each file, and its policy forbids local
 edits. A change to the core is made in PilotProxy first and then re-vendored.
 
@@ -289,8 +299,9 @@ The design has a real-time path and an offline path
 block. The offline path makes the bundle: \code{export-runtime-weight-bundle}
 writes the weights, \code{fixed-words} computes each channel's word from the
 instrument and the forecast, \code{bind-fixed-words} writes the words into a
-new bundle, and the nodes apply them after a restart. No recorded data enters
-a word. The recorded products serve to check the detector. The offline tools
+new bundle, and the nodes apply them after a restart. No detector score enters a
+fixed word. The recorded products check the detector. On the Pathfinder, which has no
+forecast, the record of the control sets the words (\code{pathfinder-words}). The offline tools
 share the stage's arithmetic, and apply a word offline as the stage applies
 it.
 
@@ -319,7 +330,7 @@ it.
 \node[font=\scriptsize,PilotProxyRed,anchor=north west] at ($(test.south west)+(0,-0.55)$) {offline, per bundle};
 \end{tikzpicture}
 \caption{The real-time path (blue) and the offline path (red). The recorded
-products check the detector and set no word. The detector reads a new
+products check the detector and set no fixed word. The detector reads a new
 bundle only at a restart. The offline path is described step by step in the
 User Guide and in \code{docs/RUNNING_THE_DETECTOR.md}.}
 \label{fig:loops}
@@ -462,9 +473,11 @@ The sum is coherent in time over one block and incoherent over streams. The
 transform is the second stage of a two-stage zoom channelizer, and it refines
 the detector bin to the fine bin (Figure~\ref{fig:detector_datapath}).
 
-No phase corrector is needed between windows. The steering frequency of each
-term is an integer detector bin, so the phase of an offset tone advances by an
-integer number of turns per window through stage~1. The rectangular window
+No phase corrector is needed between windows. The weights restart in each
+window, and the references sit whole detector bins from the target, so the phase
+of a tone advances by the same amount from window to window in all three terms.
+That advance only sets the fine bin where the tone falls, and the peak takes all
+256 bins. The rectangular window
 of stage~1 gives the capture factor \(\mathrm{sinc}^2(\delta f/
 \ppDetectorBinHz\,\mathrm{Hz})\), a loss of \ppCaptureLossThreeHundredDb\,dB
 at 300\,Hz and \ppCaptureLossFiveHundredDb\,dB at 500\,Hz
@@ -533,17 +546,16 @@ the GPU pair with \code{fine_stat_v3} (\code{tests/kernel/test_fine_stat_gpu.py}
 In estimation-theory terms, the rule is an order-statistic CFAR detector: the
 median of the independent reference bins estimates the local noise, and the
 largest target bin is the test statistic. The word sets the false-alarm rate.
-Its value is derived from the instrument and the forecast
-(Section~\ref{ssec:fixed_word}). The
-threshold belongs to the consumer, because the backends tolerate different
-residuals (Section~\ref{sec:choices}).
+On CHIME its value is derived from the instrument and the forecast
+(Section~\ref{ssec:fixed_word}). The threshold belongs to the consumer, because
+the backends tolerate different residuals (Section~\ref{sec:choices}).
 
 \subsection{Null distribution}
 
 Under a flat, circular Gaussian null with independent terms, one row of
 equal-norm weights gives \(F_\text{row}\sim F(2,4)\). Summing \(M\) rows before
 the ratio gives \(F\sim F(2M,4M)\), with mean \(4M/(4M-2)\to1\). Each fine bin
-over \(N_s\) streams gives \(F_2[b]\sim F(2N_s,4N_s)\) on independent bins. The
+over \(N_\text{in}\) streams gives \(F_2[b]\sim F(2N_\text{in},4N_\text{in})\) on independent bins. The
 real detector has unequal norms, correlated inputs, a fixed-point transform
 and a rank normalization, so none of these laws sets its false-alarm rate. The
 names \emph{power ratio} and \emph{rank-based fine score} are used for that
@@ -554,53 +566,81 @@ channel shows the real null.
 \subsection{The fixed word}
 \label{ssec:fixed_word}
 
-Each DTV channel's word is fixed. \code{pilotproxy fixed-words}
+Each DTV channel's word on CHIME is fixed. \code{pilotproxy fixed-words}
 (\code{src/pilotproxy/fixed_word.py}, \code{words_from_inputs}) computes it
-from the instrument and the forecast. It reads no detector score, of captures,
-of a run or of the control. It does not change when the interference level
-changes. Its inputs, each by channel, are the checked power limit \(L\), the
+from the instrument, the coupling and the forecast. It reads no detector score,
+of captures, of a run or of the control. It does not change when the
+interference level changes. The Pathfinder has no forecast and no fixed word.
+Its words come from the night frames of the channel-37 control in a detect-only
+record (\code{pathfinder-words}). The inputs of a fixed word, each by channel, are the checked power limit \(L\), the
 power scale \(P\) of the channel table, the coupling \(f_c\) of the kept shelf
 power into the map, the inputs of the second test, the pilot passband factor
 \(r_c\) as the detector reads the pilot (the tone gain of the channelizer model
 at the measured pilot line, times the response of the stored four-bit target
 weight, less the pilot's leak into the reference, over the noise gain of the
-recorded control spectrum), and the null level \(\mu\): \(\mu_0\) of the
-deployed weights times the model ratio of the target to the reference noise
-gain. \code{tools/build_fixed_word_inputs.py} writes them for CHIME.
+recorded control spectrum), and the null level \(\mu=\mu_0h\): \(\mu_0\) of the
+deployed weights times the model ratio \(h\) defined below. Four quantities
+behind the word are read from recordings: the phase call behind \(f_c\), the
+frequency of each pilot line and the noise spectrum of the control behind
+\(r_c\), and the noise widening \(w\), one factor for all channels that widens the
+modelled spread of the fine ratio to the measured one. The phase call tests, pass
+or fail, whether a channel's DTV phase is random from one day to the next.
+\code{tools/build_fixed_word_inputs.py} writes the inputs for CHIME, except
+\(P\), which comes from the packaged channel table, and \(w\), which is a
+constant of the code.
 
-The steady test tolerates the kept shelf
+A shelf is the power density of the DTV signal in units of the receiver noise
+density. The steady test tolerates the kept shelf
 \begin{equation}
   x_s=\sqrt{\frac{L}{f_c\,P}}.
 \end{equation}
 The second test bounds the part of the kept power that wanders in phase and
-enters the map as noise. With \(b\) the bias at the limit in statistical
-errors, the forecast error may grow by \(A=\sqrt{1+b^2}-1\), and the growth is
-\(g=G f_n P x^2\), with \(G\) the growth per unit power of the channel's
-reference forecast and \(f_n\) its noise fraction. A noise-like channel takes
-the noise test, \(x_2=\sqrt{A/(G f_n P)}\). A mixed or coherent channel takes
-the remainder test, \((1+g)^2+(b f_s P x^2/L)^2\le 1+b^2\) with steady fraction
-\(f_s\), solved for \(x_2\) in closed form. The word is set at
-\(x=\min(x_s,x_2)\), and the word table names the binding test.
+enters the map as noise. It holds the distance error at the acceptance
+criterion \(\zeta=1\) of the power limits, so the error may grow by
+\(A=\sqrt{1+\zeta^2}-1\). The growth is \(g=G f_n P x^2\) for a kept shelf \(x\),
+with \(G\) the growth per unit power on the direct forecast and \(f_n\) the noise fraction of the
+channel. A channel that passes the phase call takes the noise test,
+\(x_2=\sqrt{A/(G f_n P)}\). A channel that fails it takes the remainder test,
+\((1+g)^2+(b f_s P x^2/L)^2\le 1+\zeta^2\), with \(b\) the bias at the limit in
+statistical errors and \(f_s\) the steady fraction, solved for \(x_2\) in closed
+form. The word table names the test with the smaller shelf.
 
-A pilot under a shelf \(x\) raises the fine ratio of its bin by
+A pilot under a shelf \(s\) raises the fine ratio of its bin above the null
+level by the fraction
 \begin{equation}
-  \delta=\frac{M\,s_\text{w}\,r_c\,x}{C_s},
+  r(s)=\frac{M\,s_\text{w}\,r_c\,s}{C_s\,h},
 \end{equation}
 with \(M=128\) windows, \(s_\text{w}=\operatorname{sinc}^2(1/4)\) the worst
-response of a fine bin to a pilot midway between two bins, and \(C_s\) the
-shelf scale. The word flags a frame whose pilot sits at the tolerated shelf
-with detection probability \(p_d\):
+response of a fine bin to a pilot midway between two bins, \(C_s=0.00686\) the
+shelf scale (the shelf whose pilot has the noise power of one detector bin) and
+\(h\) the noise gain at the target over that at the references, taken
+at the fine bin with the lowest null. A word \(W\) keeps such a frame with probability at most
 \begin{equation}
-  \eta_0=1+\delta-z_{p_d}\,\sigma(\delta),\qquad
-  \sigma^2(\delta)=\frac{1+2\delta}{N_\text{in}}+\frac{\pi}{4RN_\text{in}},\qquad
-  W=\left\lfloor \mu\,\eta_0\,2^{16}\right\rfloor,
+  P_\text{keep}(s;W)=\Phi\!\left(\frac{W/(\mu\,2^{16})-1-r(s)}{w\,\sigma(r(s))}\right),\qquad
+  \sigma^2(r)=\frac{1}{N_\text{in}}\left[1+2r+\frac{\pi(1+r)^2}{4R}\right],
 \end{equation}
-with \(N_\text{in}\) the summed inputs and \(R=128\) reference bins. The
-policy values are \(p_d=0.9\) and a margin of 0\,dB. They were fixed before
-any outcome was computed and are not tuned on one. The table also gives a
-Gaussian estimate of the share of noise-only frames above the word, which
-tells a word inside the noise from one clear of it. It is a model, not a
-measured false-alarm rate.
+with \(N_\text{in}\) the summed inputs, \(R=128\) reference bins and \(w=1.15\)
+the noise widening. This holds where the argument of \(\Phi\) is zero or
+negative. The word is the largest integer that, on a grid of shelves around
+\(x_s\) and \(x_2\), keeps the mean and the mean square of the kept shelf within
+the two tests:
+\begin{align}
+  \min_{0<x\le x_s}\Bigl[x+B\sup_{s\ge x}\,(s-x)\,P_\text{keep}(s;W)\Bigr]&\le x_s,\\
+  \min_{0<x\le x_2}\Bigl[x^2+B\sup_{s\ge x}\,(s^2-x^2)\,P_\text{keep}(s;W)\Bigr]&\le x_2^2,
+\end{align}
+with \(x\) a reference shelf and \(B=5\) years the observing budget. A
+channel within the budget keeps at least the fraction \(1/B\) of its frames, so
+both bounds hold for it. \code{certify_word} then checks the word over every
+shelf up to a cap of \(10^4\), and counts every frame as kept where the argument
+of \(\Phi\) is positive.
+
+The policy values are \(B\), \(w\), and the \(N_s=365\) survey phases and the
+level \(\Phi(3)\) of the coupling. They are not tuned on any outcome. No detection
+or false-alarm probability is chosen.
+The table also gives a Gaussian estimate of the share of noise-only frames above
+the word, which tells a word inside the noise from one clear of it. It is a
+model, not a measured false-alarm rate. \code{docs/FIXED_WORD.md} has the full
+derivation.
 
 \code{pilotproxy bind-fixed-words} (\code{src/pilotproxy/fixed_word_bundle.py})
 writes the words into a copy of an exported bundle. Each bound channel gets
@@ -609,15 +649,16 @@ its word as \code{cfar_multiplier_q16}, status \code{calibrated},
 \(\{\)\code{schema}: \code{pilotproxy-fixed-word-binding-v3},
 \code{words_sha256}, \code{table_sha256}, \code{word_q16}, \code{worst_case},
 \code{over_budget_allowed}\(\}\), and, with \code{--qualify}, the \code{mask_qualification}
-record that \code{DtvRfiMask} requires, with the SHA-256 of the word table and
-the reviewer. The operator chooses which channels to bind. Only the channels
-in the exported bundle are bound, and the others go on Kotekan's
-\code{dtv_permanent_mask_freq_ids}. Kotekan needs no code change.
+record that \code{DtvRfiMask} requires, with the SHA-256 of the report of the
+detect-only run and the reviewer. The operator chooses which channels to bind.
+Only the channels in the exported bundle are bound, and the others are not
+masked. Kotekan \code{develop} reads the new words with no code change, but
+masking on CHIME needs the gate of kotekan\#1995.
 
-The word bounds the pilot of each kept frame, not the mean shelf of the kept
-frames, and it assumes the pilot traces the shelf. How many frames a channel
-keeps at its word, and at what observing cost, is measured on data, not
-derived here. Calibrating words on data is future work.
+The bound assumes the worst scallop for every pilot, a Gaussian fine ratio no
+wider than \(w\,\sigma\), and a pilot that traces its shelf. How many frames a
+channel keeps at its word, and at what observing cost, is measured on data, not
+derived here. Calibrating the CHIME words on data is future work.
 
 %=====================================================================
 \section{Design Choices}
@@ -666,7 +707,9 @@ norm-corrected flag. The fine-validation testbench still sums the fine powers
 on the host to compare the fine statistic with the coarse ratio.}
 
 \subsection{The fine decision is the deployed decision}
-\choice{The deployed decision is fine decision v3 (Section~\ref{ssec:fine_decision}). Kotekan \code{develop} runs it since kotekan\#1924.}
+\choice{The deployed decision is fine decision v3
+(Section~\ref{ssec:fine_decision}). Kotekan \code{develop} supports it since
+kotekan\#1924.}
 {The receiver operating characteristic was measured on the archive. The
 coarse null bulk and the weak-signal bulk overlap almost completely, so each
 coarse operating point either discards about half the clean time or misses
@@ -717,11 +760,11 @@ channel. On the reserved captures, a copy of the channel-32 pilot lay
 wherever it falls in the fine span and needs no parameter set for each channel
 (dissertation, \code{chapters/detection.tex}). It takes the odd bins of the
 padded transform as well, so a pilot between two independent bins loses at most
-0.9\,dB, not the 3.9\,dB of the even bins alone. The even bins are the independent samples of the
-padded transform, so their median is an order-statistic CFAR reference in the
-standard sense. It ignores lines, pilot leakage and stray bins while fewer
-than half of the even bins carry them, so no bin list or
-bundle rank is needed.}
+0.92\,dB. With the even bins alone it could lose 3.9\,dB. The even bins are the
+independent samples of the padded transform, so their median is an
+order-statistic CFAR reference in the standard sense. It ignores lines, pilot
+leakage and stray bins while fewer than half of the even bins carry them, so no
+bin list or bundle rank is needed.}
 {No independent data have tested the all-bin peak. The null score is a
 maximum over every bin, so the null word is higher than that of a narrow
 search. A frame whose median is zero, from lost packets or every input
@@ -734,35 +777,39 @@ and makes no decision. Each consumer applies its own Q16 word with
 \code{cfar_multiplier_q16}, which Kotekan's \code{DtvRfiMask} applies
 (kotekan\#1924). A bundle may also carry
 \code{power_limit_multiplier_q16}, which \code{DtvRfiMask} then applies in its
-place. The DTV relay
-(\code{pilotproxy.relay}) carries the pair to other backends, and its
-receivers apply the same rule, counting an untested row as missing.}
+place. In the DTV relay (\code{pilotproxy.relay}), the pilot node applies the
+word and sends one decision per frame to the nodes that hold the channel's
+other frequencies. They keep a frame only on a keep decision, and an untested
+row is sent as no decision.}
 {The threshold belongs to the consumer because the backends tolerate
 different residuals. N2 needs a strict word set from the power spectrum
 tolerance, and the FRB and baseband backends would lose good data at it. One statistic
 serves every backend, and a backend can set its own word from its own
 residual analysis. The comparison is one header-only function in exact
 integers, so every consumer reaches the same keep bit.}
-{A consumer must reject \(d_\rho=0\) and keep the unevaluated row
-\((0,2^{64}-1)\). The pair is two \code{uint64} per channel and block instead
+{A consumer must reject \(d_\rho=0\). Every word keeps the unevaluated row
+\((0,2^{64}-1)\), so a consumer that must not keep an untested frame checks for
+that row itself, as the relay and \code{DtvRfiMask} do. The pair is two \code{uint64} per channel and block instead
 of one mask byte. Kotekan \code{develop} reads the pair since
 kotekan\#1924.}
 
 \subsection{The word is set from the instrument and the forecast}
-\choice{Each DTV channel's word is a fixed word (Section~\ref{ssec:fixed_word}):
-the smaller of the shelves that the steady test and the second test tolerate,
-turned into a fine-bin excess and a threshold at detection probability 0.9.
-No capture, control frame or measured power enters it.}
-{Every input is a property of the instrument, the forecast or the coupling,
-so the word can be reviewed before any data are recorded, and it does not
-change when the interference level changes. The word table records the
-SHA-256 of each input, and the bundle records the SHA-256 of the table.}
-{The word bounds the pilot of each kept frame, not the mean shelf of the kept
-frames. A rise of the faint DTV population raises that mean at the same word.
-The word assumes the pilot traces the shelf, and its noise spread is a
-Gaussian model, not a measured null. How many frames a channel keeps at its
-word is not derived. The Pathfinder has no forecast, and its channels have no
-fixed word. Calibrating words on data is future work.}
+\choice{On CHIME, each DTV channel's word is a fixed word
+(Section~\ref{ssec:fixed_word}): the largest word that keeps the mean and the
+mean square of the kept shelf within what the steady test and the second test
+tolerate. No detection probability is chosen, and no detector score enters it.}
+{Every input describes the instrument, the forecast or the coupling. Four are
+read from recordings, and none is a detector score, so the word can be reviewed
+before a run, and it does not change when the interference level changes. The
+word table records the SHA-256 of each input, and the bundle records the SHA-256
+of the table.}
+{The word bounds the mean and the mean square of the shelf of the kept frames,
+and only for a channel within the observing budget. A rise of the faint DTV
+population lowers the kept fraction at the same word. The word assumes the pilot
+traces the shelf, and its noise spread is a Gaussian model, not a measured null.
+How many frames a channel keeps at its word is not derived. The Pathfinder has
+no forecast, and its channels have no fixed word. Calibrating the CHIME words on
+data is future work.}
 
 \subsection{One fused kernel}
 \choice{\code{PilotProxy_Compute_FineStatV3_U64} goes from packed samples to
@@ -847,7 +894,8 @@ support was added to Kotekan in kotekan\#1874.}
 \choice{With \code{bf_mask_name} set, the packer writes every input flagged by
 \code{bufferBadInputs} as zero.}
 {A dead or noisy input would otherwise change the noise of the sum. On CHORD,
-\code{bufferBadInputs} also flags the RFI antennas.}
+\code{bufferBadInputs} also flags any element outside the main array, such as an
+RFI antenna.}
 {A change in the flagged set changes the noise of the sum. The inputs of the word table are
 recorded as \code{summed_inputs}, and the detector warns
 while the count of good inputs differs from it by more than 10\%. It warns
@@ -856,25 +904,28 @@ On CHIME, the bad-feed mask was added by kotekan\#1880.}
 
 \subsection{Detect-only before masking}
 \choice{An exported bundle is detect-only. A bundle masks only when every
-\code{calibrated} channel carries a \code{mask_qualification} record, which
-\code{bind-fixed-words} writes with the SHA-256 of the word table and the name
-of the person who chose the channels to mask.
+\code{calibrated} channel carries a \code{mask_qualification} record. On CHIME
+\code{bind-fixed-words --qualify} writes it, and on the Pathfinder
+\code{bind-pathfinder-words --reviewer}, with the SHA-256 of the report of the
+detect-only run and the name of the person who chose the channels to mask.
 \code{DtvRfiMask} refuses to start with the mask on and a detect-only bundle,
 and a POST that switches the mask on stops Kotekan. The detector also refuses
 words whose provenance carries \code{qualification: archive_review_only}.}
 {The detect-only rule was a note in the bundle and the operator's care. A
 machine check reads the same file the detector loads. A person, not a tool,
-chooses the channels to mask, because no tool shows how many frames a
-channel keeps at its word or whether the word catches weak pilots.
+chooses the channels to mask. The report of the detect-only run gives how many
+frames a channel keeps at its word, but no tool shows on a run whether the word
+catches weak pilots.
 Stopping on a POST keeps \code{N2Accumulate}, which records when the mask was
 on, from disagreeing with \code{DtvRfiMask}.}
 {A bound channel with status \code{pending_campaign} stops the whole Kotekan
 instance at its first frame. A channel without a word is left out of the
-bundle and listed in \code{dtv_permanent_mask_freq_ids}. A mistaken POST ends the
-run.}
+bundle, and then it is not masked. Of the Kotekan configurations only
+\code{config/fengine/chord.j2} takes a list of channels to mask always
+(\code{dtv_permanent_mask_freq_ids}). A mistaken POST ends the run.}
 
 \subsection{Stored fine surface is the exact terms}
-\choice{Products store \code{fine_power_u64} with shape
+\choice{The archive products of record store \code{fine_power_u64} with shape
 \((N,3,\text{fine\_num\_bins})\) and the decision contract scalars. Every
 derived quantity (float ratio, CFAR location, scale and threshold, null-bulk
 exceedance fraction) is recomputed in post-processing and never written.}
@@ -883,8 +934,9 @@ be applied to a recorded run.}
 {Products that violate the contract are unsupported and must be regenerated.}
 
 \subsection{Source stamp memoized per process}
-\choice{\code{detector_version} embeds a hash of every \code{*.py} under
-\code{src/pilotproxy}, computed once per process.}
+\choice{\code{package_source_sha256} hashes every \code{*.py} under
+\code{src/pilotproxy}, once per process, and \code{producer_identity} records the
+hash as \code{source_digest}.}
 {The imported code cannot change during a process. The archive scan's resume
 compared the full stamp and aborted on any change, and its combine compared
 only the geometry tokens (the scan is at the tag \code{pre-purge-2026-11-23}).}
@@ -919,16 +971,15 @@ are refused, and there is no implicit frame or zone fallback.
 
 The detector core profile
 (\code{configs/detector_core/pilotproxy_cuda_local_reference_power_ratio.json},
-schema \code{pilotproxy_detector_core_profile_v3}) states the kernel contract:
+schema \code{pilotproxy_detector_core_profile_v4}) states the kernel contract:
 supported \(K\in\{64,128\}\), 3 weight terms, \field{skipped_guard_bins} = 1,
-int4 packed input, \code{uint64} powers and no per-frequency threshold.
+int4 packed input and \code{uint64} powers.
 
 The bundle file \code{detector_contract.json}
-(\code{pilotproxy_detector_contract_v2}) records the contract of the exported
-bank: \(K\), the input coordinate system, the window reversal, the coarse
-ratio definition, \code{combine_mode = all_rows_summed_before_ratio}, the
-coarse \code{mask_rule} and \code{valid_rule}, and the reference placement
-summary. The digest of this object, \code{detector_contract_sha256}, is the
+(\code{pilotproxy_detector_contract_v3}) records the contract of the exported
+bank: \(K\), the weight terms, the guard and reference bins, the input format, the
+power accumulator, the coordinate systems, the window reversal and the reference
+placement summary. The digest of this object, \code{detector_contract_sha256}, is the
 SHA-256 of its canonical JSON (sorted keys, compact separators), not of the
 file bytes.
 
@@ -949,8 +1000,8 @@ file bytes.
 Each row of \code{pilot_profiles.json} holds the physical channel, the
 receiver channel ID and its namespace, the pilot frequency, the coarse channel
 center and index, the weight bank index, offset and size, the weight norms,
-\field{null_power_ratio}, the coarse half-threshold, the reference placement,
-and a \code{fine_calibration} block:
+\field{null_power_ratio}, the reference placement, and a
+\code{fine_calibration} block:
 
 \begin{longtable}{|L{0.30\linewidth}|L{0.62\linewidth}|}
 \hline
@@ -973,7 +1024,8 @@ at startup.
 (or \code{control} on channel 37), but none is a calibration. The status
 means the values are filled in, so that Kotekan will bind the channel. It does
 not mean the channel is qualified for masking, which is the
-\code{mask_qualification} record, and no installed bundle has one. The provenance
+\code{mask_qualification} record. Only \code{pathfinder-run1-day1-ef14658c} has
+it, on channels 18, 24 and 29. The provenance
 note of every row ends ``Detect-only, not a calibration.'' The words were set
 by calibration tools that this release does not have. The two CHIME bundles and
 the two \code{pathfinder-commissioning} bundles are \code{fine_decision_v1}
@@ -993,11 +1045,12 @@ control channel on five spaced files of 2026-10-29. The
 \code{chime-first-56005bb7} & 14--36, control 37 & Parameters only, for the first detect-only recording. Word 72260 (\(\eta\approx1.103\)) on every channel, the white-noise word over 2048 inputs. Added by kotekan\#1880.\\ \hline
 \code{pathfinder-commissioning-b8026807} & 18, 24, 29 & Pathfinder detect-only runs (kotekan\#1862).\\ \hline
 \code{pathfinder-commissioning-e2e90219} & 18, 24, 29, control 37 & The same words, and records channel 37 (kotekan\#1877). Named in \code{config/chord/dtv.j2} (kotekan\#1895, \#1919).\\ \hline
-\code{pathfinder-run1-day1-ef14658c} & 18, 24, 29, control 37 & \code{fine_decision_v3} words set from the night frames of the channel-37 control (kotekan\#1932).\\ \hline
+\code{pathfinder-run1-day1-ef14658c} & 18, 24, 29, control 37 & \code{fine_decision_v3} words set from the night frames of the channel-37 control (kotekan\#1932). Qualified for masking on 18, 24 and 29.\\ \hline
 \end{tabularx}
-\caption{Bundles in Kotekan, from \code{config/chime/dtv_bundles/README.md}
-and \code{config/chord/dtv_bundles/README.md}. None qualifies a channel for
-masking.}
+\caption{Bundles on Kotekan \code{develop}, from
+\code{config/chime/dtv_bundles/README.md} and
+\code{config/chord/dtv_bundles/README.md}. Only
+\code{pathfinder-run1-day1-ef14658c} qualifies channels for masking.}
 \label{tab:bundles}
 \end{table}
 
@@ -1012,17 +1065,24 @@ per block:
 \endhead
 \code{dtv_stat} & uint64 \([1,F,2]\), always on (kotekan\#1924) & The v3 pair \([n_\text{peak},d_\rho]\). \((0,2^{64}-1)\) not evaluated, which every word keeps.\\ \hline
 \code{dtv_mask} & int8 \([1,F]\) & Zero on every channel bound with a \code{fine_decision_v3} block. \code{DtvRfiMask} decides those channels from \code{dtv_stat}.\\ \hline
-\code{dtv_fine_powers} & uint64 \([1,R,3,256]\), optional & Fine powers of bound channel \(i\) in row \(i\). \code{coarse_freq} names the row, \(-1\) when unused.\\ \hline
+\code{dtv_fine_powers} & uint64 \([1,R,3,256]\), optional & Fine powers of bound channel \(i\) in row \(i\). \code{coarse_freq} names the row, \(-2\) when unused.\\ \hline
 \end{longtable}
 
-The shipped templates wire \code{dtv_stat} and \code{dtv_mask} for
-\code{DtvRfiMask}. They do not wire \code{dtv_fine_powers}, and no PilotProxy
-tool reads it.
-With fixed words the live checks need only the pair and the visibilities.
-Capture replay runs recorded baseband through the kernel and the CPU reference
-and checks them bit for bit.
+The shipped templates wire \code{dtv_stat} and \code{dtv_mask}, on CHORD for
+\code{DtvRfiMask}, which there also reads \code{dtv_fine_support} (int32
+\([1,F,2]\), \((-1,-1)\) on every v3 channel). On \code{develop} the command also
+writes the frame powers \code{dtv_powers} (uint64 \([1,F,3]\)), and the templates
+wire \code{dtv_fine_powers} only with \code{dtv_calibration_mode}. kotekan\#1995
+removes \code{dtv_powers} and that mode. No PilotProxy tool uses the fine powers.
+\code{tools/combine_pathfinder_dtv_run.py} can only stack their files. With fixed words the live checks need only the pair and the
+visibilities. Capture replay (\code{replay-fine-capture}) recomputes the pair
+from recorded voltages with the CPU reference and checks the recorded pair bit
+for bit. It cannot yet read a capture of a current Kotekan build.
+\code{tools/pathfinder_baseband_replay.py} makes the same check on a Pathfinder
+baseband dump.
 
-Its main config keys are \code{detector_window_samples},
+The main config keys of \code{cudaPilotProxyDetector} are
+\code{detector_window_samples},
 \code{receiver_channel_id_namespace}, \code{pilot_profiles_path},
 \code{weights_path}, \code{permanent_mask_freq_ids}, \code{bf_mask_name},
 \code{dtv_fine_powers_rows} and \code{enabled_updatable_config}. The stage
@@ -1046,16 +1106,15 @@ qualification check above.
 \hline
 \textbf{Product} & \textbf{Definition}\\ \hline
 \endhead
-Archive products of record & Schema v5, detector contract v1: \code{chime_pilots_rebuild_20260829} (core 2.3.0) and the channel 37 control \code{ch37_control_491_20260924}. Never edited. Their readers were removed with threshold calibration (commit 9e4fe2e holds them).\\ \hline
-Detect-only run, CHIME & Raw files \code{dtv_mask}, and with kotekan\#1924 \code{dtv_stat}, 1024 frames per file.\\ \hline
-Detect-only run, Pathfinder & Files on the recv node under \code{/mnt/cs00/data/dtv/acq_<start time>/}, one per NUMA half and window of about 43\,s. A run also records \code{dtv_stat}.\\ \hline
-Word table & JSON from \code{fixed-words}, schema \code{pilotproxy-fixed-word-v7}: per channel the word, \(\eta\), both tolerated shelves, the reference shelf, the mean and mean-square bounds and the bound that set the word, the detection probability at the tolerated shelf, the binding test and the policy values, with \code{inputs}, \code{worst_case} and the SHA-256 of each input file.\\ \hline
+Archive products of record & Schema v5, detector contract v1: \code{chime_pilots_rebuild_20260829} (core 2.3.0) and the channel 37 control \code{ch37_control_491_20260924}. Never edited. Their readers were removed with threshold calibration (commit 9e95f1a holds them).\\ \hline
+Detect-only run, CHIME & Raw files \code{dtv_mask} and \code{dtv_stat}, 1024 frames per file.\\ \hline
+Detect-only run, Pathfinder & Files on the recv node under \code{/mnt/cs00/data/dtv/acq_<start time>/}, one of \code{dtv_mask} and one of \code{dtv_stat} for about 20 minutes: 448 frames of about 43\,s from the 16 NUMA halves, with \code{frame_metadata}. Before kotekan\#1925, one file per half and window.\\ \hline
+Word table & JSON from \code{fixed-words}, schema \code{pilotproxy-fixed-word-v10}: per channel the word, \(\eta\), both tolerated shelves, the reference shelf, the mean and mean-square bounds and the bound that set the word, the detection probability at the tolerated shelf, the binding test and the policy values, with \code{inputs}, \code{worst_case} and the SHA-256 of each input file.\\ \hline
 \end{longtable}
 
-Masked frames are dropped from averages and never replaced with zeros.
-Resume and combine require the exact schema identity, decision contract,
-geometry, timing identity, weights and provenance, and there are no fallback
-readers.
+Masked frames are dropped from averages and never replaced with zeros. The
+archive scan, with its resume and combine, is at the tag
+\code{pre-purge-2026-11-23}.
 
 \subsection{Data format and fixed-point sizing}
 
@@ -1148,8 +1207,8 @@ the CHIME collaboration clears their release (\code{CHIME_DERIVED.md}).
 \subsection{What is not validated}
 
 \begin{itemize}
-  \item No word has been tested on independent telescope data. No channel is
-        qualified for masking.
+  \item No word has been tested on independent telescope data. No CHIME channel
+        is qualified for masking.
   \item The words of the first CHIME bundle come from simulated white noise.
         A real control can sit well above them.
   \item The CHORD and Pathfinder receiver profiles are examples, not verified
@@ -1165,8 +1224,9 @@ the CHIME collaboration clears their release (\code{CHIME_DERIVED.md}).
   \item The fine decision does not decode ATSC and does not prove that an
         excess is DTV. It does not cover packet loss, feed health or physical
         calibration.
-  \item No test shows that a word catches weak pilots, or how many frames a
-        channel keeps at its fixed word.
+  \item No test shows that a word catches weak pilots. How many frames a channel
+        keeps at its fixed word is known on the CHIME archive
+        (\code{budget.json}), not yet on a live run.
   \item The fixed word rests on its inputs: the forecast, the coupling, the
         channelizer model and the recorded control spectrum behind \(r_c\),
         and the channelizer model behind the null level. Its noise spread is
@@ -1237,41 +1297,47 @@ the CHIME collaboration clears their release (\code{CHIME_DERIVED.md}).
 
 \subsection{Status}
 
-\importantbox{No channel is qualified for masking. Every bundle in Kotekan is
-detect only, and Kotekan refuses to mask with it. Applied masking needs the
-fixed words bound with \code{bind-fixed-words}, a detect-only run with the
-bound bundle, the shadow acceptance of \code{docs/OPERATOR_HANDOFF.md}, and
-only then the mask switched on.}
+\importantbox{No CHIME channel is qualified for masking. The only qualified
+bundle on Kotekan \code{develop} is \code{pathfinder-run1-day1-ef14658c}, and
+Kotekan refuses to mask with any other. Applied masking on CHIME needs the fixed
+words bound with \code{bind-fixed-words}, a detect-only run with the bound
+bundle, the shadow acceptance of \code{docs/OPERATOR_HANDOFF.md}, the words bound
+again with \code{--qualify} and the report of that run, and only then the mask
+switched on.}
 
 \subsection{Open work and known limitations}
 
 \begin{itemize}
   \item \textbf{Vendored core.} Kotekan \code{develop} vendors PilotProxy
         commit \code{0c4f613}, core 4.2.1 (kotekan\#1924, merged 2026-11-23).
-        The open kotekan\#1995 vendors \code{15e5fac} (core 5.0.0), and the
-        open kotekan\#2004 vendors \code{0017dd7} (core 6.0.0). Re-vendor at
-        each change to the core, after the change is merged in PilotProxy.
+        The open kotekan\#1995 vendors \code{0017dd7} (core 6.0.0). Re-vendor
+        at each change to the core, after the change is merged in PilotProxy.
   \item \textbf{CHIME has no voltage capture path} of its own on the upgrade,
         so first captures come from the CHIME/FRB baseband system.
   \item \textbf{First CHIME masked run.} Bind the fixed words of the chosen
-        channels, run detect-only with the bound bundle, then switch the mask
-        on.
-  \item \textbf{Calibrating words on data.} Future work. This release sets
-        every word from the instrument and the forecast.
-  \item \textbf{Drift of the faint DTV level.} A fixed word does not absorb a
-        rise of the faint population. A guard against it is open.
+        channels, run detect-only with the bound bundle, bind again with
+        \code{--qualify} and the report of that run, restart with the new
+        bundle, then switch the mask on. It needs the CHIME gate of
+        kotekan\#1995.
+  \item \textbf{Calibrating words on data.} Future work on CHIME, where every
+        word is a fixed word. The Pathfinder words come from a detect-only
+        record (\code{pathfinder-words}).
+  \item \textbf{Drift of the faint DTV level.} A rise of the faint population
+        lowers the kept fraction and costs observing time, not bias. The cause
+        of the drift is not identified.
   \item \textbf{Pathfinder.} No forecast applies, and its channels have no
-        fixed word. Its qualified bundle is not a \code{fine_decision_v3}
-        bundle, and the validator refuses it.
+        fixed word. Their words come from the night frames of the channel-37
+        control, as in its qualified bundle
+        \code{pathfinder-run1-day1-ef14658c}.
   \item \textbf{Independent test of the v3 search over all 256 bins} on a
         reserved campaign.
   \item \textbf{Response measurement.} The fixed word uses an assumed
         normalization from the kept shelf power to the forecast covariance.
   \item \textbf{Deferred items} from \code{docs/DESIGN_DECISIONS.md}: tone
         catalog and intermodulation classification, LimeSDR loopback, a
-        \(K=256\) core, production integration of further threshold modes, a
-        common-mode power veto, and threshold fitting from CANFAR-measured
-        means.
+        \(K=256\) core, a common-mode power veto, threshold fitting from
+        CANFAR-measured means, and setting CHIME's words from data
+        recorded on the telescope.
   \item \textbf{Limitations.} The CUDA API is default-stream unless
         \code{PilotProxy_SetStream} is called. The shipped archive bank covers
         channels 14--36. The CUDA library is not packaged and builds from the
@@ -1280,7 +1346,7 @@ only then the mask switched on.}
 
 \subsection{Repositories and pull requests}
 
-The states are those of 2026-12-10.
+The states are those of 2026-12-24.
 
 \begin{longtable}{|L{0.30\linewidth}|L{0.62\linewidth}|}
 \hline
@@ -1305,11 +1371,12 @@ kotekan\#1919 & Merged 2026-11-23. Pathfinder DTV values in \code{telescope.j2};
 kotekan\#1924 & Merged 2026-11-23. Fine decision v3: core 4.2.1, \code{dtv_stat} always written, and \code{DtvRfiMask} applying the words.\\ \hline
 kotekan\#1925 & Merged 2026-11-23. Recv files of many frames with \code{frame_metadata}, which PilotProxy reads.\\ \hline
 kotekan\#1930 & Merged 2026-11-23. An unused fine-power row is labelled $-2$, not $-1$, so a half that binds no channel keeps its \code{coarse_freq}.\\ \hline
-kotekan\#1995 & Open. Removes \code{dtv_calibration_mode} and \code{dtv_powers}; core 5.0.0.\\ \hline
-kotekan\#2004 & Open. Core 6.0.0, fine decision v3 only, vendored at \code{0017dd7}.\\ \hline
-kotekan\#2005 & Open. \code{N2Accumulate} DTV gate fed by \code{DtvRfiMask}.\\ \hline
-kotekan\#2006 & Open. \code{DtvRelaySender} and \code{DtvRelayReceiver}.\\ \hline
-kotekan\#2007 & Open. The CHIME fixed-word and Pathfinder sweep bundles, and the CHIME DTV writer.\\ \hline
+kotekan\#1932 & Merged 2026-11-25. The Pathfinder bundle \code{pathfinder-run1-day1-ef14658c}, qualified for masking.\\ \hline
+kotekan\#1995 & Open. Core 6.0.0, fine decision v3 only, the DTV gate, the relay and the new bundles. Removes \code{dtv_calibration_mode} and \code{dtv_powers}.\\ \hline
+kotekan\#2004 & Merged into \#1995, 2026-12-11. Core 6.0.0, fine decision v3 only, vendored at \code{0017dd7}.\\ \hline
+kotekan\#2005 & Merged into \#1995, 2026-12-11. \code{N2Accumulate} DTV gate fed by \code{DtvRfiMask}.\\ \hline
+kotekan\#2006 & Merged into \#1995, 2026-12-11. \code{DtvRelaySender} and \code{DtvRelayReceiver}.\\ \hline
+kotekan\#2007 & Merged into \#1995, 2026-12-11. The CHIME fixed-word and Pathfinder sweep bundles, and the CHIME DTV writer.\\ \hline
 kotekan\#2008 & Open. \code{N2Accumulate} optional DTV gate input, on \code{develop}.\\ \hline
 kotekan\#2012 & Open. The detect-only detector on \code{chime/upgrade}.\\ \hline
 \end{longtable}

@@ -20,7 +20,7 @@ The permanent-mask list and the mask switch of `DtvRfiMask` are not part of it.
 capture does not hold, so `expected_decision` is exported and not compared. A
 plan without `stat` files is refused.
 
-Install this branch in its own environment and run:
+Install the checkout in its own environment and run:
 
 ```sh
 python -m pip install -e .

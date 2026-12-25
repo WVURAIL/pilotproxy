@@ -5,6 +5,6 @@ Run python -m pytest -q and pilotproxy --help.
 
 Start with synthetic detector and estimator tests. Telescope archive access
 requires its own credentials. Follow START_HERE.md for the fixed words, testing
-and receiver configuration. The power-limit test requires the RFIsher channel
-table of the telescope, which converts the shelf estimate to the forecast's
-additive-power units.
+and receiver configuration. The fixed words use the packaged RFIsher channel
+table, whose power scale converts a shelf to the forecast's additive-power
+units.

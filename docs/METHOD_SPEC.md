@@ -110,21 +110,23 @@ The decision paths in the repository have different operational status:
   as `fine_decision_v1`, which the validator refuses, and
   `pathfinder-run1-day1-ef14658c` (kotekan#1932) as `fine_decision_v3`, which
   validates. Kotekan runs v3 bundles since kotekan#1924.
-- Each bound channel carries a fixed word `cfar_multiplier_q16`.
+- Each bound CHIME channel carries a fixed word `cfar_multiplier_q16`.
   It is computed from the checked power limit of the forecast, the coupling,
   the pilot passband factor, the null level of the weights and the detector
-  geometry (`fixed_word.py`, [FIXED_WORD.md](FIXED_WORD.md)). No word is set
-  from measured data. Setting a word from data is future work.
+  geometry (`fixed_word.py`, [FIXED_WORD.md](FIXED_WORD.md)), not from detector
+  scores. The Pathfinder's words are set from the night frames of its channel-37
+  control (`pathfinder-words`).
   A bundle row may also carry `power_limit_multiplier_q16`. Kotekan's
   `DtvRfiMask` applies it where a row carries it (`fine_decision.v3_word`),
   and `cfar_multiplier_q16` otherwise.
 - An exported bundle marks its profiles `pending_campaign`, and a pending
   profile never reaches a mask. `bind-fixed-words` marks the bound channels
   `calibrated` and the control `control`. `calibrated` is the status of a
-  bound word; no word is calibrated on data. Kotekan turns
+  bound word; no fixed word is calibrated on data. Kotekan turns
   the mask on only when every `calibrated` channel of the bundle carries a
-  `mask_qualification` record. `bind-fixed-words` writes it with the SHA-256
-  of the word table and the name of the reviewer.
+  `mask_qualification` record. `bind-fixed-words --qualify` writes it with the
+  SHA-256 of the report of the detect-only run and the name of the reviewer.
+  Without `--qualify` the bundle is detect-only.
 
 Thus, a decision path can be implemented and validated and still be inactive.
 A kernel entry point becomes an active observing policy only when its

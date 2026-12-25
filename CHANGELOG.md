@@ -5,6 +5,9 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- The releases 1.0.0 and 1.1.0 and their tags are withdrawn from GitHub. They held records derived from CHIME data
+  that are not cleared ([CHIME_DERIVED.md](CHIME_DERIVED.md)).
+
 - Docs: the design document, the user guide and the Markdown documents are corrected against the code and Kotekan
   `develop`. The design document derives the fixed word as `fixed_word` computes it, with the bounds on the mean and
   the mean square of the kept shelf. One shipped bundle, `pathfinder-run1-day1-ef14658c`, is qualified for masking. The
@@ -840,7 +843,7 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## 1.1.0, November 13, 2026
 
-Tagged `v1.1.0` at 6d3032a. The version string dates from October 24.
+The release was withdrawn on December 24, 2026. The version string dates from October 24.
 
 - `plan-run` splits a detect-only run into a calibration plan and a test plan.
 - `run-spectrogram` plots the fine powers of a detect-only run with and without the mask.
@@ -945,7 +948,8 @@ Tagged `v1.1.0` at 6d3032a. The version string dates from October 24.
 
 ## 1.0.0, October 22, 2026
 
-Initial public release: detector core 3.0.0 and per-pilot product schema v6.
+Initial public release: detector core 3.0.0 and per-pilot product schema v6. The release was
+withdrawn on December 24, 2026.
 
 - Frame powers are the all-bin sums of the exact fine powers,
   `P_r = sum_f S_r[f]`, with `S_r` the uint64 output of the frozen

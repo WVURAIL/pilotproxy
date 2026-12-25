@@ -18,7 +18,8 @@ These records were taken out of the tree on 2026-12-24. No code or test reads th
 group keeps them in its OneDrive library, in `RFIM/Datasets/pilotproxy-chime-records-2026-12-24`,
 under the same paths.
 
-The history and the tags are unchanged. They still hold these records and other CHIME-derived
+The releases 1.0.0 and 1.1.0, which held most of these records, are withdrawn with their tags. The
+history and the other tags are unchanged. They still hold these records and other CHIME-derived
 material that was taken out earlier, and none of it has been cleared. The README of the library
 folder lists it.
 

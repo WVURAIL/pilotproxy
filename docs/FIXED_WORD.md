@@ -1,9 +1,10 @@
 # Fixed operating word
 
-Each DTV channel has one threshold word, set from the residual power the BAO forecast tolerates, a
-coupling rule for the DTV and the detector geometry (`pilotproxy.fixed_word`). No word is calibrated on
+On CHIME each DTV channel has one threshold word, set from the residual power the BAO forecast tolerates, a
+coupling rule for the DTV and the detector geometry (`pilotproxy.fixed_word`). No fixed word is calibrated on
 detector scores, of captures, of a run or of the control, and the word does not change when the interference
-level changes. Four inputs are read from recordings (Inputs below). Calibrating words on data is future work.
+level changes. Four inputs are read from recordings (Inputs below). Calibrating CHIME's words on data is future
+work. The Pathfinder's words are set another way ([RUNNING_THE_DETECTOR.md](RUNNING_THE_DETECTOR.md)).
 
 ## Coupling
 
@@ -69,8 +70,8 @@ widening. It is an upper bound for shelves at or above the threshold shelf, wher
 zero or negative: a wider width raises the keep rate there, so the widened `P_keep` bounds the keep rate of
 every real width up to `w`. Below the threshold shelf the widened `P_keep` can understate the keep rate, and
 some reference shelves of the mean-square bound lie there, so the certificate counts every frame below the
-threshold shelf as kept. A test checks that no word is looser at any width from 1 to 1.15. The null level is `mu_0` of the deployed weights times the model ratio of the target to the
-reference noise gain.
+threshold shelf as kept. A test checks that no word is looser at any width from 1 to 1.15. The null level is `mu_0` of the deployed weights times
+`h'_c`.
 
 For any reference shelf `x_ref`, the mean shelf of the kept frames is at most `x_ref + (F_a / kappa) L`,
 with `F_a <= 1` the share of frames at or above `x_ref`, `kappa` the kept fraction and the leakage bound
@@ -129,13 +130,13 @@ margin.
 ## Inputs
 
 `tools/build_fixed_word_inputs.py` writes them into `projects/chime_atsc/fixed_word/` from hashed records of
-the dissertation proposal, and refuses, naming the reason, any DTV channel it cannot fill. Each file has a
-schema. Four inputs are read from recordings: `N`, `s` and the floor, on the captures, which enter only the
-phase call; the frequency of each pilot line and the noise spectrum of the control channel, which enter `r_c`;
-and the width behind the noise widening (Policy values). None is a detector score at a word. The
-archive result in `budget.json` is
-read on the archive frames but does not set any word. The power scale is a further input, the packaged
-channel table, and the word table records its SHA-256 with those of the files.
+the dissertation proposal, whose repository is private, and refuses, naming the reason, any DTV channel it
+cannot fill. Each file has a schema. Four inputs are read from recordings: `N`, `s` and the floor, on the
+captures, which enter only the phase call; the frequency of each pilot line and the noise spectrum of the
+control channel, which enter `r_c`; and the width behind the noise widening (Policy values). None is a
+detector score at a word. The archive result in `budget.json` is read on the archive frames but does not set
+any word. The power scale is a further input, the packaged channel table, and the word table records its
+SHA-256 with those of the files.
 
 | File | Content | Changes when |
 | --- | --- | --- |
@@ -218,8 +219,10 @@ regenerated in another environment does not replace the committed one.
 
 The control's word is given on the command line, because the table holds the 23 television channels only. Its
 word of record is 76862, which the same rule gives channel 37 (Archive result below). It is recorded, and has
-effect only with Kotekan's `mask_control`. List every DTV channel that is not bound in `dtv_permanent_mask_freq_ids`;
-neither pilotproxy nor Kotekan checks that list, and an unlisted, unbound channel is not masked.
+effect only with Kotekan's `mask_control`. A DTV channel that is not bound is not masked. Kotekan's
+`dtv_permanent_mask_freq_ids`, which with `dtv_apply_mask` clears every sample of the listed receiver
+frequency IDs, is read only by the F-engine template `config/fengine/chord.j2`. To mask a whole DTV channel,
+each node lists the channel's receiver IDs that it holds. The CHIME and Pathfinder templates do not pass it.
 
 `--worst-case` writes the words of every channel as if it failed the phase call: `f_c = 1`, with its second
 test kept at `f_n = 1/N_s` (and `f_s = 1 - 1/N_s`), so no worst-case word is looser than the table of record
@@ -281,7 +284,8 @@ is a result for their combinations. A rising
 DTV level lowers `kappa`, so drift costs exposure, not bias. The same rule gives the control, channel 37, the
 word 76862 (`eta` 1.173). Kotekan's CHIME bundle `chime-fixed-word-03c20ced` (kotekan#1995) binds the six
 channels and the control at these words, detect-only. It is built with the commands above. The words of
-pilotproxy b94ecb0 took `r_c` from the channelizer model alone and are 41 to 419 counts higher.
+pilotproxy b94ecb0 took `r_c` from the channelizer model alone. On the six channels they are 41 to 419 counts
+higher.
 
 ## Open items
 

@@ -4,7 +4,7 @@ The facts below are from Kotekan ar/chord_baseband_dump 8aa92575c (kotekan#1954;
 6c52f116d) for the dumps and pilotproxy-core6 c769e513b (kotekan#2004) for the detector.
 
 Dump files
-    recv_baseband.j2 runs BasebandWriter on recv1 with root_path /mnt/cs00/data/baseband_raw. It writes one file per
+    recv_baseband.j2 runs BasebandWriter on the baseband VM with root_path /mnt/cs00/data/baseband_raw. It writes one file per
     event and frequency, <root_path>/baseband_raw_<event_id>/baseband_<event_id>_<freq_id>.data
     (BasebandWriter.cpp write_data, BasebandFileRaw.cpp adds ".data"). A file is a run of slots, each a
     BasebandMetadataFormat (BasebandMetadata.cpp, 96 bytes, little-endian) followed by 4096 samples of 128 bytes

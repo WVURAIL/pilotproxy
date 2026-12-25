@@ -5,6 +5,14 @@ All notable changes to PilotProxy are recorded here. The project follows
 
 ## Unreleased
 
+- Docs: the design document, the user guide and the Markdown documents are corrected against the code and Kotekan
+  `develop`. The design document derives the fixed word as `fixed_word` computes it, with the bounds on the mean and
+  the mean square of the kept shelf. One shipped bundle, `pathfinder-run1-day1-ef14658c`, is qualified for masking. The
+  recv node writes 448 frames to a file. The Pathfinder's words come from its channel-37 control. A DTV channel that is
+  not bound is not masked. Tools and options that no longer exist are gone from the text. The relay guide has the
+  Pathfinder's 464 frequencies per pipeline and the state of kotekan#1995. No code changes. Both PDFs are rebuilt.
+  They print the two dashes of an option, where they printed one, and no title stands alone at the foot of a page.
+
 - Seven records derived from CHIME data are taken out: the coarse-versus-fine ROC, the stack-subset decision, the
   three archive summaries, the archive-selected threshold decisions and the control's keep words. The WVU RAIL group
   keeps them until CHIME clears their release. `CHIME_DERIVED.md` lists them, with the CHIME-derived values that

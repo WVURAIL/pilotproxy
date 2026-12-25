@@ -5,7 +5,7 @@ to the equations below, and serialized names that differ are listed.
 
 | Quantity | Definition | Current implementation |
 |---|---|---|
-| Fine power `S_r[f]` | Fixed-point FFT power summed over inputs | `fine_power_u64` |
+| Fine power `S_r[f]` | Fixed-point FFT power summed over inputs | `fxfft.fine_power_fx`, `PilotProxy_Compute_FinePowers_U64` |
 | Flat-noise normalization `mu_0` | Target/reference integer weight-norm ratio | `null_power_ratio_from_weight_norms` |
 | Fine ratio `T[f]` | `2 S_0[f] / (S_1[f] + S_2[f])` | Reconstructed from exact fine powers |
 | Detection score `w` | `n_peak / d_rho`, the peak target over the median reference | `fine_keep_word_v3`, `fine_required_multiplier_q16` |
@@ -43,20 +43,17 @@ built against an earlier core, such as a Kotekan vendor pin, map as follows:
 | `cuda/f_statistic_reference.{h,cpp}` | `cuda/pilotproxy_reference.{h,cpp}` |
 | `fstat_ref_*` | `pilotproxy_ref_*` |
 
-A consumer moves to core 4 by rebuilding with `make build-kernel`, updating its
-imports and native calls, and refreshing its vendor pin. The earlier names are
-not kept as aliases, and the wrapper rejects a library of another core major.
-The integer arithmetic, the weights, frame-power schema v6, and the threshold
-test are the same in both cores. The weight-file format is marked by the
+A consumer of the earlier names rebuilds with `make build-kernel`, which now
+gives core 6.0.0, updates its imports and native calls, and refreshes its vendor
+pin. The earlier names are not kept as aliases, and the wrapper rejects a library
+of another core major. The renaming changed neither the integer arithmetic nor the
+weights. The weight-file format is marked by the
 `FSTATWGT1` magic bytes, which are unchanged, so the binary banks and their
 hashes are also unchanged. Frozen evidence keeps the filenames and versions it
 was made with.
 
-Injection-recovery reports use `power_ratio` (schema v2), and result summaries
-use `power_ratio_histogram_png` (schema v2). A consumer reads the declared
-schema of a report before it uses those fields. Clean-IQ metadata uses
-`pilotproxy_atsc_clean_iq_v1`, and frozen records may carry
-`fstat_atsc_clean_iq_v1`.
+Clean-IQ metadata uses `pilotproxy_atsc_clean_iq_v1`, and frozen records may
+carry `fstat_atsc_clean_iq_v1`.
 
 ## Averaging and uncertainty
 
@@ -66,12 +63,7 @@ retained mean only, and individual frames are never floored. The value
 certified.
 
 
-## Names retained by existing files and callers
-
-| Name in files and callers | Meaning or replacement |
-|---|---|
-| `deployed*` decision fields | Assigned conditional thresholds; not installed hardware |
-| `fine_score_z63` | Rank-63 fine score for the declared export geometry |
+## Names in frozen records
 
 The kernel forms no frame power `P_r = sum_f S_r[f]`, frame ratio
 `F = 2 P_0 / (P_1 + P_2)`, normalization `Q = F / mu_0` or pilot excess
@@ -96,7 +88,7 @@ The fixed word (`fixed_word.py`) is the largest word at which the mean shelf of 
 within the steady shelf sqrt(limit/(f_c*power_scale)) and their mean-square shelf within the square of the
 shelf of the noise or remainder test, on a channel that keeps at least 1/B of its frames (B = 5 years) and
 for shelves up to 40 dB above the receiver noise. No detection probability is chosen: a pilot at the tolerated shelf is
-flagged with probability 0.800 to 0.864, as an outcome. The per-channel limit comes from a finite-model
+flagged with probability 0.800 to 0.805, as an outcome. The per-channel limit comes from a finite-model
 check; it has no default and must not be copied from an unchecked linear one-sigma tolerance. The word
 bounds two moments of the kept frames, not the pilot of each kept frame, and it assumes the pilot traces
 the shelf.

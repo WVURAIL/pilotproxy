@@ -19,13 +19,6 @@ access on request.
 source-hash and cited-path checks without importing private refs into this
 repository.
 
-Inventory compatibility uses explicit legacy rows and the retained v5 inventory
-(`PILOT_PROXY_ARCHIVE_BUNDLE`). The latter constructs legacy cases from retained
-rows and checks recovered filenames against the recorded names. Collection-path
-tests use the same inventory to check bare, prefixed, and mixed replica paths.
-The retired July inventories are no longer test dependencies; their historical
-row and event counts are outside these checks.
-
 ## What differs from the snapshot
 
 - A manuscript draft, its working notes and an archive listing were not meant for
@@ -33,9 +26,7 @@ row and event counts are outside these checks.
 - Real CHIME/FRB event numbers used as examples in tests, docs and one docstring are
   replaced with made-up ones of the same length and order. One real number is left, in the
   CHIME receiver profile and the weight manifest that repeats it.
-- Workstation paths in docs and tests are environment variables
-  (such as `PILOT_PROXY_ARCHIVE_BUNDLE`) or examples; the
-  tests that need those inputs skip without them.
+- Workstation paths in docs and tests are replaced with examples.
 - Package versions in this repository start at 1.0.0, and products stamp the
   repository `WVURAIL/pilotproxy`. Detector core and schema versions continue the
   development repository's.

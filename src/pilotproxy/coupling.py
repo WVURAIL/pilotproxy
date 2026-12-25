@@ -70,10 +70,11 @@ sample and is left out of that group's sums.
    N_eff, each draw with its own rho_short and rho_long (`effective_phases_range`).
 
 These are the estimators of the dissertation's coupling appendix (its temporal factor, phase test, day blocks
-and N_eff), with the same arithmetic in all but two places. A group live in one sample is left out here; no
-group of the dissertation's records is. The range of N_eff takes both lag classes from one draw, where the
-dissertation combines the percentiles of each class. The redundant grouping of an instrument (CHIME's
-stack_chime_in_cyl in kotekan) and the reading of captures are the caller's.
+and N_eff with its range), with the same arithmetic. Two cases that the dissertation's records do not hold are
+treated differently. A group live in one sample is left out here, where the dissertation counts it with
+s_b = 1. Two days with no group live on both have no coherence here, where the dissertation counts zero. The
+redundant grouping of an instrument (CHIME's stack_chime_in_cyl in kotekan) and the reading of captures are the
+caller's.
 
 References: Mardia, K. V. & Jupp, P. E. 2000, Directional Statistics (Chichester: Wiley); Navas, S. et al.
 (Particle Data Group) 2024, Phys. Rev. D 110, 030001.

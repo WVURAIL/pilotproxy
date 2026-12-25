@@ -59,7 +59,7 @@ python tools/build_fixed_word_inputs.py --records <dissertation-proposal>/data/a
 | `receiver.json` | Receiver profile, its SHA-256 and input count, and `mu0` of each channel |
 | `budget.json` | Archive result of each word. It sets no word |
 
-Every input describes the instrument, the forecast or the coupling. Four are read from recordings (the phase call, the frequency of each pilot line, the noise spectrum of the control channel and the width of the fine ratio), and none is a detector score at a word. The committed inputs are the ones of record, and the step is repeated only when an input changes.
+Every input describes the instrument, the forecast or the coupling. Four are read from recordings (the phase call, the frequency of each pilot line, the noise spectrum of the control channel and the width of the fine ratio), and none is a detector score at a word. The committed inputs are the ones of record, and the step is repeated only when an input changes. It then needs the records of the dissertation, whose repository is private.
 
 
 ## Step 2: Write the words
@@ -227,7 +227,7 @@ python tools/report_chime_fixed_words.py --chime-dir <copy of dtv_output_dir> \
   --epoch "<label of the bind>" --output-dir c2
 ```
 
-It also gives the even-odd pairs of each channel (`pairs.csv`): N2Accumulate pairs a frame whose `fpga_seq_num` is a multiple of 32768 with the next one, and a pair is kept when both frames are. `kappa_pair` is the kept share of the tested pairs and the pair cost `(1 + g)^2 / kappa_pair`; `unpaired_frames` counts the tested frames without a tested partner, such as the edges of a capture.
+`--archive` takes the archive result of each word, a record of the dissertation that is not in this repository. The report also gives the even-odd pairs of each channel (`pairs.csv`): N2Accumulate pairs a frame whose `fpga_seq_num` is a multiple of 32768 with the next one, and a pair is kept when both frames are. `kappa_pair` is the kept share of the tested pairs and the pair cost `(1 + g)^2 / kappa_pair`; `unpaired_frames` counts the tested frames without a tested partner, such as the edges of a capture.
 
 `pilotproxy.chime.baseband` reads CHIME baseband captures and cuts them into detector frames of 16384 samples. It reads the raw files of Kotekan's `BasebandWriter` and the HDF5 archives of `baseband_archiver.py`, and reads an archive's zero-filled samples as missing. A bit-exact replay of these frames against a recorded `dtv_stat` also needs facts that no source in this repository or Kotekan pins:
 

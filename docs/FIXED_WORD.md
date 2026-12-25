@@ -130,13 +130,13 @@ margin.
 ## Inputs
 
 `tools/build_fixed_word_inputs.py` writes them into `projects/chime_atsc/fixed_word/` from hashed records of
-the dissertation proposal, and refuses, naming the reason, any DTV channel it cannot fill. Each file has a
-schema. Four inputs are read from recordings: `N`, `s` and the floor, on the captures, which enter only the
-phase call; the frequency of each pilot line and the noise spectrum of the control channel, which enter `r_c`;
-and the width behind the noise widening (Policy values). None is a detector score at a word. The
-archive result in `budget.json` is
-read on the archive frames but does not set any word. The power scale is a further input, the packaged
-channel table, and the word table records its SHA-256 with those of the files.
+the dissertation proposal, whose repository is private, and refuses, naming the reason, any DTV channel it
+cannot fill. Each file has a schema. Four inputs are read from recordings: `N`, `s` and the floor, on the
+captures, which enter only the phase call; the frequency of each pilot line and the noise spectrum of the
+control channel, which enter `r_c`; and the width behind the noise widening (Policy values). None is a
+detector score at a word. The archive result in `budget.json` is read on the archive frames but does not set
+any word. The power scale is a further input, the packaged channel table, and the word table records its
+SHA-256 with those of the files.
 
 | File | Content | Changes when |
 | --- | --- | --- |

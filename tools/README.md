@@ -4,6 +4,53 @@ Run a command with --help first. generate_fxfft_goldens.py, fxfft_report.py, rel
 pathfinder_mask_schedule.sh have no --help and start at once. The header of each of these files says what it
 does. Store new outputs separately from existing data.
 
+### Pathfinder N2 extracts
+
+With the `n2` extra installed, run either command on one completed Pathfinder
+`hdf5N2Write` file. Choose a new output path (on Unix, use a filesystem supporting hard links).
+An existing output or a missing required count field stops the command.
+
+```sh
+python tools/extract_pathfinder_n2.py counts vis_001.h5 derived/counts_001.h5
+python tools/extract_pathfinder_n2.py autos vis_001.h5 derived/autos_001.npz
+```
+
+The count file keeps the frequency map, clock, flags for frame inclusion,
+tick counts and available mask fractions for `analysis.records.load_n2` with
+`power=False`. The NPZ keeps real autocorrelations by bin, input and time,
+input flags, frequency and input IDs, timing and counts. It selects the
+bins present from two below to thirty above each Run 3 pilot (2531, 2715,
+2869, 3115). Supply one or more `--pilot ID` arguments to replace this list.
+These are reduced products. Preserve the original for other analyses.
+
+### Offline Pathfinder v3 diagnostics
+
+Use `pilotproxy.analysis.pathfinder` on arrays from a completed acquisition.
+For example, given the acquisition directory, channel, applied Q16 word and
+observatory coordinates, get the masked share for each dated UTC hour and
+for solar day and night.
+
+```python
+from pilotproxy.analysis.pathfinder import mask_rates
+from pilotproxy.run_files import pathfinder_pairs
+
+rows, times = pathfinder_pairs(directory, [channel])[channel]
+report = mask_rates(rows, times, word_q16, latitude_deg=latitude,
+                    longitude_deg_east=longitude)
+```
+
+The hourly keys count hours since the Unix epoch. This follows the
+`DtvRfiMask` convention that untested blocks are kept. Missing and untimed
+blocks have separate counts. For calibration data, match a `dtv_stat`
+window to its `dtv_fine_powers` window by acquisition, channel and
+`fpga_seq_num`. Pass the two arrays from `run_files.read_rows` to
+`compare_stat_window(stat, fine_powers)` in the same analysis module.
+It checks each comparable block against the exact CPU reference. Inspect
+coverage and missing counts alongside differences. No comparisons means
+the window is inconclusive.
+
+### Other tools
+
 - build_fixed_word_inputs.py: the inputs of `pilotproxy fixed-words` (coupling, second test, power limits,
   pilot passband factor, null level and the rest) from the records of the dissertation.
 - Detector validation: prepare_fine_validation_waveforms.py,

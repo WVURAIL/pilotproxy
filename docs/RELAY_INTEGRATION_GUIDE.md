@@ -43,8 +43,9 @@ frame period for its bit. Carry the packets by UDP multicast, one group per chan
 
 **Status.** The relay is implemented in Kotekan on the branch `pilotproxy-fixed-word` (kotekan#1995):
 `DtvRelaySender` sends the keep bits of a node's pilots, and `DtvRelayReceiver` writes the gate
-that `N2Accumulate` reads (Section 4.2). `config/chord/dtv.j2` and `config/chime/dtv.j2` wire both
-under `dtv_gate` and `dtv_relay`, which default to false. `pilotproxy.relay` is the Python model of the protocol. The detector
+that `N2Accumulate` reads (Section 4.2). `config/chord/dtv.j2` wires both under `dtv_gate` and `dtv_relay`,
+which default to false, and `config/chime/dtv.j2` does the same in kotekan#2048, which is stacked on that
+branch. `pilotproxy.relay` is the Python model of the protocol. The detector
 runs in every Pathfinder X-engine node; without `dtv_relay` only the pilot bin is masked. Under fine
 decision v3 the detector makes no decision itself and publishes the statistic that the pilot node
 decides (Section 1). On `develop` it runs detect only on the CHIME upgrade. Its first Pathfinder run was in
@@ -96,8 +97,8 @@ before deployment.
   frame's gate byte is 0.
 - `DtvRelaySender` and `DtvRelayReceiver`, the relay of this guide. The receiver sits between
   `DtvRfiMask` and `N2Accumulate` and clears the gate byte of every bin it rejects.
-- The options `dtv_gate` and `dtv_relay` of `config/chord/dtv.j2` and `config/chime/dtv.j2`, both
-  false by default.
+- The options `dtv_gate` and `dtv_relay` of `config/chord/dtv.j2`, both false by default. The same options of
+  `config/chime/dtv.j2` are in kotekan#2048, which is stacked on this branch.
 
 **What does not exist.**
 - A count in the N2 metadata and vis files of the samples the DTV gate skipped, or of those masked

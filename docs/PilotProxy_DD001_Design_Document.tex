@@ -653,7 +653,8 @@ record that \code{DtvRfiMask} requires, with the SHA-256 of the report of the
 detect-only run and the reviewer. The operator chooses which channels to bind.
 Only the channels in the exported bundle are bound, and the others are not
 masked. Kotekan \code{develop} reads the new words with no code change, but
-masking on CHIME needs the gate of kotekan\#1995.
+masking on CHIME needs the gate of kotekan\#1995 and the CHIME templates of
+kotekan\#2048, which wire it.
 
 The bound assumes the worst scallop for every pilot, a Gaussian fine ratio no
 wider than \(w\,\sigma\), and a pilot that traces its shelf. How many frames a
@@ -1073,7 +1074,7 @@ The shipped templates wire \code{dtv_stat} and \code{dtv_mask}, on CHORD for
 \([1,F,2]\), \((-1,-1)\) on every v3 channel). On \code{develop} the command also
 writes the frame powers \code{dtv_powers} (uint64 \([1,F,3]\)), and the templates
 wire \code{dtv_fine_powers} only with \code{dtv_calibration_mode}. kotekan\#1995
-removes \code{dtv_powers} and that mode. No PilotProxy tool uses the fine powers.
+removes \code{dtv_powers} and that mode (kotekan\#2048 for the CHIME template). No PilotProxy tool uses the fine powers.
 \code{tools/combine_pathfinder_dtv_run.py} can only stack their files. With fixed words the live checks need only the pair and the
 visibilities. Capture replay (\code{replay-fine-capture}) recomputes the pair
 from recorded voltages with the CPU reference and checks the recorded pair bit
@@ -1372,13 +1373,14 @@ kotekan\#1924 & Merged 2026-11-23. Fine decision v3: core 4.2.1, \code{dtv_stat}
 kotekan\#1925 & Merged 2026-11-23. Recv files of many frames with \code{frame_metadata}, which PilotProxy reads.\\ \hline
 kotekan\#1930 & Merged 2026-11-23. An unused fine-power row is labelled $-2$, not $-1$, so a half that binds no channel keeps its \code{coarse_freq}.\\ \hline
 kotekan\#1932 & Merged 2026-11-25. The Pathfinder bundle \code{pathfinder-run1-day1-ef14658c}, qualified for masking.\\ \hline
-kotekan\#1995 & Open. Core 6.0.0, fine decision v3 only, the DTV gate, the relay and the new bundles. Removes \code{dtv_calibration_mode} and \code{dtv_powers}.\\ \hline
+kotekan\#1995 & Open. Core 6.0.0, fine decision v3 only, the DTV gate, the relay and the Pathfinder sweep bundle. Removes \code{dtv_calibration_mode} and \code{dtv_powers}.\\ \hline
 kotekan\#2004 & Merged into \#1995, 2026-12-11. Core 6.0.0, fine decision v3 only, vendored at \code{0017dd7}.\\ \hline
 kotekan\#2005 & Merged into \#1995, 2026-12-11. \code{N2Accumulate} DTV gate fed by \code{DtvRfiMask}.\\ \hline
 kotekan\#2006 & Merged into \#1995, 2026-12-11. \code{DtvRelaySender} and \code{DtvRelayReceiver}.\\ \hline
-kotekan\#2007 & Merged into \#1995, 2026-12-11. The CHIME fixed-word and Pathfinder sweep bundles, and the CHIME DTV writer.\\ \hline
+kotekan\#2007 & Merged into \#1995, 2026-12-11. The CHIME fixed-word and Pathfinder sweep bundles, and the CHIME DTV writer. Its CHIME parts are now in \#2048.\\ \hline
 kotekan\#2008 & Open. \code{N2Accumulate} optional DTV gate input, on \code{develop}.\\ \hline
 kotekan\#2012 & Open. The detect-only detector on \code{chime/upgrade}.\\ \hline
+kotekan\#2048 & Open, stacked on \#1995. The CHIME templates with the detector of core 6.0.0, the gate and the relay, the detect-only bundle \code{chime-fixed-word-03c20ced}, and the DTV writer with \code{hdf5FileWrite}.\\ \hline
 \end{longtable}
 
 \subsection{Dissertation}

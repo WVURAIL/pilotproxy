@@ -725,7 +725,7 @@ Each X-engine half packs 1024 blocks (about 43 s) of each sent product into one 
 \pfield{dtv_runtime_bundle_dir} & \pfield{data/pilotproxy_bundle} & The bundle directory, for example \pfield{/usr/local/etc/kotekan/chime/dtv_bundles/chime-first-56005bb7}.\\ \hline
 \pfield{dtv_write_enabled} & false & Writes the mask and \code{dtv_stat} under \code{dtv_output_dir}. Without it they have no consumer and each frame is dropped.\\ \hline
 \pfield{dtv_output_dir} & \code{/scratch/dtv} & Output directory.\\ \hline
-\pfield{dtv_calibration_mode} & false & With \code{dtv_write_enabled}, also writes the powers, the fine support and the fine powers. kotekan\#1995 removes it.\\ \hline
+\pfield{dtv_calibration_mode} & false & With \code{dtv_write_enabled}, also writes the powers, the fine support and the fine powers. kotekan\#2048 removes it.\\ \hline
 \end{longtable}
 
 With \code{dtv_write_enabled}, \code{rawFileWrite} writes \code{dtv_mask<sfx>} and \code{dtv_stat<sfx>} as \code{.raw} files of 1024 frames. The detector runs and writes from startup. It is removed by a restart without \code{dtv_enabled}.

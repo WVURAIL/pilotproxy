@@ -75,7 +75,7 @@ Whether a channel is useful at its word, how many frames it keeps and at what ob
 
 ## Step 3: Export and bind
 
-Export a bundle with only the channels to mask and the control. Six channels are within the 5-year budget on CHIME: 14, 16, 21, 23, 25 and 29 ([FIXED_WORD.md](FIXED_WORD.md)). This example exports the six and the control 37, the channels of the bundle `chime-fixed-word-03c20ced` in kotekan#1995 (open):
+Export a bundle with only the channels to mask and the control. Six channels are within the 5-year budget on CHIME: 14, 16, 21, 23, 25 and 29 ([FIXED_WORD.md](FIXED_WORD.md)). This example exports the six and the control 37, the channels of the bundle `chime-fixed-word-03c20ced` in kotekan#2048 (open):
 
 ```bash
 pilotproxy export-runtime-weight-bundle \
@@ -190,7 +190,7 @@ dtv_write_enabled: true
 dtv_output_dir: /scratch/dtv
 ```
 
-The bundle profiles must use `chime_freq_id`, and the voltage metadata must carry the 16 `coarse_freq` values of each domain. There is no REST switch. The detector runs and writes from startup. The detector drops the inputs flagged by `bufferBadInputs`. It writes the mask and `dtv_stat` beside it. The bundle with the fixed words is `chime-fixed-word-03c20ced` (kotekan#1995, open). The two CHIME bundles on `develop`, `chime-hello-world-d1ed7815` and `chime-first-56005bb7`, are `fine_decision_v1` bundles.
+The bundle profiles must use `chime_freq_id`, and the voltage metadata must carry the 16 `coarse_freq` values of each domain. There is no REST switch. The detector runs and writes from startup. The detector drops the inputs flagged by `bufferBadInputs`. It writes the mask and `dtv_stat` beside it. The bundle with the fixed words is `chime-fixed-word-03c20ced` (kotekan#2048, open). The two CHIME bundles on `develop`, `chime-hello-world-d1ed7815` and `chime-first-56005bb7`, are `fine_decision_v1` bundles.
 
 On CHIME, the detector is removed by a restart without `dtv_enabled`, and the rendered config then has no detector stages. A change of bundle, word, or channel list always needs a restart.
 
@@ -219,7 +219,7 @@ For each channel it reports windows and gaps, missing blocks, valid tests, the m
 python tools/sweep_dtv_words.py --dtv-dir /mnt/cs00/data/dtv --bundle-dir bundle --output-dir sweep
 ```
 
-On CHIME, kotekan#1995 (open) writes each product with `hdf5FileWrite` and `record_per_frame_metadata` (kotekan#1925): one row per frame of `dtv_mask` [16] int8 or `dtv_stat` [16, 2] uint64, and per-frame `FPGA_SEQ_NUM`, `COARSE_FREQ` and `FIRST_PACKET_RECV_TIME` in the group `frame_metadata`, 16384 frames per file. That is about 1.6 kB per frame for the two products, or about 3.2 GB per GPU per day. `develop` still writes `rawFileWrite` files, with the full `chordMetadata` (148,888 bytes) before every frame: about 298 kB per frame, or 614 GB per GPU per day. `pilotproxy.chime.raw_files` reads both formats. `tools/report_chime_fixed_words.py` reports each bound channel and the control per night: the kept fraction `kappa` of the tested frames at the channel's word and the cost `(1 + g)^2 / kappa`, with `(1 + g)^2` the archive cost times the archive `kappa` from the dissertation's `analytic/archive.json`. Rows the detector did not test and frames with `d_rho = 0` are counted apart (`not_tested`, `no_decision`), and the tool exits 1 when a channel has no tested frame. It also gives the control's flagged fraction at each bound word, beside that word's `noise_flag_rate`:
+On CHIME, kotekan#2048 (open) writes each product with `hdf5FileWrite` and `record_per_frame_metadata` (kotekan#1925): one row per frame of `dtv_mask` [16] int8 or `dtv_stat` [16, 2] uint64, and per-frame `FPGA_SEQ_NUM`, `COARSE_FREQ` and `FIRST_PACKET_RECV_TIME` in the group `frame_metadata`, 16384 frames per file. That is about 1.6 kB per frame for the two products, or about 3.2 GB per GPU per day. `develop` still writes `rawFileWrite` files, with the full `chordMetadata` (148,888 bytes) before every frame: about 298 kB per frame, or 614 GB per GPU per day. `pilotproxy.chime.raw_files` reads both formats. `tools/report_chime_fixed_words.py` reports each bound channel and the control per night: the kept fraction `kappa` of the tested frames at the channel's word and the cost `(1 + g)^2 / kappa`, with `(1 + g)^2` the archive cost times the archive `kappa` from the dissertation's `analytic/archive.json`. Rows the detector did not test and frames with `d_rho = 0` are counted apart (`not_tested`, `no_decision`), and the tool exits 1 when a channel has no tested frame. It also gives the control's flagged fraction at each bound word, beside that word's `noise_flag_rate`:
 
 ```bash
 python tools/report_chime_fixed_words.py --chime-dir <copy of dtv_output_dir> \
